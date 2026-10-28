@@ -71,7 +71,7 @@ def eligible(value,estimate,d,margin,budget):
 
 
 def slack_eligible(value, estimate, rise, margin):
-    return value is not None and math.isfinite(rise) and estimate + margin > value + rise
+    return value is not None and math.isfinite(rise) and estimate + margin >= value + rise
 
 
 def search_records(path):
@@ -354,21 +354,32 @@ class Tree:
         self.save()
 
     def distances(self):
-        d={key:math.inf for key in self.nodes}; d[self.root]=0
-        # A pass stays at the same empties, so use Dijkstra rather than empties order.
-        import heapq
-        todo=[(0,self.root)]
+        """Minimum cumulative deviation from requested children, root move free.
+
+        Process every parent before its children, including forced pass edges.
+        Unknown edges cost zero; disconnected/unrequested paths stay infinite.
+        """
+        from collections import deque
+        d={key:math.inf for key in self.nodes}
+        indegree={key:0 for key in self.nodes}
+        for node in self.nodes.values():
+            for child in node['edges'].values(): indegree[child]+=1
+        todo=deque(sorted(k for k,degree in indegree.items() if degree==0))
+        requested=set(self.candidates.values()); count=0
         while todo:
-            dist,key=heapq.heappop(todo)
-            if dist!=d[key]: continue
-            node=self.nodes[key]
+            key=todo.popleft(); count+=1; node=self.nodes[key]
             for move,child_key in node['edges'].items():
                 child=self.nodes[child_key]
-                if node['value'] is None or child['value'] is None: continue
-                cost=0 if key==self.root and move in self.candidates.values() else node['value']+child['value']
+                cost=0 if node['value'] is None or child['value'] is None else node['value']+child['value']
+                # The requested move itself never contributes to cumulative loss.
+                if key==self.root:
+                    contribution=0 if move in requested else math.inf
+                else: contribution=d[key]+cost
                 if cost<0: raise RuntimeError('negative deviation after backup')
-                new=dist+cost
-                if new<d[child_key]: d[child_key]=new; heapq.heappush(todo,(new,child_key))
+                d[child_key]=min(d[child_key],contribution)
+                indegree[child_key]-=1
+                if indegree[child_key]==0: todo.append(child_key)
+        if count!=len(self.nodes): raise RuntimeError('cycle in position DAG')
         return d
 
     def slack(self):
@@ -447,14 +458,15 @@ class Tree:
                 self.observe(node,rec,'pattern',rec['best_move']); self.save()
 
     def pending(self):
-        rise,fall=self.slack(); out=[]
+        rise,fall=self.slack(); distances=self.distances(); out=[]
         for key,node in self.nodes.items():
             if key==self.root or node['terminal']: continue
+            if distances[key]>self.params.get('S',math.inf): continue
             leaves=node['leaves']+list(node['opinions'].values())
             for leaf in leaves:
                 if leaf['move'] in node['edges']: continue
                 if slack_eligible(node['value'],leaf['estimate'],rise[key],self.params['M']):
-                    out.append({'node':key,'empties':node['empties'],'rise':rise[key],
+                    out.append({'node':key,'empties':node['empties'],'rise':rise[key],'d':distances[key],
                                 'value':node['value'],**leaf})
         return sorted(out,key=lambda r:(r['rise'],r['value']-r['estimate'] if r['value'] is not None else -999,r['node'],r['move']))
 
