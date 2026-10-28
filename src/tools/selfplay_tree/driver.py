@@ -22,6 +22,8 @@ from common import (EngineLock, append_json, canonical, coord, digest, json_line
                     legal, play, read_json, square, stamp, transform_move)
 from engine import OwnedJob
 
+STAGES = ((1, 2), (2, 2), (2, 3), (3, 3))
+
 
 def atomic_write_text(path,text):
     """Windows readers can briefly deny replace; keep the previous valid file.
@@ -415,10 +417,11 @@ class Tree:
         if count!=len(self.nodes): raise RuntimeError('cycle in position DAG')
         return rise,fall
 
-    def analyze(self):
-        rise,_=self.slack()
+    def analyze(self,skip_excess_loss=True):
+        rise,_=self.slack(); distances=self.distances()
         for node in sorted(self.nodes.values(),key=lambda n:(n['empties'],n['key'])):
             if node['key']==self.root or not math.isfinite(rise[node['key']]): continue
+            if skip_excess_loss and distances[node['key']]>self.params.get('S',math.inf): continue
             if node['terminal'] or node['value'] is None: continue
             moves=legal(node['board'],node['turn'])
             if not moves: continue
@@ -537,4 +540,51 @@ class Tree:
             self.backup(); self.state.update(status='UNFINISHED',reason=str(exc),pending=self.pending())
         self.state['engine_seconds']=self.session.seconds()
         self.state['root_values']=self.root_values(); self.save()
+        return self.state
+
+    def run_staged(self,prior_engine_seconds=0):
+        """Widen one durable tree; the session cap covers all four stages.
+
+        Once the cap is used, inspect saved leaves only. In particular this
+        path must not query an engine, even for a cache hit or an opinion.
+        Stage records are immutable snapshots, not the current root values.
+        """
+        rule=[{'stage':i,'M':m,'S':s} for i,(m,s) in enumerate(STAGES,1)]
+        if self.state.get('staged_rule',rule)!=rule: raise RuntimeError('staged rule mismatch')
+        self.state['staged_rule']=rule
+        records=self.state.setdefault('stages',[])
+        if len(records)>len(STAGES): raise RuntimeError('too many stage records')
+        for expected,record in zip(rule,records):
+            if any(record[k]!=v for k,v in expected.items()) or record['status']!='FINAL':
+                raise RuntimeError('stage record mismatch')
+            if set(record['values'])!=set(self.candidates): raise RuntimeError('stage requested moves mismatch')
+        self.state['status']='RUNNING'; self.state.pop('reason',None)
+        for index in range(len(records),len(STAGES)):
+            margin,budget=STAGES[index]
+            self.params.update(M=margin,S=budget)
+            self.state.update(current_stage=index+1,parameters=dict(self.params))
+            self.save()
+            if self.session.remaining()<=0:
+                self.backup(); pending=self.pending()
+                # An interrupted line with an unknown boundary cannot finish.
+                unresolved=any(n['value'] is None for n in self.nodes.values())
+                self.state.update(status='UNFINISHED' if pending or unresolved else 'FINAL',pending=pending)
+                if pending or unresolved: self.state['reason']='position engine-time cap reached'
+            else:
+                self.run()
+            if self.state['status']!='FINAL': break
+            values=self.root_values()
+            if any(values.get(move) is None for move in self.candidates):
+                raise RuntimeError('stage FINAL without every requested value')
+            records.append({**rule[index],'status':'FINAL',
+                'values':{move:values[move] for move in self.candidates},
+                'engine_seconds':prior_engine_seconds+self.session.seconds(),
+                'lines':len(self.state['lines']),'nodes':len(self.nodes),'at':stamp()})
+            self.state['status']='FINAL' if len(records)==len(STAGES) else 'RUNNING'
+            self.save()
+        if len(records)==len(STAGES):
+            self.params.update(M=STAGES[-1][0],S=STAGES[-1][1])
+            self.state.update(status='FINAL',pending=[],current_stage=4,parameters=dict(self.params))
+        self.state.update(engine_seconds=prior_engine_seconds+self.session.seconds(),root_values=self.root_values())
+        self.save()
         return self.state
