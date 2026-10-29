@@ -57,6 +57,9 @@ def parse_args():
                         help='send the search time of the GGS client (whole seconds minus its safety margin)')
     parser.add_argument('--board-openings', action='store_true',
                         help='the problem file holds start positions ("<64 squares> <side>") instead of move lists')
+    parser.add_argument('--time-forfeit', action='store_true',
+                        help='a side whose clock runs out loses the game at once by 64 discs (as on GGS); '
+                             'without it the game is played to the end and scored by discs')
     return parser.parse_args()
 
 
@@ -137,7 +140,8 @@ def read_move_or_report(proc, name, command):
         tail.append(line)
 
 
-def play_single_game(players, p0_idx, p1_idx, opening_idx, opening, p0_black, game_time_msec, ggs_time, board_openings):
+def play_single_game(players, p0_idx, p1_idx, opening_idx, opening, p0_black, game_time_msec, ggs_time, board_openings,
+                     time_forfeit=False):
     p0_proc = base.acquire_process(p0_idx, players)
     p1_proc = base.acquire_process(p1_idx, players)
     try:
@@ -185,8 +189,13 @@ def play_single_game(players, p0_idx, p1_idx, opening_idx, opening, p0_black, ga
             record += chr(ord('a') + x) + str(y + 1)
             if not o.move(y, x):
                 raise RuntimeError('illegal move: ' + coord + ' response=' + line)
-        diff = base.p0_disc_diff(o, p0_black)
+            if time_forfeit and flagged[color]:
+                break
         p0_color = black if p0_black else white
+        if time_forfeit and (flagged[black] or flagged[white]):
+            diff = -64 if flagged[p0_color] else 64
+        else:
+            diff = base.p0_disc_diff(o, p0_black)
         return {
             'game': 'p0_black' if p0_black else 'p0_white',
             'opening_idx': opening_idx, 'opening': opening,
@@ -202,10 +211,13 @@ def play_single_game(players, p0_idx, p1_idx, opening_idx, opening, p0_black, ga
         base.release_process(p1_idx, players, p1_proc)
 
 
-def play_pair(players, p0_idx, p1_idx, opening_idx, opening, game_time_msec, ggs_time=False, board_openings=False):
+def play_pair(players, p0_idx, p1_idx, opening_idx, opening, game_time_msec, ggs_time=False, board_openings=False,
+              time_forfeit=False):
     with ThreadPoolExecutor(max_workers=2) as executor:
-        fb = executor.submit(play_single_game, players, p0_idx, p1_idx, opening_idx, opening, True, game_time_msec, ggs_time, board_openings)
-        fw = executor.submit(play_single_game, players, p0_idx, p1_idx, opening_idx, opening, False, game_time_msec, ggs_time, board_openings)
+        fb = executor.submit(play_single_game, players, p0_idx, p1_idx, opening_idx, opening, True, game_time_msec, ggs_time,
+                             board_openings, time_forfeit)
+        fw = executor.submit(play_single_game, players, p0_idx, p1_idx, opening_idx, opening, False, game_time_msec, ggs_time,
+                             board_openings, time_forfeit)
         results = [fb.result(), fw.result()]
     sum_diff = sum(r['p0_disc_diff'] for r in results)
     with stats_lock:
@@ -287,7 +299,8 @@ def main():
     print('hash level:', '-' if args.hash_level is None else args.hash_level, flush=True)
     print('problem file:', str(problem_file), flush=True)
     print('opening seed:', args.opening_seed, 'start:', args.opening_start, flush=True)
-    print('GGS search time:', 'yes' if args.ggs_time else 'no', 'board openings:', 'yes' if args.board_openings else 'no', flush=True)
+    print('GGS search time:', 'yes' if args.ggs_time else 'no', 'board openings:', 'yes' if args.board_openings else 'no',
+          'time forfeit:', 'yes' if args.time_forfeit else 'no', flush=True)
     base.start_player_processes(players, 2 * args.n_parallel_pairs, script_dir)
     matches = []
     opening_pos = args.opening_start
@@ -306,7 +319,8 @@ def main():
             futures = {}
             for _ in range(min(args.n_parallel_pairs, total)):
                 match = next(iterator)
-                futures[executor.submit(play_pair, players, *match, args.game_time_msec, args.ggs_time, args.board_openings)] = match
+                futures[executor.submit(play_pair, players, *match, args.game_time_msec, args.ggs_time, args.board_openings,
+                                         args.time_forfeit)] = match
             while futures:
                 for future in as_completed(list(futures.keys())):
                     futures.pop(future)
@@ -325,7 +339,8 @@ def main():
                     except StopIteration:
                         pass
                     else:
-                        futures[executor.submit(play_pair, players, *next_match, args.game_time_msec, args.ggs_time, args.board_openings)] = next_match
+                        futures[executor.submit(play_pair, players, *next_match, args.game_time_msec, args.ggs_time,
+                                                     args.board_openings, args.time_forfeit)] = next_match
                     break
     finally:
         base.shutdown_all_processes()
