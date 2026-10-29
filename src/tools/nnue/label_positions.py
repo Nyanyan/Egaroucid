@@ -51,14 +51,19 @@ def main():
     ap.add_argument("--depth", type=int, default=8)
     ap.add_argument("--prob", type=int, default=100)
     ap.add_argument("--min-empties", type=int, default=10)
+    ap.add_argument("--max-empties", type=int, default=60)
     ap.add_argument("--procs", type=int, default=24)
     ap.add_argument("--chunk", type=int, default=50000, help="positions per engine run")
     ap.add_argument("--seed", type=int, default=20261019)
     ap.add_argument("--collect", action="store_true", help="only gather the chunks finished so far (same arguments as the run)")
+    ap.add_argument("--deadline-hours", type=float, default=0.0,
+                    help="stop after this many hours: running engines are stopped, their chunks dropped, and the "
+                         "finished chunks written (with small --chunk the finished positions are a random subset)")
     args = ap.parse_args()
     a = np.memmap(args.input, dtype=REC, mode="r")
     rng = np.random.default_rng(args.seed)
-    cand = np.flatnonzero(np.asarray(a["e"]) >= args.min_empties)
+    e_all = np.asarray(a["e"])
+    cand = np.flatnonzero((e_all >= args.min_empties) & (e_all <= args.max_empties))
     rows = np.sort(rng.choice(cand, size=min(args.n, len(cand)), replace=False))
     recs = np.array(a[rows])
     out = Path(args.out).resolve()
@@ -67,7 +72,12 @@ def main():
     work.mkdir(exist_ok=True)
     exe = Path(args.engine).resolve()
     values = np.zeros(len(recs), dtype=np.int16)
+    finished = np.zeros(len(recs), dtype=bool)
     chunks = [(i, min(i + args.chunk, len(recs))) for i in range(0, len(recs), args.chunk)]
+    if args.deadline_hours > 0:
+        # sampled rows are sorted; spread consecutive chunks over the sample so a partial run is still random
+        order = rng.permutation(len(recs))
+        recs, rows = recs[order], rows[order]
     if args.collect:
         keep = np.zeros(len(recs), dtype=bool)
         for c, (lo, hi) in enumerate(chunks):
@@ -84,7 +94,26 @@ def main():
     running = {}
     done = 0
     t0 = time.time()
+    stopped = False
     while pending or running:
+        if args.deadline_hours > 0 and not stopped and time.time() - t0 > 3600 * args.deadline_hours:
+            stopped = True
+            pending = []
+            for c, (proc, f) in list(running.items()):
+                if proc is not None and proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
+                if f is not None:
+                    f.close()
+                lo, hi = chunks[c]
+                vals = parse_values((work / f"chunk_{c:05d}.out").read_text(encoding="utf-8"))
+                if len(vals) == hi - lo:
+                    values[lo:hi] = vals
+                    finished[lo:hi] = True
+                    done += hi - lo
+                del running[c]
+            print(f"\ndeadline reached: {done} positions finished", flush=True)
+            break
         while pending and len(running) < args.procs:
             c = pending.pop(0)
             lo, hi = chunks[c]
@@ -114,6 +143,7 @@ def main():
                 pending.append(c)
             else:
                 values[lo:hi] = vals
+                finished[lo:hi] = True
                 done += hi - lo
                 (work / f"chunk_{c:05d}.txt").unlink(missing_ok=True)
             del running[c]
@@ -124,6 +154,8 @@ def main():
     print()
     if args.collect:
         out = out.with_name(out.name + "_partial")  # keep the full run's outputs apart
+    elif not finished.all():
+        recs, rows, values = recs[finished], rows[finished], values[finished]
     labeled = recs.copy()
     labeled["s"] = np.clip(values, -64, 64).astype(np.int8)
     labeled.tofile(out.with_suffix(".bin"))
