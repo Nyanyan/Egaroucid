@@ -1,8 +1,83 @@
 """Render documentation from resolved records without running searches."""
 import json
 import re
+from datetime import datetime, timedelta, timezone
 
 from driver import atomic_write_text, read_json, stamp
+
+
+F5_EXTENSION_DEFINITION = 'f5 の延長調査は、50マス空きの局面 `-------------------XOO----XXXO----XOO-----OXOO------------------ X` の指定手f5の自己対戦木を、通算上限を超えて段階1（M=1石、S=2石）がFINALになるまで計算し、段階1がFINALになった時点で停止する作業である。'
+
+
+def record_time(value):
+    return datetime.fromisoformat(value).astimezone(timezone(timedelta(hours=9))).strftime('%Y年%m月%d日%H時%M分%S秒（日本標準時）')
+
+
+def continuation_record(root, resolved):
+    """Render the handoff history only where durable records support it."""
+    data = root / 'reports/data_20261028_1'
+    records = {r['position']['board']: t for r in resolved if r['position']['turn'] == 'O'
+               for t in r['tree_runs'] if t.get('rule') == 'w13'}
+    white49 = records.get('-------------------O-XO----OXO----XXXO---XX-XO-------O----------', {})
+    white43 = records.get('------------------OOOOO--XXOXXX----XOXX----OXXXX-----X----------', {})
+    extensions = [t['extension'] for r in resolved
+                  if r['position']['board'] == '-------------------XOO----XXXO----XOO-----OXOO------------------'
+                  and r['position']['turn'] == 'X'
+                  for t in r['tree_runs'] if t.get('extension', {}).get('rule') == 'w16']
+    extension = extensions[-1] if extensions else {}
+    marker = read_json(data / 'EIGHT_DONE.json', {}) if (data / 'EIGHT_DONE.json').is_file() else {}
+    controller = read_json(data / 'controller.json', {})
+    supervisor = read_json(data / 'supervisor.json', {})
+    steps = []
+    if (white49.get('status') == 'UNFINISHED' and white49.get('finished')
+            and white49.get('engine_seconds', 0) >= white49.get('cap_seconds', float('inf'))):
+        text = (f'継続調査用スクリプトは、{record_time(white49["finished"])}に、49マス空きの局面 '
+                '`-------------------O-XO----OXO----XXXO---XX-XO-------O---------- O` の指定手c4・d6・e3・b5の自己対戦木を、'
+                f'通算上限{white49["cap_seconds"]:.0f}エンジン秒に達したため段階{white49["current_stage"]}で停止した。')
+        stage1 = next((s for s in white49.get('stages', []) if s['stage'] == 1 and s['status'] == 'FINAL'), None)
+        if stage1 and white49['values'] == stage1['values']:
+            text += '各指定手の終了時の石差は、その指定手の段階1の完了時の石差と等しかった。'
+        steps.append(text)
+    else:
+        steps.append('保存記録には、49マス空きの局面 `-------------------O-XO----OXO----XXXO---XX-XO-------O---------- O` の自己対戦木が通算上限で停止した終了記録がない。')
+    if white43.get('status') == 'FINAL' and white43.get('current_stage') == 4 and white43.get('finished'):
+        steps.append(f'継続調査用スクリプトは、{record_time(white43["started"])}から、43マス空きの局面 '
+                     '`------------------OOOOO--XXOXXX----XOXX----OXXXX-----X---------- O` の指定手h4の自己対戦木を調べ、'
+                     f'{record_time(white43["finished"])}に段階4をFINALにした。'
+                     f'指定手h4の段階4の石差は{white43["values"]["h4"]:+}石であり、自己対戦木の累計エンジン秒数は{white43["engine_seconds"]:.3f}秒だった。')
+    else:
+        steps.append('保存記録には、43マス空きの局面 `------------------OOOOO--XXOXXX----XOXX----OXXXX-----X---------- O` の指定手h4の段階4がFINALになった終了記録がない。')
+    gate = read_json(data / 'w16/released_eight_gate/w16_gate.json', {})
+    progress = (data / 'progress.md').read_text(encoding='utf-8') if (data / 'progress.md').is_file() else ''
+    errors = (data / 'run_stderr.log').read_text(encoding='utf-8') if (data / 'run_stderr.log').is_file() else ''
+    failures = [at for at in re.findall(r'^- ([^\s]+): 制御終了値 1、試行 1/3。', progress, re.MULTILINE)
+                if white43.get('finished', '~') <= at <= extension.get('started', '')]
+    if failures and gate.get('owner') == '20261028_1_w16' and 'PermissionError:' in errors and 'EIGHT_DONE.json' in errors:
+        steps.append(f'継続調査用スクリプトは、8局面の工程終了記録を保存しようとしたが、保存先には延長調査用スクリプトへ処理を引き継ぐためのディレクトリが置かれていた。'
+                     f'そのため、継続調査用スクリプトによるファイルの保存は意図どおり失敗した。'
+                     f'監視処理は、{record_time(failures[-1])}に、継続調査用スクリプトが終了値1で停止したことを記録した。')
+    else:
+        steps.append('保存記録からは、継続調査用スクリプトによる8局面の工程終了記録の保存が意図どおり失敗した日時を確認できない。')
+    handoff = ('監視処理は、継続調査用スクリプトの停止後に延長調査用スクリプトを起動した。'
+               if failures and supervisor.get('attempt', 0) >= 2
+               and supervisor.get('worker_pid') == controller.get('pid') else '')
+    if extension.get('started'):
+        text = handoff + f'延長調査用スクリプトは、{record_time(extension["started"])}に、保存済みの自己対戦木と探索記録を引き継いで f5 の延長調査を開始した。'
+        if extension.get('status') == 'completed' and extension.get('finished'):
+            text += f'延長調査用スクリプトは、{record_time(extension["finished"])}に段階1をFINALにして、f5 の延長調査を終了した。'
+        steps.append(text)
+    else:
+        steps.append('保存記録には、延長調査用スクリプトが f5 の延長調査を開始した記録がない。')
+    if marker.get('rule') == 'w16' and marker.get('f5_extension', {}).get('status') == 'completed' and marker.get('at'):
+        steps.append(f'延長調査用スクリプトは、{record_time(marker["at"])}に、8局面の自己対戦木の調査と f5 の延長調査がいずれも停止したことを、8局面の工程終了記録に保存した。'
+                     + waiting(root) + '延長調査用スクリプトは、回答待機と54局面の計算で継続調査用スクリプトの関数を使う。')
+    else:
+        steps.append('保存記録には、延長調査用スクリプトが8局面の工程終了記録を保存した記録がない。')
+    introduction = ('次の一覧は、自己対戦木の終了記録、8局面の工程終了記録、調査用スクリプトの状態記録、監視処理の記録から、調査の経過を示す。'
+                    '継続調査用スクリプトは `reports/20261028_1_w13_run.py`、延長調査用スクリプトは `reports/20261028_1_w16_run.py` であり、別のプログラムである。'
+                    '監視処理 `reports/20261028_1_launch.py` は、実行中の調査用スクリプトを監視し、終了後に次の調査用スクリプトを起動する。'
+                    '8局面の工程終了記録は、8局面の自己対戦木の調査と f5 の延長調査がいずれも停止したことを記すファイル `reports/data_20261028_1/EIGHT_DONE.json` である。')
+    return introduction + '\n\n' + '\n'.join(f'{i}. {text}' for i, text in enumerate(steps, 1))
 
 
 def table(headers, rows):
@@ -16,7 +91,7 @@ def table(headers, rows):
 TERMS = [
     ['自己対戦木作成プログラム・生成器・補助プログラム', '自己対戦木作成プログラム（ソース `src/tools/selfplay_tree/driver.py`）は、自己対戦木の作成・保存と探索を管理する。生成器（ソース `src/tools/midgame_best_move/generate.py`）は保存記録から収録判定と文書作成を行う。補助プログラム（ソース `src/tools/selfplay_tree/helper.cpp`）は自己対戦木作成プログラムから命令を受けてエンジンを動かす。初回調査用スクリプト（ソース `reports/20261028_1_run.py`）は1回目の自己対戦と読み切りを実行して両石差を比較する。継続調査用スクリプト（ソース `reports/20261028_1_w13_run.py`）は49マス空きの局面 `-------------------O-XO----OXO----XXXO---XX-XO-------O---------- O` の指定手c4・d6・e3・b5の自己対戦木と、その後の43マス空きの局面 `------------------OOOOO--XXOXXX----XOXX----OXXXX-----X---------- O` の指定手h4の自己対戦木の調査を担当する。延長調査用スクリプト（ソース `reports/20261028_1_w16_run.py`）は、引き継ぎ後の f5 の延長調査と54局面の回答待機・計算を担当する。監視処理（ソース `reports/20261028_1_launch.py`）は、継続調査用スクリプトの停止後に延長調査用スクリプトを起動する。', '調査・集計・エンジン操作の担当'],
     ['NNUE版・パターン版', 'NNUE（Efficiently Updatable Neural Network）は、学習したニューラルネットワークで盤面から石差を予測する評価方式である。NNUE版はこの方式を使う実行ファイル、パターン版は石の配置パターンで盤面を評価する実行ファイルである。使用ファイルは詳細の実行条件に示す。', '評価方式が異なる2種類のエンジン'],
-    ['MPC・読み切り・完全読み', 'MPC（Multi-ProbCut）は、浅い探索の結果から深い探索の石差を推定して枝刈りをする方法である。この報告書では、MPCによる枝刈りを使って終局まで読む探索を読み切り、MPC 100%で終局まで読む探索を完全読みと呼ぶ。100%はMPCによる枝刈りをしない設定であり、各局面の石差が正しい確率ではない。完全読みでも、石差を変えないと判定できる手順を省く枝刈りは行う。', '終局まで読む2種類の探索'],
+    ['MPC・読み切り・完全読み', 'MPC（Multi-ProbCut）は、浅い探索の結果から深い探索の石差を推定して枝刈りをする方法である。読み切りは、MPCによる枝刈りを使って終局まで読む探索である。完全読み（MPC 100%）は、読み切りとは別の探索であり、MPCによる枝刈りをせずに終局まで読む。100%はMPCによる枝刈りをしない設定であり、各局面の石差が正しい確率ではない。完全読みでも、石差を変えないと判定できる手順を省く枝刈りは行う。', '終局まで読む2種類の探索'],
     ['局面の識別番号（局面ID）', '局面IDは、盤面と手番の組に付けた16文字の識別番号である。盤面の64文字はa1、b1、…、h1、a2、…、h8の順であり、`X` は黒、`O` は白、`-` は空きである。盤面の後の `X` は黒の手番、`O` は白の手番を表す。生成器は記録内でこの番号を使い、本文では64文字の盤面と手番を示す。', '記録間で局面を対応付ける番号'],
     ['指定手・テストケース', '指定手は、開始局面から最初に指す手として石差の調査を指定された手である。1件のテストケースは、開始局面と指定手1手の組である。同じ座標でも開始局面が違えば別件と数える。', '石差を調べる局面と手の組'],
     ['1回目・自己対戦石差・読み切り石差', '初回調査用スクリプトは、自己対戦と読み切りを比較するプログラムである。1回目は工程名である。自己対戦は、NNUE版が1局の黒と白の両方を担当する対局である。初回調査用スクリプトは、指定手1手を初手とする自己対戦を1局行い、その終局石差を自己対戦石差とする。その後、初回調査用スクリプトは同じ開始局面の初手をその1手に限定し、MPC 93%・98%・99%のうち指定された設定の読み切りで読み切り石差を求める。記録内の数値項目 `S1` と `V1` は、順に自己対戦石差と読み切り石差である。', '1局の対局と1手限定の探索を比べる工程'],
@@ -92,13 +167,7 @@ METHOD_REST = '''自己対戦が30マス空き以下に達したら、補助プ�
 
 自己対戦木作成プログラムは、現在の段階のMとSについて、余裕が有限、見込み値+M≥保存石差+余裕、累積石損d≤Sの3条件を同時に満たす追加対象がなくなると、その段階をFINALとする。自己対戦木作成プログラムは、完了した段階ごとに、段階番号・M・S・各指定手の石差・木の作成開始以降の累計エンジン秒数・対局手順数・ノード数・記録日時を、木の状態の一覧項目 `stages` に保存する。自己対戦木作成プログラムは、その記録を保存してから次の段階へ進む。段階4がFINALになった場合だけ、自己対戦木全体の終了状態がFINALになる。自己対戦木が時間上限に達した場合、自己対戦木全体の終了状態は現在の段階でUNFINISHEDになり、自己対戦木作成プログラムは完了済み段階の記録を保持する。生成器は、終了記録がある自己対戦木について、段階4がFINALではなく、段階1〜段階3の少なくとも1段階がFINALで、その自己対戦木の累計エンジン秒数が通算上限 `cap_seconds` 以上の場合、その指定手の終了時の石差を採用石差とする。誤差分布は参考記録であり、自己対戦木作成プログラムは誤差分布をMの変更にも終了判定にも使わない。余裕と累積石損の式は、[自己対戦木の説明書](../src/tools/selfplay_tree/README.md#石差の逆算と余裕の計算式) に示す。
 
-継続調査用スクリプト・監視処理・延長調査用スクリプトは、次の順に処理を行う。継続調査用スクリプトは `reports/20261028_1_w13_run.py`、延長調査用スクリプトは `reports/20261028_1_w16_run.py` であり、別のプログラムである。監視処理 `reports/20261028_1_launch.py` は、実行中の調査用スクリプトを監視し、終了後に次の調査用スクリプトを起動する。8局面の工程終了記録は、8局面の自己対戦木の調査と f5 の延長調査がいずれも停止したことを記すファイル `reports/data_20261028_1/EIGHT_DONE.json` である。
-
-1. 実行中の継続調査用スクリプトは、49マス空きの局面 `-------------------O-XO----OXO----XXXO---XX-XO-------O---------- O` の指定手c4・d6・e3・b5の自己対戦木を調べる。
-2. 継続調査用スクリプトは、43マス空きの局面 `------------------OOOOO--XXOXXX----XOXX----OXXXX-----X---------- O` の指定手h4の自己対戦木を調べる。
-3. 継続調査用スクリプトは、最後に `reports/data_20261028_1/EIGHT_DONE.json` へファイルを書こうとする。この保存先には引き継ぎのためのディレクトリが置かれているため、継続調査用スクリプトによるファイルの保存は意図どおり失敗し、継続調査用スクリプトは停止する。
-4. 監視処理は、継続調査用スクリプトの停止後に延長調査用スクリプトを起動する。延長調査用スクリプトは、50マス空きの局面 `-------------------XOO----XXXO----XOO-----OXOO------------------ X` の保存済みの指定手f5の自己対戦木と探索記録を引き継ぎ、f5 の延長調査を行う。
-5. 延長調査用スクリプトは、8局面の自己対戦木の調査と f5 の延長調査がいずれも停止した後に、8局面の工程終了記録をファイル `reports/data_20261028_1/EIGHT_DONE.json` として保存する。延長調査用スクリプトは、その後の54局面の回答待機と、利用者が計算開始を指示した場合の54局面の計算も担当する。延長調査用スクリプトは、回答待機と54局面の計算で継続調査用スクリプトの関数を使う。
+{continuation_record}
 
 次の表は、各自己対戦木の指定手と通算上限を示す。
 
@@ -140,14 +209,19 @@ def waiting(root):
         return '利用者は54局面を調査対象に加えると決めた後、54局面を計算しないと回答した。延長調査用スクリプトは54局面の計算を行わない。'
     if (w2 / 'APPROVED_54.json').exists():
         return '利用者は54局面の計算開始を指示した。延長調査用スクリプトは、8局面の工程終了後に54局面の計算を進める。'
+    controller = read_json(root / 'reports/data_20261028_1/controller.json', {})
+    if controller.get('phase') == 'waiting_54' and controller.get('at'):
+        return ('利用者は2026年10月28日に残り54局面の215手も調査対象に加えると決めたが、計算開始の指示はまだ記録されていない。'
+                f'延長調査用スクリプトは、{record_time(controller["at"])}から、54局面を計算するか、計算しないかについて利用者の回答を待っている。'
+                '延長調査用スクリプトは、利用者が計算開始を指示した場合だけ54局面を計算する。')
     return '利用者は2026年10月28日に残り54局面の215手も調査対象に加えると決めたが、計算開始の指示はまだ記録されていない。延長調査用スクリプトは、8局面の工程終了と報告書の保存後に、54局面を計算するか、計算しないかについて利用者の回答を待つ。'
 
 
-def f5_extension_text(resolved):
+def f5_extension_text(resolved, include_definition=True):
     board = '-------------------XOO----XXXO----XOO-----OXOO------------------'
     records = [t for r in resolved if r['position']['board'] == board and r['position']['turn'] == 'X'
         for t in r['tree_runs'] if t.get('extension', {}).get('rule') == 'w16']
-    text = ('f5 の延長調査は、50マス空きの局面 `-------------------XOO----XXXO----XOO-----OXOO------------------ X` の指定手f5の自己対戦木を、通算上限を超えて段階1（M=1石、S=2石）がFINALになるまで計算し、段階1がFINALになった時点で停止する作業である。利用者は2026年10月28日23時ごろ、「黒番・50マス空きの局面の f5 だけ、4時間の上限を超えて、段階1が終わるまで計算してよいですか？」という質問に「計算する」と回答し、f5 の延長調査を承認した。延長調査用スクリプト `reports/20261028_1_w16_run.py` は、f5 の延長調査を、エンジン時間の上限を設けずに行う。延長調査用スクリプトは、段階1がFINALになった時点で段階記録と終了記録を保存して、f5 の延長調査を終了する。延長調査用スクリプトは、この自己対戦木の段階2〜段階4を実行しない。\n\n生成器は、終了記録がある自己対戦木について、段階4がFINALではなく、段階1〜段階3の少なくとも1段階がFINALで、その自己対戦木の累計エンジン秒数が通算上限 `cap_seconds` 以上の場合、その指定手の終了時の石差を採用石差とする。終了時の石差の採用条件は、通算上限で停止した自己対戦木と、利用者が承認した f5 の延長調査を終えた自己対戦木の両方に適用する。f5 の自己対戦木の累計エンジン秒数は、延長調査後には通算上限14400秒を超える。\n\n')
+    text = (F5_EXTENSION_DEFINITION if include_definition else '') + ('利用者は2026年10月28日23時ごろ（日本標準時）、「黒番・50マス空きの局面の f5 だけ、4時間の上限を超えて、段階1が終わるまで計算してよいですか？」という質問に「計算する」と回答し、f5 の延長調査を承認した。延長調査用スクリプト `reports/20261028_1_w16_run.py` は、f5 の延長調査を、エンジン時間の上限を設けずに行う。延長調査用スクリプトは、段階1がFINALになった時点で段階記録と終了記録を保存して、f5 の延長調査を終了する。延長調査用スクリプトは、この自己対戦木の段階2〜段階4を実行しない。\n\n生成器は、終了記録がある自己対戦木について、段階4がFINALではなく、段階1〜段階3の少なくとも1段階がFINALで、その自己対戦木の累計エンジン秒数が通算上限 `cap_seconds` 以上の場合、その指定手の終了時の石差を採用石差とする。終了時の石差の採用条件は、通算上限で停止した自己対戦木と、利用者が承認した f5 の延長調査を終えた自己対戦木の両方に適用する。f5 の自己対戦木の累計エンジン秒数は、延長調査後には通算上限14400秒を超える。\n\n')
     if records and records[-1]['extension']['status'] == 'completed':
         record = records[-1]
         stage = record['stages']
@@ -157,7 +231,7 @@ def f5_extension_text(resolved):
             raise RuntimeError('f5 extension documentation record mismatch')
         extension = record['extension']
         text += (f'保存済みの終了記録によると、延長調査用スクリプトは、延長前にf5の自己対戦木が使った累計エンジン秒数{extension["engine_seconds_before_extension"]:.3f}秒（通算上限14400秒を0.241秒超過）に'
-            f'{extension["extension_engine_seconds"]:.3f}秒を加えて、累計{record["engine_seconds"]:.3f}秒のエンジン時間で段階1をFINALにした。'
+            f'f5 の延長調査が使ったエンジン秒数{extension["extension_engine_seconds"]:.3f}秒を加えて、累計{record["engine_seconds"]:.3f}秒のエンジン時間で段階1をFINALにした。'
             '指定手f5の自己対戦木全体は、段階4がFINALではないためUNFINISHEDである。'
             f'生成器は、指定手f5の終了時の石差{record["values"]["f5"]}石を採用石差とする。'
             '終了時の石差は段階1の完了時の石差と等しい。')
@@ -192,9 +266,9 @@ def write_documents(root, resolved, history, groups, round2, finals, prior_searc
         text += table(['用語', '定義', '要するに'], TERMS)
         text += '# 詳細\n\n## 目的・出典・対象\n\n' + SOURCE
         text += table(['局面IDの先頭6文字', '指定手の座標', '石損を再判定する15秒比較の選択手'], TARGETS)
-        text += '残り54局面の指定手は、出典ファイルでその54局面に登録された合計215件である。' + f'{now}（日本標準時）の回答記録によると、' + waiting(root) + '\n\n'
+        text += '残り54局面には、出典ファイルに登録された候補手が合計215手ある。今回の調査は、その215手の候補手をすべて指定手とする。' + f'{now}（日本標準時）の回答記録によると、' + waiting(root) + '\n\n'
         text += '出力先の局面ファイル `bin/problem/midgame_best_move/midgame_best_move.txt` は、採点用の盤面・手番・採点石差・指定手内最善手を保存する。詳細ファイル `bin/problem/midgame_best_move/midgame_best_move_details.jsonl` は、同じ局面の指定手ごとの採用石差と探索記録を保存する。両ファイルは同じ行順で1行1局面を記録する。手の座標は左から列a〜h、上から行1〜8を表し、a1は左上である。\n\n'
-        text += '## 方法\n\n' + METHOD + table(['自己対戦中の空きマス数', '探索深さ', 'MPC設定'], LEVELS) + METHOD_REST
+        text += '## 方法\n\n' + METHOD + table(['自己対戦中の空きマス数', '探索深さ', 'MPC設定'], LEVELS) + METHOD_REST.replace('{continuation_record}', continuation_record(root, selection))
         text += '\n## 収録規則\n\n' + PUBLICATION
         text += '\n## 比較件数と追加調査の終了記録\n'
         text += f'次の比較件数表は、{now}（日本標準時）の保存記録を集計した表である。生成器は、自己対戦石差と読み切り石差の両方がある指定手を比較済みと数える。\n'
