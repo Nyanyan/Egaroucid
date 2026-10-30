@@ -28569,7 +28569,7 @@ total 517825250055 nodes in 772.268s NPS 670525322
 
 
 20026/10/30
-14700KF
+14700KF PGO largepage
 python .\ffotest.py start=40 end=59 exe=Egaroucid_for_Console_clang.exe n_threads=28
 
 Egaroucid for Console 7.9.0 Windows x64 SIMD (Clang) beta
