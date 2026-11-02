@@ -70,7 +70,7 @@ struct Options {
     std::string contest_book_dir;
     bool random_seed_specified;
     uint32_t random_seed;
-    std::string self_play_ggf_file; // empty: no GGF output of self play games
+    bool self_play_ggf; // print self play games in GGF instead of transcripts
 #ifdef INCLUDE_GGS
     bool ggs;
     std::string ggs_username;
@@ -450,22 +450,15 @@ Options get_options(std::vector<Commandline_option> commandline_options, std::st
             }
         }
     }
-    res.self_play_ggf_file = "";
-    if (find_commandline_option(commandline_options, ID_SELF_PLAY_GGF)) {
-        std::vector<std::string> arg = get_commandline_option_arg(commandline_options, ID_SELF_PLAY_GGF);
-        if (arg.size() != 1 || arg[0].empty()) {
-            std::cerr << "[ERROR] [FATAL] -selfplayggf requires a file" << std::endl;
-            std::exit(1);
-        }
-        if (
-            !find_commandline_option(commandline_options, ID_SELF_PLAY) &&
-            !find_commandline_option(commandline_options, ID_SELF_PLAY_LINE) &&
-            !find_commandline_option(commandline_options, ID_SELF_PLAY_BOARD)
-        ) {
-            std::cerr << "[ERROR] [FATAL] -selfplayggf requires -selfplay, -selfplayline or -selfplayboard" << std::endl;
-            std::exit(1);
-        }
-        res.self_play_ggf_file = arg[0];
+    res.self_play_ggf = find_commandline_option(commandline_options, ID_SELF_PLAY_GGF);
+    if (
+        res.self_play_ggf &&
+        !find_commandline_option(commandline_options, ID_SELF_PLAY) &&
+        !find_commandline_option(commandline_options, ID_SELF_PLAY_LINE) &&
+        !find_commandline_option(commandline_options, ID_SELF_PLAY_BOARD)
+    ) {
+        std::cerr << "[ERROR] [FATAL] -selfplayggf requires -selfplay, -selfplayline or -selfplayboard" << std::endl;
+        std::exit(1);
     }
 #ifdef INCLUDE_GGS
     res.ggs = find_commandline_option(commandline_options, ID_GGS);
