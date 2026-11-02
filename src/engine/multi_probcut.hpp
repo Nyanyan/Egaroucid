@@ -499,7 +499,7 @@ constexpr double END_MPC_SHALLOW_LOWER_TAIL[3] = {
 constexpr double END_MPC_SHALLOW_UPPER_TAIL[3] = {
     1.0859804512675133, 1.5634343141830378, 1.8446710563924853
 };
-// ceil(cushion * directional_tail * sigma), precomputed for the hot path.
+// ceil((cushion * directional_tail * sigma) * SEARCH_SCORE_SCALE), precomputed for the hot path.
 constexpr int END_MPC_SHALLOW_ERROR_HIGH[3][END_MPC_MODEL_SIZE] = {
     {6, 6, 7, 5, 6, 5, 6, 5, 5},
     {8, 8, 9, 7, 9, 7, 8, 6, 7},
@@ -561,9 +561,13 @@ inline int end_mpc_shallow_depth(int depth) {
 
 inline int end_mpc_shallow_error(uint_fast8_t mpc_level, int depth, bool high) {
     const int index = depth - END_MPC_MODEL_MIN_DEPTH;
-    return high
-        ? END_MPC_SHALLOW_ERROR_HIGH[mpc_level][index]
-        : END_MPC_SHALLOW_ERROR_LOW[mpc_level][index];
+    if constexpr (SEARCH_SCORE_SCALE == 1) {
+        return high
+            ? END_MPC_SHALLOW_ERROR_HIGH[mpc_level][index]
+            : END_MPC_SHALLOW_ERROR_LOW[mpc_level][index];
+    }
+    const double tail = high ? END_MPC_SHALLOW_LOWER_TAIL[mpc_level] : END_MPC_SHALLOW_UPPER_TAIL[mpc_level];
+    return std::ceil(END_MPC_SHALLOW_CUSHION * tail * END_MPC_SHALLOW_SIGMA[index] * SEARCH_SCORE_SCALE);
 }
 
 inline int end_mpc_shallow_gate_slack(
@@ -572,14 +576,20 @@ inline int end_mpc_shallow_gate_slack(
     (void)mpc_level;
     (void)depth;
     (void)high;
-    return END_MPC_SHALLOW_GATE_SLACK;
+    return END_MPC_SHALLOW_GATE_SLACK * SEARCH_SCORE_SCALE;
 }
 
 inline int end_mpc_static_threshold(int depth, int boundary, bool high) {
     const int index = depth - END_MPC_MODEL_MIN_DEPTH;
-    return boundary + (high
-        ? END_MPC_STATIC_HIGH_OFFSET[index]
-        : END_MPC_STATIC_LOW_OFFSET[index]);
+    if constexpr (SEARCH_SCORE_SCALE == 1) {
+        return boundary + (high
+            ? END_MPC_STATIC_HIGH_OFFSET[index]
+            : END_MPC_STATIC_LOW_OFFSET[index]);
+    }
+    const double offset = high
+        ? -END_MPC_STATIC_BIAS + END_MPC_STATIC_CUSHION * END_MPC_STATIC_LOWER_TAIL * END_MPC_STATIC_SIGMA[index]
+        : -END_MPC_STATIC_BIAS - END_MPC_STATIC_CUSHION * END_MPC_STATIC_UPPER_TAIL * END_MPC_STATIC_SIGMA[index];
+    return boundary + (high ? std::ceil(offset * SEARCH_SCORE_SCALE) : std::floor(offset * SEARCH_SCORE_SCALE));
 }
 
 #if defined(END_PROBCUT_CONTEXT_TRACE)
@@ -619,13 +629,13 @@ inline void end_probcut_trace_context(
         << shallow_depth << '\t'
         << static_cast<int>(search->n_discs) << '\t'
         << static_cast<int>(search->n_discs - search->root_n_discs) << '\t'
-        << alpha << '\t'
-        << beta << '\t'
+        << search_score_to_disc(alpha) << '\t'
+        << search_score_to_disc(beta) << '\t'
         << direction << '\t'
-        << d0_value << '\t'
+        << search_score_to_disc(d0_value) << '\t'
         << legal_count << '\t'
         << static_cast<int>(mpc_level) << '\t'
-        << threshold << '\t'
+        << search_score_to_disc(threshold) << '\t'
         << static_cast<int>(gate_passed) << '\t'
         << static_cast<int>(static_probe)
         << '\n';
@@ -727,9 +737,9 @@ inline double probcut_sigma_end(int n_discs, int depth) {
 }
 
 inline int probcut_error_end(uint_fast8_t mpc_level, double sigma) {
-    return ceil(
+    return ceil((
         MPC_ERROR_SCALE * MPC_SELECTIVITY_Z_END[mpc_level] * sigma
-    );
+    ) * SEARCH_SCORE_SCALE);
 }
 
 // Historical helper name; it has always represented the endgame/base table.
@@ -738,9 +748,9 @@ inline int probcut_error(uint_fast8_t mpc_level, double sigma) {
 }
 
 inline int probcut_error_mid(uint_fast8_t mpc_level, double sigma) {
-    return ceil(
+    return ceil((
         MPC_ERROR_SCALE * MPC_SELECTIVITY_Z_MID[mpc_level] * sigma
-    );
+    ) * SEARCH_SCORE_SCALE);
 }
 
 template<bool IsEndSearch>
@@ -820,7 +830,7 @@ inline Mpc_gate_slack_env mpc_gate_slack_from_env() {
 inline const Mpc_gate_slack_env mpc_gate_slack_env = mpc_gate_slack_from_env();
 #endif
 
-inline int mpc_shallow_gate_slack(int depth, bool high, bool is_end_search) {
+inline int mpc_shallow_gate_slack_discs(int depth, bool high, bool is_end_search) {
 #ifdef EGAROUCID_MPC_U_ENV
     if (!is_end_search && mpc_gate_slack_env.on) {
         const Mpc_gate_slack_env &e = mpc_gate_slack_env;
@@ -866,6 +876,10 @@ inline int mpc_shallow_gate_slack(int depth, bool high, bool is_end_search) {
     return MPC_ERROR0_OFFSET;
 }
 
+inline int mpc_shallow_gate_slack(int depth, bool high, bool is_end_search) {
+    return mpc_shallow_gate_slack_discs(depth, high, is_end_search) * SEARCH_SCORE_SCALE;
+}
+
 int nega_alpha_ordering_nws(Search *search, int alpha, int depth, Nws_node_hint node_hint, uint64_t legal, const bool is_end_search, const Search_cancellation_context &cancellation);
 int nega_alpha_ordering_nws(Search *search, int alpha, int depth, Nws_node_hint node_hint, uint64_t legal, const bool is_end_search, bool *searching);
 
@@ -885,8 +899,8 @@ struct Mpc_d0 {
 
     int at(int threshold) {
 #if defined(EGAROUCID_NNUE) && defined(EGAROUCID_NNUE_LAZY)
-        if (!exact && value - EGAROUCID_NNUE_LAZY <= threshold && threshold <= value + EGAROUCID_NNUE_LAZY) {
-            value = mid_evaluate_nnue(search, raw);
+        if (!exact && value - EGAROUCID_NNUE_LAZY * SEARCH_SCORE_SCALE <= threshold && threshold <= value + EGAROUCID_NNUE_LAZY * SEARCH_SCORE_SCALE) {
+            value = mid_evaluate_nnue<SEARCH_SCORE_SCALE>(search, raw);
             exact = true;
         }
 #else
@@ -900,7 +914,7 @@ struct Mpc_d0 {
     int exact_value() {
 #if defined(EGAROUCID_NNUE) && defined(EGAROUCID_NNUE_LAZY)
         if (!exact) {
-            value = mid_evaluate_nnue(search, raw);
+            value = mid_evaluate_nnue<SEARCH_SCORE_SCALE>(search, raw);
             exact = true;
         }
 #endif
@@ -961,7 +975,7 @@ inline double nnue_mpc_u_multiplier(Search *search, int depth, bool is_end_searc
 
 #ifdef EGAROUCID_NNUE
 inline int nnue_mpc_scale_error(int error, double mult) {
-    return mult == 1.0 ? error : std::max(1, (int)std::ceil(error * mult));
+    return mult == 1.0 ? error : std::max(SEARCH_SCORE_SCALE, (int)std::ceil(error * mult));
 }
 #endif
 
@@ -997,7 +1011,7 @@ static_assert(EGAROUCID_NNUE_END_MPC_NET_MAX_DEPTH >= 18, "EGAROUCID_NNUE_END_MP
 /*
     MPC margins from the MPC error network alone: for the test (deep depth D, shallow depth s; s = 0: the
     static evaluation) e = deep - shallow has mean mu and scale sigma from the head of the network output u
-    (src/tools/nnue/train_mpc_error.py); high margin ceil(z sigma - mu), low margin ceil(z sigma + mu), with z
+    (src/tools/nnue/train_mpc_error.py); high margin ceil((z sigma - mu) * SEARCH_SCORE_SCALE), low margin ceil((z sigma + mu) * SEARCH_SCORE_SCALE), with z
     per group and MPC level (nnue_mpc_net_head.hpp). No depth / disc-count sigma formula, no u03.
 */
 enum Mpc_net_group { MPC_NET_MID_STATIC = 0, MPC_NET_MID_SHALLOW = 1, MPC_NET_END_STATIC = 2, MPC_NET_END_SHALLOW = 3 };
@@ -1023,11 +1037,11 @@ struct Mpc_net_margins {
 
 inline Mpc_net_margins mpc_net_margins(int group, double z, double u, int n_discs, int deep_depth, int shallow_depth, int static_value) {
     const double n = (n_discs - 28.0) / 14.0;
-    const double fm[5] = {1.0, (double)(deep_depth & 1), n, u, static_value / 32.0};
+    const double fm[5] = {1.0, (double)(deep_depth & 1), n, u, static_value / (32.0 * SEARCH_SCORE_SCALE)};
     // depths beyond the training data keep the edge value
     const double fs[7] = {
         1.0, n, std::min<double>(shallow_depth, nnue_mpc_net::S_MAX[group]) / 13.0,
-        std::min<double>(deep_depth - shallow_depth, nnue_mpc_net::GAP_MAX[group]) / 13.0, u, u * u, std::abs(static_value) / 32.0
+        std::min<double>(deep_depth - shallow_depth, nnue_mpc_net::GAP_MAX[group]) / 13.0, u, u * u, std::abs(static_value) / (32.0 * SEARCH_SCORE_SCALE)
     };
     double mu = 0.0, ls = 0.0;
     for (int i = 0; i < 5; ++i) {
@@ -1052,13 +1066,13 @@ inline Mpc_net_margins mpc_net_margins(int group, double z, double u, int n_disc
         const double ratio_low = probcut_sigma_mid_direction(n_discs, shallow_depth, deep_depth, false) / denominator_low;
         assert(std::isfinite(ratio_high) && ratio_high > 0.0);
         assert(std::isfinite(ratio_low) && ratio_low > 0.0);
-        m.high = std::max(1, (int)std::ceil(zs * ratio_high - mu));
-        m.low = std::max(1, (int)std::ceil(zs * ratio_low + mu));
+        m.high = std::max(SEARCH_SCORE_SCALE, (int)std::ceil((zs * ratio_high - mu) * SEARCH_SCORE_SCALE));
+        m.low = std::max(SEARCH_SCORE_SCALE, (int)std::ceil((zs * ratio_low + mu) * SEARCH_SCORE_SCALE));
         return m;
     }
 #endif
-    m.high = std::max(1, (int)std::ceil(zs - mu));
-    m.low = std::max(1, (int)std::ceil(zs + mu));
+    m.high = std::max(SEARCH_SCORE_SCALE, (int)std::ceil((zs - mu) * SEARCH_SCORE_SCALE));
+    m.low = std::max(SEARCH_SCORE_SCALE, (int)std::ceil((zs + mu) * SEARCH_SCORE_SCALE));
     return m;
 }
 
@@ -1071,14 +1085,14 @@ inline double mpc_net_u(Search *search, int depth, Mpc_d0 &d0) {
     if (depth >= EGAROUCID_NNUE_MPC_NET_MIN_DEPTH) {
         double u;
 #if defined(EGAROUCID_NNUE_LAZY)
-        const int value = mid_evaluate_nnue_and_u(search, d0.exact ? INT_MIN : d0.raw, &u);
+        const int value = mid_evaluate_nnue_and_u<SEARCH_SCORE_SCALE>(search, d0.exact ? INT_MIN : d0.raw, &u);
         if (!d0.exact) {
             d0.value = value;
             d0.exact = true;
         }
 #else
         (void)d0;
-        mid_evaluate_nnue_and_u(search, INT_MIN, &u);
+        mid_evaluate_nnue_and_u<SEARCH_SCORE_SCALE>(search, INT_MIN, &u);
 #endif
         return u;
     }
@@ -1105,7 +1119,7 @@ inline Mpc_d0 mpc_d0_evaluate(Search *search) {
     if (!search_uses_separate_shallow_evaluation(search)) {
         Mpc_d0 d0{search, 0};
         d0.raw = mid_evaluate_raw(search);
-        d0.value = mid_evaluate_round(d0.raw);
+        d0.value = mid_evaluate_round<SEARCH_SCORE_SCALE>(d0.raw);
         d0.exact = false;
         return d0;
     }
@@ -1136,8 +1150,8 @@ inline bool mpc_end_static_eval_cut(
     }
 #ifdef EGAROUCID_NNUE
     if (u_mult != 1.0) {
-        static_high_threshold = beta + (int)std::ceil(-END_MPC_STATIC_BIAS + (end_mpc_static_threshold(depth, 0, true) + END_MPC_STATIC_BIAS) * u_mult);
-        static_low_threshold = alpha + (int)std::floor(-END_MPC_STATIC_BIAS + (end_mpc_static_threshold(depth, 0, false) + END_MPC_STATIC_BIAS) * u_mult);
+        static_high_threshold = beta + (int)std::ceil(-END_MPC_STATIC_BIAS * SEARCH_SCORE_SCALE + (end_mpc_static_threshold(depth, 0, true) + END_MPC_STATIC_BIAS * SEARCH_SCORE_SCALE) * u_mult);
+        static_low_threshold = alpha + (int)std::floor(-END_MPC_STATIC_BIAS * SEARCH_SCORE_SCALE + (end_mpc_static_threshold(depth, 0, false) + END_MPC_STATIC_BIAS * SEARCH_SCORE_SCALE) * u_mult);
     }
 #else
     (void)u_mult;
@@ -1156,11 +1170,11 @@ inline bool mpc_end_static_eval_cut(
     );
 #endif
     if (d0.ge(static_high_threshold)) {
-        *v = beta + (beta & 1);
+        *v = search_score_even_ceil(beta);
         return true;
     }
     if (d0.le(static_low_threshold)) {
-        *v = alpha - (alpha & 1);
+        *v = search_score_even_floor(alpha);
         return true;
     }
 #else
@@ -1229,25 +1243,25 @@ inline bool mpc_end_recalibrated_shallow(
     Mpc_probe_scope probe(*search, false, true);
     Move_ordering_eval_scope evaluation_scope(*search, shallow_depth, true);
     if (
-        high_gate && high_threshold <= SCORE_MAX &&
+        high_gate && high_threshold <= SEARCH_SCORE_MAX &&
         nega_alpha_ordering_nws(
             search, high_threshold - 1, shallow_depth,
             Nws_node_hint::no_static_eval(), legal, false,
             searchings
         ) >= high_threshold
     ) {
-        *v = beta + (beta & 1);
+        *v = search_score_even_ceil(beta);
         return true;
     }
     if (
-        low_gate && low_threshold >= -SCORE_MAX &&
+        low_gate && low_threshold >= -SEARCH_SCORE_MAX &&
         nega_alpha_ordering_nws(
             search, low_threshold, shallow_depth,
             Nws_node_hint::no_static_eval(), legal, false,
             searchings
         ) <= low_threshold
     ) {
-        *v = alpha - (alpha & 1);
+        *v = search_score_even_floor(alpha);
         return true;
     }
     return false;
@@ -1273,15 +1287,15 @@ inline int mpc_static_error(
 #else
     const double mpct = mpc_selectivity_z(mpc_level, IsEndSearch);
     if constexpr (IsEndSearch) {
-        return ceil(
+        return ceil((
             MPC_ERROR_SCALE * mpct *
             probcut_sigma_end_direction(n_discs, 0, high)
-        );
+        ) * SEARCH_SCORE_SCALE);
     } else {
-        return ceil(
+        return ceil((
             MPC_ERROR_SCALE * mpct *
             probcut_sigma_mid_direction(n_discs, 0, depth, high)
-        );
+        ) * SEARCH_SCORE_SCALE);
     }
 #endif
 }
@@ -1327,7 +1341,7 @@ inline void mpc_search_errors(
         );
         if (eval_error) {
             double sigma_0 = probcut_sigma_end_direction(n_discs, 0, high);
-            *eval_error = ceil(MPC_ERROR_SCALE * mpct * 0.5 * (sigma_0 + sigma_search));
+            *eval_error = ceil((MPC_ERROR_SCALE * mpct * 0.5 * (sigma_0 + sigma_search)) * SEARCH_SCORE_SCALE);
         }
     } else {
         sigma_search = probcut_sigma_mid_direction(
@@ -1337,10 +1351,10 @@ inline void mpc_search_errors(
             double sigma_0 = probcut_sigma_mid_direction(
                 n_discs, 0, depth, high
             );
-            *eval_error = ceil(MPC_ERROR_SCALE * mpct * 0.5 * (sigma_0 + sigma_search));
+            *eval_error = ceil((MPC_ERROR_SCALE * mpct * 0.5 * (sigma_0 + sigma_search)) * SEARCH_SCORE_SCALE);
         }
     }
-    *error_search = ceil(MPC_ERROR_SCALE * mpct * sigma_search);
+    *error_search = ceil((MPC_ERROR_SCALE * mpct * sigma_search) * SEARCH_SCORE_SCALE);
 #endif
 }
 
@@ -1372,7 +1386,7 @@ struct Mpc_counters {
     uint64_t h_n[19][2][32][4] = {}, h_cut[19][2][32][4] = {}, h_nodes[19][2][32][4] = {};
     void hist(int depth, int side, int gap, double du, bool cut, uint64_t nodes) {
         if (depth > 18) return;
-        const int g = std::clamp(gap + 8, 0, 31);
+        const int g = std::clamp(score_floor_div(gap) + 8, 0, 31);
         const int ub = du < -0.4 ? 0 : (du < 0.0 ? 1 : (du < 0.4 ? 2 : 3));
         ++h_n[depth][side][g][ub];
         h_cut[depth][side][g][ub] += cut;
@@ -1437,7 +1451,7 @@ inline bool mpc_impl(Search* search, int alpha, int beta, int depth, uint64_t le
 #endif
         } else {
             d0value = search_uses_separate_shallow_evaluation(search) ? mid_evaluate_for_search(search)
-                : (use_dim0_mpc_eval ? mid_evaluate_dim0(search) : mid_evaluate_diff(search));
+                : (use_dim0_mpc_eval ? mid_evaluate_dim0<SEARCH_SCORE_SCALE>(search) : mid_evaluate_diff<SEARCH_SCORE_SCALE>(search));
         }
     } else {
         d0value = mid_evaluate_for_search(search);
@@ -1470,11 +1484,13 @@ inline bool mpc_impl(Search* search, int alpha, int beta, int depth, uint64_t le
     constexpr double u_mult = 1.0;
 #endif
     if constexpr (IsEndSearch) {
-        if ((alpha & 1) == 0) {
-            alpha += 1;
-        }
-        if ((beta & 1) == 0) {
-            beta -= 1;
+        // Use the odd-disc midpoint of each gap between exact scores.
+        if constexpr (SEARCH_SCORE_SCALE == 1) {
+            if ((alpha & 1) == 0) alpha += 1;
+            if ((beta & 1) == 0) beta -= 1;
+        } else {
+            alpha = search_score_even_floor(alpha) + SEARCH_SCORE_SCALE;
+            beta = search_score_even_ceil(beta) - SEARCH_SCORE_SCALE;
         }
         if (use_recalibrated_end_mpc(mpc_level, depth)) {
 #if defined(EGAROUCID_NNUE_MPC_NET)
@@ -1544,14 +1560,14 @@ inline bool mpc_impl(Search* search, int alpha, int beta, int depth, uint64_t le
         if (d0.ge(beta + static_error_high)) {
             *v = beta;
             if constexpr (IsEndSearch) {
-                *v += beta & 1;
+                *v = search_score_even_ceil(beta);
             }
             return true;
         }
         if (d0.le(alpha - static_error_low)) {
             *v = alpha;
             if constexpr (IsEndSearch) {
-                *v -= alpha & 1;
+                *v = search_score_even_floor(alpha);
             }
             return true;
         }
@@ -1583,13 +1599,13 @@ inline bool mpc_impl(Search* search, int alpha, int beta, int depth, uint64_t le
         //     error_search += 1.5;
         // }
         const int error_0_high = std::max(
-            1,
+            SEARCH_SCORE_SCALE,  // at least one disc
             error_search_high - mpc_shallow_gate_slack(
                 depth, true, IsEndSearch
             )
         );
         const int error_0_low = std::max(
-            1,
+            SEARCH_SCORE_SCALE,  // at least one disc
             error_search_low - mpc_shallow_gate_slack(
                 depth, false, IsEndSearch
             )
@@ -1621,21 +1637,21 @@ inline bool mpc_impl(Search* search, int alpha, int beta, int depth, uint64_t le
         // decides it, as the probe's own transposition cutoff would, even
         // when the static evaluation did not suggest running the probe.
         {
-            int tt_lower = -SCORE_MAX, tt_upper = SCORE_MAX;
+            int tt_lower = -SEARCH_SCORE_MAX, tt_upper = SEARCH_SCORE_MAX;
             if (transposition_table.get_bounds(search, search->board.hash(), search_depth, &tt_lower, &tt_upper)) {
                 const int pc_beta = beta + error_search_high;
-                if (pc_beta <= SCORE_MAX && pc_beta <= tt_lower) {
+                if (pc_beta <= SEARCH_SCORE_MAX && pc_beta <= tt_lower) {
                     *v = beta;
                     if constexpr (IsEndSearch) {
-                        *v += beta & 1;
+                        *v = search_score_even_ceil(beta);
                     }
                     return true;
                 }
                 const int pc_alpha = alpha - error_search_low;
-                if (pc_alpha >= -SCORE_MAX && tt_upper <= pc_alpha) {
+                if (pc_alpha >= -SEARCH_SCORE_MAX && tt_upper <= pc_alpha) {
                     *v = alpha;
                     if constexpr (IsEndSearch) {
-                        *v -= alpha & 1;
+                        *v = search_score_even_floor(alpha);
                     }
                     return true;
                 }
@@ -1645,7 +1661,7 @@ inline bool mpc_impl(Search* search, int alpha, int beta, int depth, uint64_t le
         if (d0.ge(beta + error_0_high)) {
             EGAROUCID_MPC_COUNT(gate_high, depth);
             int pc_beta = beta + error_search_high;
-            if (pc_beta <= SCORE_MAX) {
+            if (pc_beta <= SEARCH_SCORE_MAX) {
                 EGAROUCID_MPC_PROBE_BEGIN();
                 const bool probe_cut = nega_alpha_ordering_nws(search, pc_beta - 1, search_depth, Nws_node_hint::no_static_eval(), legal, false, searchings) >= pc_beta;
                 EGAROUCID_MPC_PROBE_END(high, depth, probe_cut);
@@ -1656,7 +1672,7 @@ inline bool mpc_impl(Search* search, int alpha, int beta, int depth, uint64_t le
                     EGAROUCID_MPC_COUNT(cut_high, depth);
                     *v = beta;
                     if constexpr (IsEndSearch) {
-                        *v += beta & 1;
+                        *v = search_score_even_ceil(beta);
                     }
                     return true;
                 }
@@ -1665,7 +1681,7 @@ inline bool mpc_impl(Search* search, int alpha, int beta, int depth, uint64_t le
         if (d0.le(alpha - error_0_low)) {
             EGAROUCID_MPC_COUNT(gate_low, depth);
             int pc_alpha = alpha - error_search_low;
-            if (pc_alpha >= -SCORE_MAX) {
+            if (pc_alpha >= -SEARCH_SCORE_MAX) {
                 EGAROUCID_MPC_PROBE_BEGIN();
                 const bool probe_cut = nega_alpha_ordering_nws(search, pc_alpha, search_depth, Nws_node_hint::no_static_eval(), legal, false, searchings) <= pc_alpha;
                 EGAROUCID_MPC_PROBE_END(low, depth, probe_cut);
@@ -1676,7 +1692,7 @@ inline bool mpc_impl(Search* search, int alpha, int beta, int depth, uint64_t le
                     EGAROUCID_MPC_COUNT(cut_low, depth);
                     *v = alpha;
                     if constexpr (IsEndSearch) {
-                        *v -= alpha & 1;
+                        *v = search_score_even_floor(alpha);
                     }
                     return true;
                 }
@@ -1727,17 +1743,17 @@ inline bool predict_all_node(Search* search, int alpha, int depth, uint64_t lega
 #else
     const double mpct = mpc_selectivity_z(mpc_level, is_end_search);
     if (is_end_search) {
-        error_search = ceil(
+        error_search = ceil((
             mpct * probcut_sigma_end_direction(
                 search->n_discs, search_depth, false
             )
-        );
-        error_0 = ceil(
+        ) * SEARCH_SCORE_SCALE);
+        error_0 = ceil((
             mpct * probcut_sigma_end_direction(search->n_discs, 0, false)
-        );
+        ) * SEARCH_SCORE_SCALE);
     }else{
-        error_search = ceil(mpct * probcut_sigma(search->n_discs, search_depth, depth));
-        error_0 = ceil(mpct * probcut_sigma(search->n_discs, 0, depth));
+        error_search = ceil((mpct * probcut_sigma(search->n_discs, search_depth, depth)) * SEARCH_SCORE_SCALE);
+        error_0 = ceil((mpct * probcut_sigma(search->n_discs, 0, depth)) * SEARCH_SCORE_SCALE);
     }
 #endif
 #if USE_DIM0_ONLY_EVALUATION
@@ -1745,11 +1761,11 @@ inline bool predict_all_node(Search* search, int alpha, int depth, uint64_t lega
 #else
     const bool use_dim0_mpc_eval = eval_fm_enabled && eval_fm_use_dim0_mpc_search && !is_end_search;
     int d0value = search_uses_separate_shallow_evaluation(search) ? mid_evaluate_for_search(search)
-        : (use_dim0_mpc_eval ? mid_evaluate_dim0(search) : mid_evaluate_diff(search));
+        : (use_dim0_mpc_eval ? mid_evaluate_dim0<SEARCH_SCORE_SCALE>(search) : mid_evaluate_diff<SEARCH_SCORE_SCALE>(search));
 #endif
     if (d0value <= alpha - (error_search + error_0) / 2) {
         int pc_alpha = alpha - error_search;
-        if (pc_alpha > -SCORE_MAX) {
+        if (pc_alpha > -SEARCH_SCORE_MAX) {
             Move_ordering_eval_scope evaluation_scope(*search, search_depth, is_end_search);
 #if !USE_DIM0_ONLY_EVALUATION
             const bool saved_use_dim0_mpc_eval = search->use_dim0_mpc_eval;

@@ -203,12 +203,14 @@ public:
         data->get_moves(moves);
         return true;
     }
+    // Disc-facing diagnostics; ordinary search probes retain fine bounds.
     void get_info(Board board, int *l, int *u, uint_fast8_t moves[], int *d, uint_fast8_t *mpc) {
         auto &b = bucket(board.hash());
         if (!possible_hit(b, board)) return;
         std::lock_guard lock(b.lanes[0].lock);
         if (auto *data = find(b, board, 0, 0, true)) {
-            data->get_bounds(l, u); data->get_moves(moves);
+            data->get_bounds(l, u);
+            *l = search_score_to_disc(*l); *u = search_score_to_disc(*u); data->get_moves(moves);
             *d = data->get_depth(); *mpc = data->get_mpc_level();
         }
     }
@@ -222,7 +224,7 @@ public:
         int l, u; return bounds(s->board, h, 0, 0, true, &l, &u);
     }
     int has_node_any_level_cutoff(const Search *s, uint32_t h, int d, int alpha, int beta) {
-        int l = -SCORE_MAX, u = SCORE_MAX;
+        int l = -SEARCH_SCORE_MAX, u = SEARCH_SCORE_MAX;
         if (!has_node_any_level_get_bounds(s, h, d, &l, &u)) return TRANSPOSITION_TABLE_NOT_HAS_NODE;
         if (u <= alpha) return u;
         if (l >= beta) return l;

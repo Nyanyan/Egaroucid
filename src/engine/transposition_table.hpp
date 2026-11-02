@@ -38,8 +38,8 @@ constexpr size_t TRANSPOSITION_TABLE_STACK_SIZE = hash_sizes[DEFAULT_HASH_LEVEL]
 constexpr int N_TRANSPOSITION_MOVES = 2;
 constexpr double TT_REGISTER_THRESHOLD_RATE = 0.4;
 
-constexpr int TRANSPOSITION_TABLE_HAS_NODE = 100;
-constexpr int TRANSPOSITION_TABLE_NOT_HAS_NODE = -100;
+constexpr int TRANSPOSITION_TABLE_HAS_NODE = 100 * SEARCH_SCORE_SCALE;
+constexpr int TRANSPOSITION_TABLE_NOT_HAS_NODE = -100 * SEARCH_SCORE_SCALE;
 
 bool transposition_table_auto_reset_importance = true;
 
@@ -66,21 +66,21 @@ class Hash_data {
         uint8_t mpc_level;
         uint8_t depth;
         uint8_t importance;
-        int8_t lower;
-        int8_t upper;
+        Search_score_storage lower;
+        Search_score_storage upper;
         uint8_t moves[N_TRANSPOSITION_MOVES];
 
     public:
 
         //Hash_data()
-        //    : lower(-SCORE_MAX), upper(SCORE_MAX), moves({MOVE_UNDEFINED, MOVE_UNDEFINED}), level({0, 0}), importance(0) {}
+        //    : lower(-SEARCH_SCORE_MAX), upper(SEARCH_SCORE_MAX), moves({MOVE_UNDEFINED, MOVE_UNDEFINED}), level({0, 0}), importance(0) {}
         
         /*
             @brief Initialize a node
         */
         inline void init() {
-            lower = -SCORE_MAX;
-            upper = SCORE_MAX;
+            lower = -SEARCH_SCORE_MAX;
+            upper = SEARCH_SCORE_MAX;
             moves[0] = MOVE_UNDEFINED;
             moves[1] = MOVE_UNDEFINED;
             mpc_level = 0;
@@ -98,18 +98,18 @@ class Hash_data {
         */
         inline void reg_same_level(const int alpha, const int beta, const int value, const int policy) {
             if (value < beta && value < upper) {
-                upper = (int8_t)value;
+                upper = static_cast<Search_score_storage>(value);
                 if (alpha < value && value < lower) {
                     lower = value;
                 }
             }
             if (alpha < value && lower < value) {
-                lower = (int8_t)value;
+                lower = static_cast<Search_score_storage>(value);
                 if (value < beta && upper < value) {
                     upper = value;
                 }
             }
-            if ((alpha < value || value == -SCORE_MAX) && moves[0] != policy && is_valid_policy(policy)) {
+            if ((alpha < value || value == -SEARCH_SCORE_MAX) && moves[0] != policy && is_valid_policy(policy)) {
                 moves[1] = moves[0];
                 moves[0] = (uint8_t)policy;
             }
@@ -131,16 +131,16 @@ class Hash_data {
         */
         inline void reg_new_level(const int d, const uint_fast8_t ml, const int alpha, const int beta, const int value, const int policy) {
             if (value < beta) {
-                upper = (int8_t)value;
+                upper = static_cast<Search_score_storage>(value);
             } else {
-                upper = SCORE_MAX;
+                upper = SEARCH_SCORE_MAX;
             }
             if (alpha < value) {
-                lower = (int8_t)value;
+                lower = static_cast<Search_score_storage>(value);
             } else {
-                lower = -SCORE_MAX;
+                lower = -SEARCH_SCORE_MAX;
             }
-            if ((alpha < value || value == -SCORE_MAX) && moves[0] != policy && is_valid_policy(policy)) {
+            if ((alpha < value || value == -SEARCH_SCORE_MAX) && moves[0] != policy && is_valid_policy(policy)) {
                 moves[1] = moves[0];
                 moves[0] = policy;
             }
@@ -164,16 +164,16 @@ class Hash_data {
         */
         inline void reg_new_data(const int d, const uint_fast8_t ml, const int alpha, const int beta, const int value, const int policy) {
             if (value < beta) {
-                upper = (int8_t)value;
+                upper = static_cast<Search_score_storage>(value);
             } else {
-                upper = SCORE_MAX;
+                upper = SEARCH_SCORE_MAX;
             }
             if (alpha < value) {
-                lower = (int8_t)value;
+                lower = static_cast<Search_score_storage>(value);
             } else {
-                lower = -SCORE_MAX;
+                lower = -SEARCH_SCORE_MAX;
             }
-            if ((alpha < value || value == -SCORE_MAX) && moves[0] != policy) {
+            if ((alpha < value || value == -SEARCH_SCORE_MAX) && moves[0] != policy) {
                 moves[0] = policy;
             } else {
                 moves[0] = MOVE_UNDEFINED;
@@ -900,6 +900,7 @@ class Transposition_table {
             return false;
         }
 
+        // Disc-facing diagnostics; ordinary search probes retain fine bounds.
         inline void get_info(Board board, int *lower, int *upper, uint_fast8_t moves[], int *depth, uint_fast8_t *mpc_level) {
             uint32_t hash = board.hash();
             Hash_node *node = get_node(hash);
@@ -908,6 +909,8 @@ class Transposition_table {
                     node->lock.lock();
                         if (node->board.player == board.player && node->board.opponent == board.opponent) {
                             node->data.get_bounds(lower, upper);
+                            *lower = search_score_to_disc(*lower);
+                            *upper = search_score_to_disc(*upper);
                             node->data.get_moves(moves);
                             *depth = node->data.get_depth();
                             *mpc_level = node->data.get_mpc_level();

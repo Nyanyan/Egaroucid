@@ -105,7 +105,7 @@ inline void ybwc_shared_worker(
         if (!global_searching || !is_searching(cancellation)) break;
         // Undefined values can be negated while propagating out of a search;
         // they are never a bound even if the immediate local flag is still set.
-        if (g < -SCORE_MAX || g > SCORE_MAX) {
+        if (g < -SEARCH_SCORE_MAX || g > SEARCH_SCORE_MAX) {
             split.cancel();
             break;
         }

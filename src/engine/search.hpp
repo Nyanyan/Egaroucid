@@ -82,29 +82,29 @@ class Nws_node_hint {
 
     public:
         static constexpr Nws_node_hint after_pass() {
-            return Nws_node_hint(SCORE_INF);
+            return Nws_node_hint(SEARCH_SCORE_INF);
         }
 
         static constexpr Nws_node_hint no_static_eval() {
-            return Nws_node_hint(SCORE_UNDEFINED);
+            return Nws_node_hint(SEARCH_SCORE_UNDEFINED);
         }
 
         static Nws_node_hint from_optional_static_eval(const int static_eval) {
-            if (static_eval == SCORE_UNDEFINED) {
+            if (static_eval == SEARCH_SCORE_UNDEFINED) {
                 return no_static_eval();
             }
 #if defined(EGAROUCID_VALIDATE_NWS_STATIC_EVAL_REUSE)
-            assert(-SCORE_MAX <= static_eval && static_eval <= SCORE_MAX);
+            assert(-SEARCH_SCORE_MAX <= static_eval && static_eval <= SEARCH_SCORE_MAX);
 #endif
             return Nws_node_hint(static_eval);
         }
 
         constexpr bool is_after_pass() const {
-            return value == SCORE_INF;
+            return value == SEARCH_SCORE_INF;
         }
 
         constexpr bool has_static_eval() const {
-            return -SCORE_MAX <= value && value <= SCORE_MAX;
+            return -SEARCH_SCORE_MAX <= value && value <= SEARCH_SCORE_MAX;
         }
 
         int get_static_eval() const {
@@ -922,7 +922,7 @@ struct Flip_value {
 inline void calc_flip_value(Flip_value *flip_value, Board *board, const uint_fast8_t cell) {
     calc_flip(&flip_value->flip, board, cell);
     flip_value->value = 0;
-    flip_value->static_eval = SCORE_UNDEFINED;
+    flip_value->static_eval = SEARCH_SCORE_UNDEFINED;
     flip_value->n_legal = LEGAL_UNDEFINED;
 }
 

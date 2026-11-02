@@ -619,6 +619,7 @@ inline int mid_evaluate(Board *board) {
     @param search               search information
     @return evaluation value
 */
+template<int Scale = 1>
 inline int mid_evaluate_diff(Search *search) {
     int phase_idx, num0;
     phase_idx = search->phase();
@@ -627,29 +628,31 @@ inline int mid_evaluate_diff(Search *search) {
 #if !USE_DIM0_ONLY_EVALUATION
     res += eval_fm_calc(phase_idx, &search->eval);
 #endif
-    res += res >= 0 ? STEP_2 : -STEP_2;
-    res /= STEP;
-    res = std::clamp(res, -SCORE_MAX, SCORE_MAX);
+    res += res >= 0 ? (STEP / Scale / 2) : -(STEP / Scale / 2);
+    res /= (STEP / Scale);
+    res = std::clamp(res, -SCORE_MAX * Scale, SCORE_MAX * Scale);
     return res;
 }
 
 #if !USE_DIM0_ONLY_EVALUATION
+template<int Scale = 1>
 inline int mid_evaluate_move_ordering_dim0(Search *search) {
     const int phase_idx = search->phase();
     const int num0 = pop_count_ull(search->board.player);
     int res = calc_pattern_move_ordering_mid_dim0(phase_idx, &search->eval) + eval_num_arr_move_ordering_mid_dim0[phase_idx][num0];
-    res += res >= 0 ? STEP_2 : -STEP_2;
-    res /= STEP;
-    res = std::clamp(res, -SCORE_MAX, SCORE_MAX);
+    res += res >= 0 ? (STEP / Scale / 2) : -(STEP / Scale / 2);
+    res /= (STEP / Scale);
+    res = std::clamp(res, -SCORE_MAX * Scale, SCORE_MAX * Scale);
     return res;
 }
 #endif
 
+template<int Scale = 1>
 inline int mid_evaluate_dim0(Search *search) {
 #if USE_DIM0_ONLY_EVALUATION
-    return mid_evaluate_diff(search);
+    return mid_evaluate_diff<Scale>(search);
 #else
-    return mid_evaluate_move_ordering_dim0(search);
+    return mid_evaluate_move_ordering_dim0<Scale>(search);
 #endif
 }
 

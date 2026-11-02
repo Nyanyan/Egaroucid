@@ -14,6 +14,7 @@
     -DHAS_ARM_PROCESSOR : ARM Processor
     -DHAS_AMD_PROCESSOR : Optimization for AMD CPU
     -DHAS_32_BIT_OS     : 32bit environment
+    -DEGAROUCID_SCORE_SCALE=1|2|4 : search units per disc (default 1)
     -DIS_GGS_3MIN       : 3-minute GGS profile (requires IS_GGS_TOURNAMENT)
     -DEGAROUCID_LARGE_PAGES : transposition table and evaluation tables in 2 MiB large pages
                               (Windows, needs "Lock pages in memory", see large_pages.hpp)

@@ -144,6 +144,7 @@ inline bool load_eval_move_ordering_aux_file(const char *file, bool show_log) {
     return load_eval_move_ordering_model_file(file, show_log, true);
 }
 
+template<int Scale = 1>
 inline int mid_evaluate_separate_move_ordering(Search *search, bool auxiliary = false) {
     const bool use_auxiliary = auxiliary && eval_move_ordering_aux_enabled;
     const auto &model_num = use_auxiliary ? eval_move_ordering_aux_num : eval_move_ordering_mid_num;
@@ -180,8 +181,8 @@ inline int mid_evaluate_separate_move_ordering(Search *search, bool auxiliary = 
     }
 #endif
     result += model_num[phase][pop_count_ull(search->board.player)];
-    result += result >= 0 ? STEP_2 : -STEP_2;
-    return std::clamp(result / STEP, -SCORE_MAX, SCORE_MAX);
+    result += result >= 0 ? (STEP / Scale / 2) : -(STEP / Scale / 2);
+    return std::clamp(result / (STEP / Scale), -SCORE_MAX * Scale, SCORE_MAX * Scale);
 }
 #else
 inline constexpr bool eval_move_ordering_mid_enabled = false;
@@ -239,13 +240,13 @@ inline int mid_evaluate_for_ordering(Search *search) {
 #if USE_SEPARATE_MID_MOVE_ORDERING_EVALUATION && !defined(USE_NNUE_EVALUATION)
     const auto model = search_static_ordering_model(search);
     if (model != Move_ordering_model::ordinary) {
-        return mid_evaluate_separate_move_ordering(search, model == Move_ordering_model::secondary);
+        return mid_evaluate_separate_move_ordering<SEARCH_SCORE_SCALE>(search, model == Move_ordering_model::secondary);
     }
 #endif
 #if USE_DIM0_ONLY_EVALUATION
-    return mid_evaluate_diff(search);
+    return mid_evaluate_diff<SEARCH_SCORE_SCALE>(search);
 #else
-    return mid_evaluate_move_ordering_dim0(search);
+    return mid_evaluate_move_ordering_dim0<SEARCH_SCORE_SCALE>(search);
 #endif
 }
 
@@ -314,18 +315,18 @@ inline bool search_uses_separate_shallow_evaluation(const Search *search) {
 inline int mid_evaluate_for_search(Search *search) {
 #if USE_SEPARATE_MID_MOVE_ORDERING_EVALUATION && !defined(USE_NNUE_EVALUATION)
     if (search->use_separate_shallow_evaluation) {
-        return mid_evaluate_separate_move_ordering(search, search->separate_shallow_model == Move_ordering_model::secondary);
+        return mid_evaluate_separate_move_ordering<SEARCH_SCORE_SCALE>(search, search->separate_shallow_model == Move_ordering_model::secondary);
     }
 #endif
 #if !USE_DIM0_ONLY_EVALUATION
     if (search->use_dim0_mpc_eval) {
-        return mid_evaluate_dim0(search);
+        return mid_evaluate_dim0<SEARCH_SCORE_SCALE>(search);
     }
 #endif
 #ifdef EGAROUCID_NNUE
-    return mid_evaluate_nnue(search);
+    return mid_evaluate_nnue<SEARCH_SCORE_SCALE>(search);
 #else
-    return mid_evaluate_diff(search);
+    return mid_evaluate_diff<SEARCH_SCORE_SCALE>(search);
 #endif
 }
 
@@ -341,11 +342,11 @@ inline int mid_evaluate_for_search_nws_leaf(Search *search, int alpha) {
     }
 #endif
     const int raw = mid_evaluate_raw(search);
-    const int pattern_value = -mid_evaluate_round(raw);
-    if (pattern_value > alpha + EGAROUCID_NNUE_LAZY || pattern_value < alpha - EGAROUCID_NNUE_LAZY) {
+    const int pattern_value = -mid_evaluate_round<SEARCH_SCORE_SCALE>(raw);
+    if (pattern_value > alpha + EGAROUCID_NNUE_LAZY * SEARCH_SCORE_SCALE || pattern_value < alpha - EGAROUCID_NNUE_LAZY * SEARCH_SCORE_SCALE) {
         return pattern_value;
     }
-    return -mid_evaluate_nnue(search, raw);
+    return -mid_evaluate_nnue<SEARCH_SCORE_SCALE>(search, raw);
 #else
     (void)alpha;
     return -mid_evaluate_for_search(search);

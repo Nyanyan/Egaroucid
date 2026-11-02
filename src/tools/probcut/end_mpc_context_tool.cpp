@@ -17,6 +17,13 @@
 
 namespace {
 
+// This diagnostic accepts and prints discs, including direct NWS probes.
+int probe_nws_discs(Search *search, int alpha, int depth, Nws_node_hint hint,
+    uint64_t legal, bool is_end_search, bool *searching) {
+    return search_score_to_disc(nega_alpha_ordering_nws(search,
+        search_alpha_from_disc(alpha), depth, hint, legal, is_end_search, searching));
+}
+
 bool initialize_engine(int n_threads, int hash_level) {
     thread_pool.resize(std::max(0, n_threads - 1));
     bit_init();
@@ -371,7 +378,7 @@ int label(
     int deep_bound;
     bool correct;
     if (direction == "high") {
-        deep_bound = nega_alpha_ordering_nws(
+        deep_bound = probe_nws_discs(
             &deep_search,
             boundary - 1,
             deep_depth,
@@ -382,7 +389,7 @@ int label(
         );
         correct = deep_bound >= boundary;
     } else if (direction == "low") {
-        deep_bound = nega_alpha_ordering_nws(
+        deep_bound = probe_nws_discs(
             &deep_search,
             boundary,
             deep_depth,
@@ -504,12 +511,12 @@ bool cold_probe_succeeds(
         Mpc_probe_scope probe(search, false, true);
         Move_ordering_eval_scope evaluation_scope(search, shallow_depth, true);
         if (high) {
-            succeeded = nega_alpha_ordering_nws(
+            succeeded = probe_nws_discs(
                 &search, threshold - 1, shallow_depth,
                 Nws_node_hint::no_static_eval(), legal, false, &searching
             ) >= threshold;
         } else {
-            succeeded = nega_alpha_ordering_nws(
+            succeeded = probe_nws_discs(
                 &search, threshold, shallow_depth,
                 Nws_node_hint::no_static_eval(), legal, false, &searching
             ) <= threshold;

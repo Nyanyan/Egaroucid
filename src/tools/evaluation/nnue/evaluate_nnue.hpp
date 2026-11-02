@@ -1916,3 +1916,23 @@ inline int mid_evaluate_diff(Search *search);
 inline int mid_evaluate_move_ordering_dim0(Search *search);
 inline int mid_evaluate_dim0(Search *search);
 inline int mid_evaluate_move_ordering_end(Search *search);
+
+// The search calls its evaluators with the search value scale (#581). This backend returns whole discs only, so it
+// accepts scale 1 and rejects finer search values at compile time.
+template<int Scale>
+inline int mid_evaluate_diff(Search *search) {
+    static_assert(Scale == 1, "USE_NNUE_EVALUATION supports only EGAROUCID_SCORE_SCALE=1");
+    return mid_evaluate_diff(search);
+}
+
+template<int Scale>
+inline int mid_evaluate_move_ordering_dim0(Search *search) {
+    static_assert(Scale == 1, "USE_NNUE_EVALUATION supports only EGAROUCID_SCORE_SCALE=1");
+    return mid_evaluate_move_ordering_dim0(search);
+}
+
+template<int Scale>
+inline int mid_evaluate_dim0(Search *search) {
+    static_assert(Scale == 1, "USE_NNUE_EVALUATION supports only EGAROUCID_SCORE_SCALE=1");
+    return mid_evaluate_dim0(search);
+}

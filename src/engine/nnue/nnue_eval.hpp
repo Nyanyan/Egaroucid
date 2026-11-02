@@ -957,13 +957,16 @@ inline bool evaluate_total_and_u_lanes(const Lanes *l, uint64_t player, int empt
 }
 #endif
 
+template<int Scale = 1>
 inline int score_of_total(int64_t total) {
+    total *= Scale;
     const int64_t s = total >= 0 ? (total + 4096) / 8192 : -((-total + 4096) / 8192);
-    return (int)(s < -64 ? -64 : (s > 64 ? 64 : s));
+    return (int)(s < -64 * Scale ? -64 * Scale : (s > 64 * Scale ? 64 * Scale : s));
 }
 
+template<int Scale = 1>
 inline int evaluate(uint64_t player, uint64_t opponent, int empties, int pattern_raw) {
-    return score_of_total(evaluate_total(player, opponent, empties, pattern_raw));
+    return score_of_total<Scale>(evaluate_total(player, opponent, empties, pattern_raw));
 }
 
 }  // namespace nnue

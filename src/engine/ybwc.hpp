@@ -328,7 +328,7 @@ Parallel_task ybwc_do_task_nws(uint64_t player, uint64_t opponent, int_fast8_t n
     task.value = -nega_alpha_ordering_nws(&search, -parent_alpha - 1, depth, node_hint, legal, is_end_search, cancellation);
     const bool cancelled = !is_searching(cancellation);
     if (cancelled) {
-        task.value = SCORE_UNDEFINED;
+        task.value = SEARCH_SCORE_UNDEFINED;
     } else if (parent_alpha < task.value) {
         search_cancellation_store(cancellation.current, false);
     }
@@ -524,7 +524,7 @@ inline void ybwc_search_young_brothers_nws(Search *search, int alpha, int *v, in
         while (ybwc_poll_task(parallel_tasks, &task_result) > 0) {
             --running_count;
             search->n_nodes += task_result.n_nodes;
-            if (task_result.value != SCORE_UNDEFINED) {
+            if (task_result.value != SEARCH_SCORE_UNDEFINED) {
                 if (*v < task_result.value) {
                     *v = task_result.value;
                     *best_move = move_list[task_result.move_idx].flip.pos;
@@ -549,7 +549,7 @@ inline void ybwc_search_young_brothers_nws(Search *search, int alpha, int *v, in
     while (running_count > 0 && ybwc_wait_task_with_help(parallel_tasks, search->thread_id, !is_end_search || YBWC_END_WAIT_HELP, &task_result)) {
         --running_count;
         search->n_nodes += task_result.n_nodes;
-        if (task_result.value != SCORE_UNDEFINED) {
+        if (task_result.value != SEARCH_SCORE_UNDEFINED) {
             if (*v < task_result.value) {
                 *v = task_result.value;
                 *best_move = move_list[task_result.move_idx].flip.pos;
@@ -641,7 +641,7 @@ inline void ybwc_search_young_brothers_nws(Search *search, int alpha, int *v, in
         while (ybwc_poll_task(parallel_tasks, &task_result) > 0) {
             --running_count;
             search->n_nodes += task_result.n_nodes;
-            if (task_result.value != SCORE_UNDEFINED) {
+            if (task_result.value != SEARCH_SCORE_UNDEFINED) {
                 if (*v < task_result.value) {
                     *v = task_result.value;
                     *best_move = move_list[task_result.move_idx].flip.pos;
@@ -666,7 +666,7 @@ inline void ybwc_search_young_brothers_nws(Search *search, int alpha, int *v, in
     while (running_count > 0 && ybwc_wait_task_with_help(parallel_tasks, search->thread_id, !is_end_search || YBWC_END_WAIT_HELP, &task_result)) {
         --running_count;
         search->n_nodes += task_result.n_nodes;
-        if (task_result.value != SCORE_UNDEFINED) {
+        if (task_result.value != SEARCH_SCORE_UNDEFINED) {
             if (*v < task_result.value) {
                 *v = task_result.value;
                 *best_move = move_list[task_result.move_idx].flip.pos;
@@ -683,7 +683,7 @@ inline void ybwc_search_young_brothers_nws(Search *search, int alpha, int *v, in
     //         if (it->valid() && it->wait_for(std::chrono::microseconds(0)) == std::future_status::ready) {
     //             task_result = it->get();
     //             search->n_nodes += task_result.n_nodes;
-    //             if (task_result.value != SCORE_UNDEFINED && *v < task_result.value) {
+    //             if (task_result.value != SEARCH_SCORE_UNDEFINED && *v < task_result.value) {
     //                 *v = task_result.value;
     //                 *best_move = move_list[task_result.move_idx].flip.pos;
     //                 if (alpha < task_result.value) {
@@ -772,7 +772,7 @@ void ybwc_search_young_brothers(Search *search, int *alpha, int *beta, int *v, i
         while (running_count > 0 && ybwc_wait_task_with_help(parallel_tasks, search->thread_id, !is_end_search || YBWC_END_WAIT_HELP, &task_result)) {
             --running_count;
             search->n_nodes += task_result.n_nodes;
-            if (!cutoff_found && task_result.value != SCORE_UNDEFINED) {
+            if (!cutoff_found && task_result.value != SEARCH_SCORE_UNDEFINED) {
                 if (*alpha < task_result.value) {
                     if (task_result.value >= *beta) {
                         if (*v < task_result.value) {
@@ -891,7 +891,7 @@ void ybwc_search_young_brothers(Search *search, int *alpha, int *beta, int *v, i
         while (running_count > 0 && ybwc_wait_task_with_help(parallel_tasks, search->thread_id, !is_end_search || YBWC_END_WAIT_HELP, &task_result)) {
             --running_count;
             search->n_nodes += task_result.n_nodes;
-            if (!cutoff_found && task_result.value != SCORE_UNDEFINED) {
+            if (!cutoff_found && task_result.value != SEARCH_SCORE_UNDEFINED) {
                 if (*alpha < task_result.value) {
                     if (task_result.value >= *beta) {
                         if (*v < task_result.value) {

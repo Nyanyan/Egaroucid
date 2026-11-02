@@ -442,17 +442,17 @@ SearchMeasurement calculate_search(const Board &board, int depth, bool cold_tabl
         // ordinary node function keeps a pass at zero consumed plies and also
         // handles two consecutive passes (including non-full terminal boards).
         search.configure_pv_extension(depth, measurement.is_end_search);
-        value = nega_scout_node(
+        value = search_score_to_disc(nega_scout_node(
             &search,
-            -SCORE_MAX,
-            SCORE_MAX,
+            search_alpha_from_disc(-SCORE_MAX),
+            search_beta_from_disc(SCORE_MAX),
             depth,
             false,
             LEGAL_UNDEFINED,
             measurement.is_end_search,
             SEARCH_NODE_PV,
             &searching
-        );
+        ));
         if (calc_legal(board.opponent, board.player) == 0ULL) {
             measurement.status = "complete_terminal";
         } else {

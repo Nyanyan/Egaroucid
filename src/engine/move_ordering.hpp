@@ -106,12 +106,12 @@ constexpr int MO_OFFSET_L_PM = 38;
 
 // endgame null window search ordered with shallow searches
 constexpr int W_END_NWS_SEARCH_VALUE = 40;
-constexpr int END_NWS_SEARCH_ORDERING_ALPHA_OFFSET = 8;
+constexpr int END_NWS_SEARCH_ORDERING_ALPHA_OFFSET = 8 * SEARCH_SCORE_SCALE;
 
-constexpr int MOVE_ORDERING_VALUE_OFFSET_ALPHA = 12;
-constexpr int MOVE_ORDERING_VALUE_OFFSET_BETA = 8;
-constexpr int MOVE_ORDERING_NWS_VALUE_OFFSET_ALPHA = 16;
-constexpr int MOVE_ORDERING_NWS_VALUE_OFFSET_BETA = 6;
+constexpr int MOVE_ORDERING_VALUE_OFFSET_ALPHA = 12 * SEARCH_SCORE_SCALE;
+constexpr int MOVE_ORDERING_VALUE_OFFSET_BETA = 8 * SEARCH_SCORE_SCALE;
+constexpr int MOVE_ORDERING_NWS_VALUE_OFFSET_ALPHA = 16 * SEARCH_SCORE_SCALE;
+constexpr int MOVE_ORDERING_NWS_VALUE_OFFSET_BETA = 6 * SEARCH_SCORE_SCALE;
 constexpr int MOVE_ORDERING_ROOT_PLY_EXTENDED = 2;
 constexpr int MOVE_ORDERING_ROOT_BRANCH_LIMIT = 10;
 constexpr int MOVE_ORDERING_ROOT_MAX_N_DISCS = 28;
@@ -123,10 +123,6 @@ constexpr int MOVE_ORDERING_NWS_TT_REUSE_MIN_DEPTH = 2;
 int nega_alpha_eval1(Search *search, int alpha, int beta, bool skipped);
 int nega_scout(Search *search, int alpha, int beta, const int depth, const bool skipped, uint64_t legal, const bool is_end_search, bool *searching);
 inline bool transposition_table_get_value(Search *search, uint32_t hash, int *l, int *u);
-inline int mid_evaluate_diff(Search *search);
-#if !USE_DIM0_ONLY_EVALUATION
-inline int mid_evaluate_move_ordering_dim0(Search *search);
-#endif
 inline int mid_evaluate_move_ordering_end(Search *search);
 
 inline bool use_root_move_ordering_extension(const Search *search, int branch_count, bool is_end_search) {
@@ -137,8 +133,8 @@ inline bool use_root_move_ordering_extension(const Search *search, int branch_co
 }
 
 inline bool get_move_ordering_tt_value(Search *search, uint32_t hash, int depth, int alpha, int beta, int *value) {
-    int lower = -SCORE_INF;
-    int upper = SCORE_INF;
+    int lower = -SEARCH_SCORE_INF;
+    int upper = SEARCH_SCORE_INF;
     if (!transposition_table.get_bounds(search, hash, depth, &lower, &upper)) {
         return false;
     }
@@ -180,13 +176,13 @@ inline int move_ordering_mid_evaluate(
         // Only a search already using the separate leaf model can reuse its
         // static hint. Main-search MPC gates retain the main evaluator.
         flip_value->static_eval = cache_static_eval && search_uses_separate_shallow_evaluation(search)
-            ? move_ordering_leaf_hint(search, static_eval) : SCORE_UNDEFINED;
+            ? move_ordering_leaf_hint(search, static_eval) : SEARCH_SCORE_UNDEFINED;
     }
 #if USE_DIM0_ONLY_EVALUATION
     else if (cache_static_eval) {
 #if defined(EGAROUCID_NNUE) && EGAROUCID_NNUE_SCOPE < 2
         // this is the pattern value; children must compute the NNUE leaf value themselves
-        flip_value->static_eval = SCORE_UNDEFINED;
+        flip_value->static_eval = SEARCH_SCORE_UNDEFINED;
 #else
         flip_value->static_eval = static_eval;
 #endif
@@ -301,26 +297,26 @@ inline void move_evaluate(Search *search, Flip_value *flip_value, int alpha, int
         if (depth >= 1) {
             flip_value->value += (MO_OFFSET_L_PM - get_potential_mobility(search->board.opponent, ~(search->board.player | search->board.opponent))) * W_POTENTIAL_MOBILITY;
         }
-        int child_value = SCORE_UNDEFINED;
+        int child_value = SEARCH_SCORE_UNDEFINED;
         const bool has_tt_value = depth >= MOVE_ORDERING_TT_REUSE_MIN_DEPTH && get_move_ordering_tt_value(search, search->board.hash(), depth, alpha, beta, &child_value);
         switch (depth) {
             case 0:
-                flip_value->value += (SCORE_MAX - move_ordering_mid_evaluate(search, flip_value, use_dynamic_ordering)) * W_VALUE;
+                flip_value->value += (SEARCH_SCORE_MAX - move_ordering_mid_evaluate(search, flip_value, use_dynamic_ordering)) * W_VALUE / SEARCH_SCORE_SCALE;
                 break;
             case 1:
                 if (has_tt_value) {
                     flip_value->value += W_TT_BONUS;
-                    flip_value->value += (SCORE_MAX - child_value) * (W_VALUE + W_VALUE_DEEP_ADDITIONAL);
+                    flip_value->value += (SEARCH_SCORE_MAX - child_value) * (W_VALUE + W_VALUE_DEEP_ADDITIONAL) / SEARCH_SCORE_SCALE;
                 } else {
-                    flip_value->value += (SCORE_MAX - move_ordering_mid_evaluate(search, flip_value, use_dynamic_ordering)) * (W_VALUE + W_VALUE_DEEP_ADDITIONAL);
+                    flip_value->value += (SEARCH_SCORE_MAX - move_ordering_mid_evaluate(search, flip_value, use_dynamic_ordering)) * (W_VALUE + W_VALUE_DEEP_ADDITIONAL) / SEARCH_SCORE_SCALE;
                 }
                 break;
             default:
                 if (has_tt_value) {
                     flip_value->value += W_TT_BONUS;
-                    flip_value->value += (SCORE_MAX - child_value) * (W_VALUE + depth * W_VALUE_DEEP_ADDITIONAL);
+                    flip_value->value += (SEARCH_SCORE_MAX - child_value) * (W_VALUE + depth * W_VALUE_DEEP_ADDITIONAL) / SEARCH_SCORE_SCALE;
                 } else {
-                    flip_value->value += (SCORE_MAX - move_ordering_mid_evaluate(search, flip_value, use_dynamic_ordering)) * (W_VALUE + depth * W_VALUE_DEEP_ADDITIONAL);
+                    flip_value->value += (SEARCH_SCORE_MAX - move_ordering_mid_evaluate(search, flip_value, use_dynamic_ordering)) * (W_VALUE + depth * W_VALUE_DEEP_ADDITIONAL) / SEARCH_SCORE_SCALE;
                 }
                 break;
         }
@@ -351,26 +347,26 @@ inline void move_evaluate_nws(Search *search, Flip_value *flip_value, int alpha,
     search->move(&flip_value->flip);
         flip_value->n_legal = search->board.get_legal();
         flip_value->value += (MO_OFFSET_L_PM - get_weighted_n_moves(flip_value->n_legal)) * W_NWS_MOBILITY;
-        int child_value = SCORE_UNDEFINED;
+        int child_value = SEARCH_SCORE_UNDEFINED;
         const bool has_tt_value = depth >= MOVE_ORDERING_NWS_TT_REUSE_MIN_DEPTH && get_move_ordering_tt_value(search, search->board.hash(), depth, alpha, beta, &child_value);
         switch (depth) {
             case 0:
-                flip_value->value += (SCORE_MAX - move_ordering_mid_evaluate(search, flip_value, cache_static_eval)) * W_NWS_VALUE;
+                flip_value->value += (SEARCH_SCORE_MAX - move_ordering_mid_evaluate(search, flip_value, cache_static_eval)) * W_NWS_VALUE / SEARCH_SCORE_SCALE;
                 break;
             case 1:
                 if (has_tt_value) {
                     flip_value->value += W_NWS_TT_BONUS;
-                    flip_value->value += (SCORE_MAX - child_value) * (W_NWS_VALUE + W_NWS_VALUE_DEEP_ADDITIONAL);
+                    flip_value->value += (SEARCH_SCORE_MAX - child_value) * (W_NWS_VALUE + W_NWS_VALUE_DEEP_ADDITIONAL) / SEARCH_SCORE_SCALE;
                 } else {
-                    flip_value->value += (SCORE_MAX - move_ordering_mid_evaluate(search, flip_value, cache_static_eval)) * (W_NWS_VALUE + W_NWS_VALUE_DEEP_ADDITIONAL);
+                    flip_value->value += (SEARCH_SCORE_MAX - move_ordering_mid_evaluate(search, flip_value, cache_static_eval)) * (W_NWS_VALUE + W_NWS_VALUE_DEEP_ADDITIONAL) / SEARCH_SCORE_SCALE;
                 }
                 break;
             default:
                 if (has_tt_value) {
                     flip_value->value += W_NWS_TT_BONUS;
-                    flip_value->value += (SCORE_MAX - child_value) * (W_NWS_VALUE + depth * W_NWS_VALUE_DEEP_ADDITIONAL);
+                    flip_value->value += (SEARCH_SCORE_MAX - child_value) * (W_NWS_VALUE + depth * W_NWS_VALUE_DEEP_ADDITIONAL) / SEARCH_SCORE_SCALE;
                 } else {
-                    flip_value->value += (SCORE_MAX - move_ordering_mid_evaluate(search, flip_value, cache_static_eval)) * (W_NWS_VALUE + depth * W_NWS_VALUE_DEEP_ADDITIONAL);
+                    flip_value->value += (SEARCH_SCORE_MAX - move_ordering_mid_evaluate(search, flip_value, cache_static_eval)) * (W_NWS_VALUE + depth * W_NWS_VALUE_DEEP_ADDITIONAL) / SEARCH_SCORE_SCALE;
                 }
                 break;
         }
@@ -406,26 +402,26 @@ inline void move_evaluate_nws_from_sibling_base(
     search->move_with_sibling_eval(&flip_value->flip, sibling_base);
         flip_value->n_legal = search->board.get_legal();
         flip_value->value += (MO_OFFSET_L_PM - get_weighted_n_moves(flip_value->n_legal)) * W_NWS_MOBILITY;
-        int child_value = SCORE_UNDEFINED;
+        int child_value = SEARCH_SCORE_UNDEFINED;
         const bool has_tt_value = depth >= MOVE_ORDERING_NWS_TT_REUSE_MIN_DEPTH && get_move_ordering_tt_value(search, search->board.hash(), depth, alpha, beta, &child_value);
         switch (depth) {
             case 0:
-                flip_value->value += (SCORE_MAX - move_ordering_mid_evaluate(search, flip_value, cache_static_eval)) * W_NWS_VALUE;
+                flip_value->value += (SEARCH_SCORE_MAX - move_ordering_mid_evaluate(search, flip_value, cache_static_eval)) * W_NWS_VALUE / SEARCH_SCORE_SCALE;
                 break;
             case 1:
                 if (has_tt_value) {
                     flip_value->value += W_NWS_TT_BONUS;
-                    flip_value->value += (SCORE_MAX - child_value) * (W_NWS_VALUE + W_NWS_VALUE_DEEP_ADDITIONAL);
+                    flip_value->value += (SEARCH_SCORE_MAX - child_value) * (W_NWS_VALUE + W_NWS_VALUE_DEEP_ADDITIONAL) / SEARCH_SCORE_SCALE;
                 } else {
-                    flip_value->value += (SCORE_MAX - move_ordering_mid_evaluate(search, flip_value, cache_static_eval)) * (W_NWS_VALUE + W_NWS_VALUE_DEEP_ADDITIONAL);
+                    flip_value->value += (SEARCH_SCORE_MAX - move_ordering_mid_evaluate(search, flip_value, cache_static_eval)) * (W_NWS_VALUE + W_NWS_VALUE_DEEP_ADDITIONAL) / SEARCH_SCORE_SCALE;
                 }
                 break;
             default:
                 if (has_tt_value) {
                     flip_value->value += W_NWS_TT_BONUS;
-                    flip_value->value += (SCORE_MAX - child_value) * (W_NWS_VALUE + depth * W_NWS_VALUE_DEEP_ADDITIONAL);
+                    flip_value->value += (SEARCH_SCORE_MAX - child_value) * (W_NWS_VALUE + depth * W_NWS_VALUE_DEEP_ADDITIONAL) / SEARCH_SCORE_SCALE;
                 } else {
-                    flip_value->value += (SCORE_MAX - move_ordering_mid_evaluate(search, flip_value, cache_static_eval)) * (W_NWS_VALUE + depth * W_NWS_VALUE_DEEP_ADDITIONAL);
+                    flip_value->value += (SEARCH_SCORE_MAX - move_ordering_mid_evaluate(search, flip_value, cache_static_eval)) * (W_NWS_VALUE + depth * W_NWS_VALUE_DEEP_ADDITIONAL) / SEARCH_SCORE_SCALE;
                 }
                 break;
         }
@@ -571,7 +567,7 @@ inline void swap_next_best_move(Flip_value move_list[], const int strt, const in
 /*
 inline bool move_list_tt_check(Search *search, std::vector<Flip_value> &move_list, uint_fast8_t moves[], int depth, int alpha, int beta, int tt_bonus, int *best_move, int *best_score) {
     bool disable_move;
-    *best_score = -SCORE_INF;
+    *best_score = -SEARCH_SCORE_INF;
     for (Flip_value &flip_value: move_list) {
 #if USE_MID_ETC
         if (flip_value.flip.flip) {
@@ -628,8 +624,8 @@ inline bool move_list_evaluate(Search *search, std::vector<Flip_value> &move_lis
     if (move_list.size() == 1) {
         return false;
     }
-    int eval_alpha = -std::min(SCORE_MAX, beta + MOVE_ORDERING_VALUE_OFFSET_BETA);
-    int eval_beta = -std::max(-SCORE_MAX, alpha - MOVE_ORDERING_VALUE_OFFSET_ALPHA);
+    int eval_alpha = -std::min(SEARCH_SCORE_MAX, beta + MOVE_ORDERING_VALUE_OFFSET_BETA);
+    int eval_beta = -std::max(-SEARCH_SCORE_MAX, alpha - MOVE_ORDERING_VALUE_OFFSET_ALPHA);
     int eval_depth = is_end_search ? (depth >> 4) : (depth >> 3);
     if (use_root_move_ordering_extension(search, static_cast<int>(move_list.size()), is_end_search)) {
         eval_depth = std::max(eval_depth, depth >> 2);
@@ -670,8 +666,8 @@ inline bool move_list_evaluate(Search *search, Flip_value move_list[], int canpu
     if (canput == 1) {
         return false;
     }
-    int eval_alpha = -std::min(SCORE_MAX, beta + MOVE_ORDERING_VALUE_OFFSET_BETA);
-    int eval_beta = -std::max(-SCORE_MAX, alpha - MOVE_ORDERING_VALUE_OFFSET_ALPHA);
+    int eval_alpha = -std::min(SEARCH_SCORE_MAX, beta + MOVE_ORDERING_VALUE_OFFSET_BETA);
+    int eval_beta = -std::max(-SEARCH_SCORE_MAX, alpha - MOVE_ORDERING_VALUE_OFFSET_ALPHA);
     int eval_depth = is_end_search ? (depth >> 4) : (depth >> 3);
     if (use_root_move_ordering_extension(search, canput, is_end_search)) {
         eval_depth = std::max(eval_depth, depth >> 2);
@@ -711,8 +707,8 @@ inline bool move_list_evaluate_nws(Search *search, std::vector<Flip_value> &move
     if (move_list.size() <= 1) {
         return false;
     }
-    const int eval_alpha = -std::min(SCORE_MAX, alpha + MOVE_ORDERING_NWS_VALUE_OFFSET_BETA);
-    const int eval_beta = -std::max(-SCORE_MAX, alpha - MOVE_ORDERING_NWS_VALUE_OFFSET_ALPHA);
+    const int eval_alpha = -std::min(SEARCH_SCORE_MAX, alpha + MOVE_ORDERING_NWS_VALUE_OFFSET_BETA);
+    const int eval_beta = -std::max(-SEARCH_SCORE_MAX, alpha - MOVE_ORDERING_NWS_VALUE_OFFSET_ALPHA);
     int eval_depth = is_end_search ? (depth >> 4) : (depth >> 3);
     if (use_root_move_ordering_extension(search, static_cast<int>(move_list.size()), is_end_search)) {
         eval_depth = std::max(eval_depth, depth >> 2);
@@ -782,8 +778,8 @@ inline bool move_list_evaluate_nws(Search *search, Flip_value move_list[], int c
     if (canput <= 1) {
         return false;
     }
-    const int eval_alpha = -std::min(SCORE_MAX, alpha + MOVE_ORDERING_NWS_VALUE_OFFSET_BETA);
-    const int eval_beta = -std::max(-SCORE_MAX, alpha - MOVE_ORDERING_NWS_VALUE_OFFSET_ALPHA);
+    const int eval_alpha = -std::min(SEARCH_SCORE_MAX, alpha + MOVE_ORDERING_NWS_VALUE_OFFSET_BETA);
+    const int eval_beta = -std::max(-SEARCH_SCORE_MAX, alpha - MOVE_ORDERING_NWS_VALUE_OFFSET_ALPHA);
     int eval_depth = is_end_search ? (depth >> 4) : (depth >> 3);
     if (use_root_move_ordering_extension(search, canput, is_end_search)) {
         eval_depth = std::max(eval_depth, depth >> 2);

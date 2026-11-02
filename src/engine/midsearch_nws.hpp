@@ -66,13 +66,13 @@ inline int nega_alpha_eval1_nws(Search *search, int alpha, const Nws_node_hint n
 #if USE_SEARCH_STATISTICS
     ++search->n_nodes_discs[search->n_discs];
 #endif
-    int v = -SCORE_INF;
+    int v = -SEARCH_SCORE_INF;
     if (legal == LEGAL_UNDEFINED) {
         legal = search->board.get_legal();
     }
     if (legal == 0ULL) {
         if (node_hint.is_after_pass()) {
-            return end_evaluate(&search->board);
+            return search_score_from_disc(end_evaluate(&search->board));
         }
         search->pass();
             v = -nega_alpha_eval1_nws(search, -alpha - 1, Nws_node_hint::after_pass(), LEGAL_UNDEFINED);
@@ -118,7 +118,7 @@ inline int nega_alpha_eval1_nws(Search *search, int alpha, const Nws_node_hint n
 
 int nega_alpha_eval2_nws(Search *search, int alpha, const Nws_node_hint node_hint, uint64_t legal, bool *searching) {
     if (!global_searching || !search_cancellation_load(searching)) {
-        return SCORE_UNDEFINED;
+        return SEARCH_SCORE_UNDEFINED;
     }
     ++search->n_nodes;
 #if USE_SEARCH_STATISTICS
@@ -127,10 +127,10 @@ int nega_alpha_eval2_nws(Search *search, int alpha, const Nws_node_hint node_hin
     if (legal == LEGAL_UNDEFINED) {
         legal = search->board.get_legal();
     }
-    int v = -SCORE_INF;
+    int v = -SEARCH_SCORE_INF;
     if (legal == 0ULL) {
         if (node_hint.is_after_pass()) {
-            return end_evaluate(&search->board);
+            return search_score_from_disc(end_evaluate(&search->board));
         }
         search->pass();
 #if defined(EGAROUCID_TEST_MIDSEARCH_NWS_CANCELLATION)
@@ -140,7 +140,7 @@ int nega_alpha_eval2_nws(Search *search, int alpha, const Nws_node_hint node_hin
 #endif
             const int child_value = nega_alpha_eval2_nws(search, -alpha - 1, Nws_node_hint::after_pass(), LEGAL_UNDEFINED, searching);
         search->pass();
-        return child_value == SCORE_UNDEFINED ? SCORE_UNDEFINED : -child_value;
+        return child_value == SEARCH_SCORE_UNDEFINED ? SEARCH_SCORE_UNDEFINED : -child_value;
     }
     uint32_t hash_code = search->board.hash();
     transposition_table.prefetch(hash_code);
@@ -163,7 +163,7 @@ int nega_alpha_eval2_nws(Search *search, int alpha, const Nws_node_hint node_hin
             }
 #endif
             if (!search_cancellation_load(searching)) {
-                return SCORE_UNDEFINED;
+                return SEARCH_SCORE_UNDEFINED;
             }
             legal ^= 1ULL << moves[i];
             if (v < g) {
@@ -188,7 +188,7 @@ int nega_alpha_eval2_nws(Search *search, int alpha, const Nws_node_hint node_hin
             }
 #endif
             if (!search_cancellation_load(searching)) {
-                return SCORE_UNDEFINED;
+                return SEARCH_SCORE_UNDEFINED;
             }
             if (v < g) {
                 v = g;
@@ -224,7 +224,7 @@ int nega_alpha_ordering_nws_simple(Search *search, int alpha, const int depth, c
         return nega_alpha_eval2_nws(search, alpha, node_hint, legal, searching);
     }
     if (!global_searching || !search_cancellation_load(searching)) {
-        return SCORE_UNDEFINED;
+        return SEARCH_SCORE_UNDEFINED;
     }
     if (depth == 1) {
         return nega_alpha_eval1_nws(search, alpha, node_hint, legal);
@@ -240,10 +240,10 @@ int nega_alpha_ordering_nws_simple(Search *search, int alpha, const int depth, c
     if (legal == LEGAL_UNDEFINED) {
         legal = search->board.get_legal();
     }
-    int v = -SCORE_INF;
+    int v = -SEARCH_SCORE_INF;
     if (legal == 0ULL) {
         if (node_hint.is_after_pass()) {
-            return end_evaluate(&search->board);
+            return search_score_from_disc(end_evaluate(&search->board));
         }
         search->pass();
 #if defined(EGAROUCID_TEST_MIDSEARCH_NWS_CANCELLATION)
@@ -253,7 +253,7 @@ int nega_alpha_ordering_nws_simple(Search *search, int alpha, const int depth, c
 #endif
             const int child_value = nega_alpha_ordering_nws_simple(search, -alpha - 1, depth, Nws_node_hint::after_pass(), LEGAL_UNDEFINED, searching);
         search->pass();
-        return child_value == SCORE_UNDEFINED ? SCORE_UNDEFINED : -child_value;
+        return child_value == SEARCH_SCORE_UNDEFINED ? SEARCH_SCORE_UNDEFINED : -child_value;
     }
     uint32_t hash_code = search->board.hash();
     transposition_table.prefetch(hash_code);
@@ -279,7 +279,7 @@ int nega_alpha_ordering_nws_simple(Search *search, int alpha, const int depth, c
     for (uint_fast8_t cell = first_bit(&legal); legal; cell = next_bit(&legal)) {
         calc_flip_value(&move_list[idx], &search->board, cell);
         if (move_list[idx].flip.flip == search->board.opponent) {
-            return SCORE_MAX;
+            return SEARCH_SCORE_MAX;
         }
         if (cell == moves[0]) {
             tt_moves_idx0 = idx;
@@ -301,8 +301,8 @@ int nega_alpha_ordering_nws_simple(Search *search, int alpha, const int depth, c
         search->move(&move_list[tt_moves_idx0].flip);
             const int child_value = nega_alpha_ordering_nws_simple(search, -alpha - 1, depth - 1, Nws_node_hint::no_static_eval(), move_list[tt_moves_idx0].n_legal, searching);
         search->undo(&move_list[tt_moves_idx0].flip);
-        if (child_value == SCORE_UNDEFINED) {
-            return SCORE_UNDEFINED;
+        if (child_value == SEARCH_SCORE_UNDEFINED) {
+            return SEARCH_SCORE_UNDEFINED;
         }
         g = -child_value;
         if (v < g) {
@@ -339,8 +339,8 @@ int nega_alpha_ordering_nws_simple(Search *search, int alpha, const int depth, c
             search->move(&move_list[move_idx].flip);
                 const int child_value = nega_alpha_ordering_nws_simple(search, -alpha - 1, depth - 1, Nws_node_hint::from_optional_static_eval(move_list[move_idx].static_eval), move_list[move_idx].n_legal, searching);
             search->undo(&move_list[move_idx].flip);
-            if (child_value == SCORE_UNDEFINED) {
-                return SCORE_UNDEFINED;
+            if (child_value == SEARCH_SCORE_UNDEFINED) {
+                return SEARCH_SCORE_UNDEFINED;
             }
             g = -child_value;
             if (v < g) {
@@ -397,7 +397,7 @@ inline void move_list_evaluate_end_nws_search(Search *search, Flip_value move_li
     }
     sort_depth = std::max(1, std::min(6, sort_depth));
     const int w_value = sort_depth >= 3 ? W_END_NWS_SEARCH_VALUE : W_END_NWS_SEARCH_VALUE / 2;
-    const int sort_alpha = std::max(-SCORE_MAX, alpha - END_NWS_SEARCH_ORDERING_ALPHA_OFFSET);
+    const int sort_alpha = std::max(-SEARCH_SCORE_MAX, alpha - END_NWS_SEARCH_ORDERING_ALPHA_OFFSET);
     const uint_fast8_t saved_mpc_level = search->mpc_level;
     search->mpc_level = MPC_100_LEVEL;
     Move_ordering_eval_scope evaluation_scope(*search, sort_depth, true);
@@ -418,11 +418,11 @@ inline void move_list_evaluate_end_nws_search(Search *search, Flip_value move_li
         search->move(&flip_value->flip);
             flip_value->n_legal = search->board.get_legal();
             flip_value->value += (MO_OFFSET_L_PM - get_n_moves_cornerX2(flip_value->n_legal)) * W_END_NWS_MOBILITY;
-            int child_value = nega_scout_node(search, -SCORE_MAX, -sort_alpha, sort_depth, false, flip_value->n_legal, false, SEARCH_NODE_NONPV, cancellation);
-            if (child_value == SCORE_UNDEFINED) {
+            int child_value = nega_scout_node(search, -SEARCH_SCORE_MAX, -sort_alpha, sort_depth, false, flip_value->n_legal, false, SEARCH_NODE_NONPV, cancellation);
+            if (child_value == SEARCH_SCORE_UNDEFINED) {
                 child_value = 0;
             }
-            flip_value->value += (SCORE_MAX - child_value) * w_value;
+            flip_value->value += (SEARCH_SCORE_MAX - child_value) * w_value / SEARCH_SCORE_SCALE;
         search->undo(&flip_value->flip);
     }
     search->mpc_level = saved_mpc_level;
@@ -446,26 +446,26 @@ inline void move_list_evaluate_end_nws_search(Search *search, Flip_value move_li
 */
 int nega_alpha_ordering_nws(Search *search, int alpha, const int depth, const Nws_node_hint node_hint, uint64_t legal, const bool is_end_search, const Search_cancellation_context &cancellation) {
     if (!global_searching || !is_searching(cancellation)) {
-        return SCORE_UNDEFINED;
+        return SEARCH_SCORE_UNDEFINED;
     }
     if (is_end_search) {
         if (depth <= MID_TO_END_DEPTH_MPC || (search->mpc_level == MPC_100_LEVEL && depth <= MID_TO_END_DEPTH)) {
-            return nega_alpha_end_nws(search, alpha, node_hint.is_after_pass(), legal, cancellation);
+            return search_end_nws(search, alpha, node_hint.is_after_pass(), legal, cancellation);
         }
     } else {
         if (depth <= MID_SIMPLE_ORDERING_DEPTH) {
             return nega_alpha_ordering_nws_simple(search, alpha, depth, node_hint, legal, cancellation.current);
         }
     }
-    int v = -SCORE_INF;
+    int v = -SEARCH_SCORE_INF;
     ++search->n_nodes;
 #if USE_SEARCH_STATISTICS
     ++search->n_nodes_discs[search->n_discs];
 #endif
 #if USE_END_SC
     if (is_end_search && !node_hint.is_after_pass()) {
-        int stab_res = stability_cut_nws(search, alpha);
-        if (stab_res != SCORE_UNDEFINED) {
+        int stab_res = search_stability_cut_nws(search, alpha);
+        if (stab_res != SEARCH_SCORE_UNDEFINED) {
             return stab_res;
         }
     }
@@ -475,7 +475,7 @@ int nega_alpha_ordering_nws(Search *search, int alpha, const int depth, const Nw
     }
     if (legal == 0ULL) {
         if (node_hint.is_after_pass()) {
-            return end_evaluate(&search->board);
+            return search_score_from_disc(end_evaluate(&search->board));
         }
         search->pass();
             v = -nega_alpha_ordering_nws(search, -alpha - 1, depth, Nws_node_hint::after_pass(), LEGAL_UNDEFINED, is_end_search, cancellation);
@@ -505,7 +505,7 @@ int nega_alpha_ordering_nws(Search *search, int alpha, const int depth, const Nw
     for (uint_fast8_t cell = first_bit(&legal); legal; cell = next_bit(&legal)) {
         calc_flip_value(&move_list[idx], &search->board, cell);
         if (move_list[idx].flip.flip == search->board.opponent) {
-            return SCORE_MAX;
+            return SEARCH_SCORE_MAX;
         }
         if (cell == moves[0]) {
             tt_moves_idx0 = idx;
@@ -539,7 +539,7 @@ int nega_alpha_ordering_nws(Search *search, int alpha, const int depth, const Nw
         (is_end_search || (EGAROUCID_END_TT2_MODE == 2 && search->in_end_mpc_probe)) &&
         moves[1] != MOVE_UNDEFINED && moves[1] != moves[0]) {
         if (!global_searching || !is_searching(cancellation)) {
-            return SCORE_UNDEFINED;
+            return SEARCH_SCORE_UNDEFINED;
         }
         // ETC may already have resolved either TT move. Count only a move
         // actually searched here, and remove it from the remaining siblings.
@@ -551,7 +551,7 @@ int nega_alpha_ordering_nws(Search *search, int alpha, const int depth, const Nw
                         Nws_node_hint::no_static_eval(), move_list[i].n_legal, is_end_search, cancellation);
                     search->undo(&move_list[i].flip);
                     if (!global_searching || !is_searching(cancellation)) {
-                        return SCORE_UNDEFINED;
+                        return SEARCH_SCORE_UNDEFINED;
                     }
                     if (v < g) {
                         v = g;

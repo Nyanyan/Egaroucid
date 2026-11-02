@@ -24,7 +24,7 @@ constexpr int MID_ETC_DEPTH = 16;
 constexpr int MID_ETC_DEPTH_NWS = EGAROUCID_MID_ETC_DEPTH_NWS;
 
 inline bool transposition_cutoff(Search *search, const uint32_t hash_code, int depth, int *alpha, int *beta, int *v, uint_fast8_t moves[]) {
-    int lower = -SCORE_MAX, upper = SCORE_MAX;
+    int lower = -SEARCH_SCORE_MAX, upper = SEARCH_SCORE_MAX;
     transposition_table.get(search, hash_code, depth, &lower, &upper, moves);
     if (upper == lower || upper <= *alpha) {
         *v = upper;
@@ -44,7 +44,7 @@ inline bool transposition_cutoff(Search *search, const uint32_t hash_code, int d
 }
 
 inline bool transposition_cutoff_bestmove(Search *search, const uint32_t hash_code, int depth, int *alpha, int *beta, int *v, int *best_move) {
-    int lower = -SCORE_MAX, upper = SCORE_MAX;
+    int lower = -SEARCH_SCORE_MAX, upper = SEARCH_SCORE_MAX;
     uint_fast8_t moves[N_TRANSPOSITION_MOVES];
     transposition_table.get(search, hash_code, depth, &lower, &upper, moves);
     if (upper == lower || upper <= *alpha) {
@@ -67,7 +67,7 @@ inline bool transposition_cutoff_bestmove(Search *search, const uint32_t hash_co
 }
 
 inline bool transposition_cutoff_nws(Search *search, const uint32_t hash_code, int depth, int alpha, int *v, uint_fast8_t moves[]) {
-    int lower = -SCORE_MAX, upper = SCORE_MAX;
+    int lower = -SEARCH_SCORE_MAX, upper = SEARCH_SCORE_MAX;
     transposition_table.get(search, hash_code, depth, &lower, &upper, moves);
     if (upper == lower || upper <= alpha) {
         *v = upper;
@@ -81,7 +81,7 @@ inline bool transposition_cutoff_nws(Search *search, const uint32_t hash_code, i
 }
 
 inline bool transposition_cutoff_nws(Search *search, const uint32_t hash_code, int depth, int alpha, int *v) {
-    int lower = -SCORE_MAX, upper = SCORE_MAX;
+    int lower = -SEARCH_SCORE_MAX, upper = SEARCH_SCORE_MAX;
     transposition_table.get_bounds(search, hash_code, depth, &lower, &upper);
     if (upper == lower || upper <= alpha) {
         *v = upper;
@@ -95,7 +95,7 @@ inline bool transposition_cutoff_nws(Search *search, const uint32_t hash_code, i
 }
 
 inline bool transposition_cutoff_nws_bestmove(Search *search, const uint32_t hash_code, int depth, int alpha, int *v, int *best_move) {
-    int lower = -SCORE_MAX, upper = SCORE_MAX;
+    int lower = -SEARCH_SCORE_MAX, upper = SEARCH_SCORE_MAX;
     uint_fast8_t moves[N_TRANSPOSITION_MOVES];
     transposition_table.get(search, hash_code, depth, &lower, &upper, moves);
     if (upper == lower || upper <= alpha) {
@@ -124,8 +124,8 @@ inline bool etc(Search *search, std::vector<Flip_value> &move_list, int depth, i
     *n_etc_done = 0;
     int l, u, n_beta = *alpha;
     for (Flip_value &flip_value: move_list) {
-        l = -SCORE_MAX;
-        u = SCORE_MAX;
+        l = -SEARCH_SCORE_MAX;
+        u = SEARCH_SCORE_MAX;
         search->move_noeval(&flip_value.flip);
             if (transposition_table.has_node_any_level_get_bounds(search, search->board.hash(), depth - 1, &l, &u)) {
                 flip_value.value = W_TT_BONUS;
@@ -163,8 +163,8 @@ inline bool etc(Search *search, Flip_value move_list[], int canput, int depth, i
     *n_etc_done = 0;
     int l, u, n_beta = *alpha;
     for (int i = 0; i < canput; ++i) {
-        l = -SCORE_MAX;
-        u = SCORE_MAX;
+        l = -SEARCH_SCORE_MAX;
+        u = SEARCH_SCORE_MAX;
         search->move_noeval(&move_list[i].flip);
             if (transposition_table.has_node_any_level_get_bounds(search, search->board.hash(), depth - 1, &l, &u)) {
                 move_list[i].value = W_TT_BONUS;
@@ -202,8 +202,8 @@ inline bool etc_nws(Search *search, std::vector<Flip_value> &move_list, int dept
     *n_etc_done = 0;
     int l, u;
     for (Flip_value &flip_value: move_list) {
-        l = -SCORE_MAX;
-        u = SCORE_MAX;
+        l = -SEARCH_SCORE_MAX;
+        u = SEARCH_SCORE_MAX;
         search->move_noeval(&flip_value.flip);
             if (transposition_table.has_node_any_level_get_bounds(search, search->board.hash(), depth - 1, &l, &u)) {
                 flip_value.value = W_NWS_TT_BONUS;
@@ -236,8 +236,8 @@ inline bool etc_nws(Search *search, Flip_value move_list[], int canput, int dept
     *n_etc_done = 0;
     int l, u;
     for (int i = 0; i < canput; ++i) {
-        l = -SCORE_MAX;
-        u = SCORE_MAX;
+        l = -SEARCH_SCORE_MAX;
+        u = SEARCH_SCORE_MAX;
         search->move_noeval(&move_list[i].flip);
             if (transposition_table.has_node_any_level_get_bounds(search, search->board.hash(), depth - 1, &l, &u)) {
                 move_list[i].value = W_NWS_TT_BONUS;

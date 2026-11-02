@@ -20,6 +20,7 @@
 #include <string>
 #include <type_traits>
 #include "setting.hpp"
+#include "search_score.hpp"
 
 // board size definition
 constexpr int HW = 8;

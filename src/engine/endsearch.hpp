@@ -18,3 +18,15 @@
 #include "endsearch_last_generic.hpp"
 #endif
 #include "endsearch_nws.hpp"
+
+// For an integer disc score v_d:
+// v_d * S <= alpha <=> v_d <= floor(alpha / S), and
+// v_d * S >= alpha + 1 <=> v_d >= floor(alpha / S) + 1.
+// Full windows similarly use floor(alpha / S), ceil(beta / S); last4 is
+// called with that conversion in nega_scout_node.
+inline int search_end_nws(Search *search, int alpha, bool skipped, uint64_t legal,
+    const Search_cancellation_context &cancellation) {
+    if constexpr (SEARCH_SCORE_SCALE == 1) return nega_alpha_end_nws(search, alpha, skipped, legal, cancellation);
+    const int value = nega_alpha_end_nws(search, score_floor_div(alpha), skipped, legal, cancellation);
+    return value == SCORE_UNDEFINED ? SEARCH_SCORE_UNDEFINED : search_score_from_disc(value);
+}

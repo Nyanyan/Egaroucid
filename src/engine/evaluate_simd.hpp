@@ -986,6 +986,7 @@ inline int mid_evaluate(Board *board) {
     @param search               search information
     @return evaluation value
 */
+template<int Scale = 1>
 inline int mid_evaluate_diff(Search *search) {
     int phase_idx, num0;
     phase_idx = search->phase();
@@ -995,11 +996,11 @@ inline int mid_evaluate_diff(Search *search) {
     res += eval_fm_calc(phase_idx, &search->eval.features[search->eval.feature_idx]);
 #endif
 #if defined(EGAROUCID_NNUE) && EGAROUCID_NNUE_SCOPE >= 2
-    return nnue::evaluate(search->board.player, search->board.opponent, HW2 - search->n_discs, res);
+    return nnue::evaluate<Scale>(search->board.player, search->board.opponent, HW2 - search->n_discs, res);
 #endif
-    res += res >= 0 ? STEP_2 : -STEP_2;
-    res /= STEP;
-    res = std::clamp(res, -SCORE_MAX, SCORE_MAX);
+    res += res >= 0 ? (STEP / Scale / 2) : -(STEP / Scale / 2);
+    res /= (STEP / Scale);
+    res = std::clamp(res, -SCORE_MAX * Scale, SCORE_MAX * Scale);
     return res;
 }
 
@@ -1012,13 +1013,15 @@ inline int mid_evaluate_raw(Search *search) {
 }
 
 // the rounding of mid_evaluate_diff
+template<int Scale = 1>
 inline int mid_evaluate_round(int res) {
-    res += res >= 0 ? STEP_2 : -STEP_2;
-    res /= STEP;
-    return std::clamp(res, -SCORE_MAX, SCORE_MAX);
+    res += res >= 0 ? (STEP / Scale / 2) : -(STEP / Scale / 2);
+    res /= (STEP / Scale);
+    return std::clamp(res, -SCORE_MAX * Scale, SCORE_MAX * Scale);
 }
 
 // raw_pattern: mid_evaluate_raw of this node when the caller has it (residual model), INT_MIN otherwise
+template<int Scale = 1>
 inline int mid_evaluate_nnue(Search *search, int raw_pattern = INT_MIN) {
     int raw = 0;
     if (nnue::weights.mode == nnue::MODE_RESIDUAL) {
@@ -1026,7 +1029,7 @@ inline int mid_evaluate_nnue(Search *search, int raw_pattern = INT_MIN) {
     }
     if (nnue::weights.input_squares) {
         // square input: straight from the bitboards (no pattern indices)
-        return nnue::score_of_total(nnue::evaluate_total_squares(search->board.player, search->board.opponent, HW2 - search->n_discs, raw));
+        return nnue::score_of_total<Scale>(nnue::evaluate_total_squares(search->board.player, search->board.opponent, HW2 - search->n_discs, raw));
     }
 #ifndef EGAROUCID_NNUE_OWN_LANES
     alignas(32) int idx[NNUE_N_INSTANCES];
@@ -1038,7 +1041,7 @@ inline int mid_evaluate_nnue(Search *search, int raw_pattern = INT_MIN) {
         std::abort();
     }
 #endif
-    return nnue::score_of_total(total);
+    return nnue::score_of_total<Scale>(total);
 #else
     nnue_ensure_lanes(&search->eval);
     nnue::Lanes view;
@@ -1056,7 +1059,7 @@ inline int mid_evaluate_nnue(Search *search, int raw_pattern = INT_MIN) {
     }
 #endif
     const int64_t total = nnue::evaluate_total_lanes(&view, search->board.player, HW2 - search->n_discs, raw);
-    return nnue::score_of_total(total);
+    return nnue::score_of_total<Scale>(total);
 #endif
 }
 
@@ -1087,6 +1090,7 @@ inline double nnue_uncertainty_raw(Search *search) {
 #ifdef EGAROUCID_NNUE_MPC_DUAL
 // NNUE value of the node and the uncertainty head's u (dual network) from one first-layer pass;
 // raw_pattern as in mid_evaluate_nnue; u is the disc-count mean if the head cannot run
+template<int Scale = 1>
 inline int mid_evaluate_nnue_and_u(Search *search, int raw_pattern, double *u) {
     const int raw = raw_pattern != INT_MIN ? raw_pattern : mid_evaluate_raw(search);
     int64_t total;
@@ -1106,28 +1110,30 @@ inline int mid_evaluate_nnue_and_u(Search *search, int raw_pattern, double *u) {
         *u = nnue_mpc_net::MEAN_U[search->n_discs];
     }
 #endif
-    return nnue::score_of_total(total);
+    return nnue::score_of_total<Scale>(total);
 }
 #endif
 #endif
 
 #if !USE_DIM0_ONLY_EVALUATION
+template<int Scale = 1>
 inline int mid_evaluate_move_ordering_dim0(Search *search) {
     const int phase_idx = search->phase();
     const int num0 = pop_count_ull(search->board.player);
     int res = calc_pattern_move_ordering_mid_dim0(phase_idx, &search->eval.features[search->eval.feature_idx]) + eval_move_ordering_mid_dim0_num_arr[phase_idx][num0];
-    res += res >= 0 ? STEP_2 : -STEP_2;
-    res /= STEP;
-    res = std::clamp(res, -SCORE_MAX, SCORE_MAX);
+    res += res >= 0 ? (STEP / Scale / 2) : -(STEP / Scale / 2);
+    res /= (STEP / Scale);
+    res = std::clamp(res, -SCORE_MAX * Scale, SCORE_MAX * Scale);
     return res;
 }
 #endif
 
+template<int Scale = 1>
 inline int mid_evaluate_dim0(Search *search) {
 #if USE_DIM0_ONLY_EVALUATION
-    return mid_evaluate_diff(search);
+    return mid_evaluate_diff<Scale>(search);
 #else
-    return mid_evaluate_move_ordering_dim0(search);
+    return mid_evaluate_move_ordering_dim0<Scale>(search);
 #endif
 }
 
