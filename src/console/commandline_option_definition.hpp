@@ -12,7 +12,7 @@
 #include <string>
 #include <vector>
 
-#define N_COMMANDLINE_OPTIONS_BASE 45
+#define N_COMMANDLINE_OPTIONS_BASE 46
 
 #ifdef INCLUDE_GGS
     #define N_COMMANDLINE_OPTIONS (N_COMMANDLINE_OPTIONS_BASE + 6)
@@ -68,6 +68,7 @@
 #define ID_EVAL_MOVE_ORDERING_AUX_FILE 42
 #define ID_EVAL_MOVE_ORDERING_SHALLOW_END_ONLY 43
 #define ID_EVAL_MOVE_ORDERING_AUTO_OFF 44
+#define ID_SELF_PLAY_GGF 45
 
 #ifdef INCLUDE_GGS
     #define ID_GGS N_COMMANDLINE_OPTIONS_BASE
@@ -114,6 +115,7 @@ const Commandline_option_info commandline_option_data[N_COMMANDLINE_OPTIONS] = {
     {ID_SELF_PLAY,          {"-sf", "-selfplay"},                               2, "<n> <m>",          "Self play <n> games (play randomly first <m> moves)"},
     {ID_SELF_PLAY_LINE,     {"-sfl", "-selfplayline"},                          1, "<file>",           "Self play with given openings"},
     {ID_SELF_PLAY_BOARD,    {"-sfb", "-selfplayboard"},                         1, "<file>",           "Self play with given opening boards"},
+    {ID_SELF_PLAY_GGF,      {"-sfggf", "-selfplayggf"},                         1, "<file>",           "With -selfplay, -selfplayline or -selfplayboard, also append each game to <file> in GGF with the search value and time of each searched move"},
     {ID_PERFT,              {"-perft"},                                         2, "<depth> <mode>",   "Perft for Othello with <depth> in <mode>, 1: pass is counted as 1 move (normal perft), 2: pass is not counted as a move"},
     {ID_TIME_ALLOCATE,      {"-time"},                                          1, "<seconds>",        "Time allocate <seconds> seconds. -level will be ignored"},
     {ID_PONDER,             {"-ponder"},                                        0, "",                  "Enable ponder"},

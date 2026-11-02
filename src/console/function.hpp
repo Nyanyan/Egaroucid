@@ -11,11 +11,13 @@
 #pragma once
 #include <iostream>
 #include <array>
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <fstream>
 #include <filesystem>
 #include <algorithm>
+#include <iomanip>
 #include <mutex>
 #include <sstream>
 #include <thread>
@@ -226,10 +228,25 @@ bool execute_special_tasks_loop(Board_info *board, State *state, Options *option
 }
 
 
-std::string self_play_task(Board board_start, std::string pre_moves_transcript, Options *options, bool use_multi_thread, int n_random_moves_additional, int n_try) {
+// one move of a self play game, for -selfplayggf
+struct Self_play_move {
+    int policy;
+    bool searched; // false: a random move or a move of the given opening
+    int value; // search value for the player of this move
+    uint64_t time; // search time in milliseconds
+};
+
+struct Self_play_result {
+    std::string transcript;
+    std::vector<Self_play_move> moves; // the moves of transcript (passes are not included)
+};
+
+Self_play_result self_play_task(Board board_start, std::string pre_moves_transcript, std::vector<Self_play_move> pre_moves, Options *options, bool use_multi_thread, int n_random_moves_additional, int n_try) {
     Flip flip;
     Search_result result;
-    std::string res = pre_moves_transcript;
+    Self_play_result res;
+    res.transcript = pre_moves_transcript;
+    res.moves = pre_moves;
     for (int j = 0; j < n_random_moves_additional && board_start.check_pass(); ++j) {
         uint64_t legal = board_start.get_legal();
         int random_idx = myrandrange(0, pop_count_ull(legal));
@@ -241,17 +258,23 @@ std::string self_play_task(Board board_start, std::string pre_moves_transcript, 
             }
             ++t;
         }
-        res += idx_to_coord(flip.pos);
+        res.transcript += idx_to_coord(flip.pos);
+        res.moves.emplace_back(Self_play_move{flip.pos, false, 0, 0});
         board_start.move_board(&flip);
     }
     std::vector<int> prev_transcript;
+    std::vector<Self_play_move> prev_moves;
     for (int i = 0; i < n_try; ++i) {
         Board board = board_start.copy();
         std::vector<int> transcript;
+        std::vector<Self_play_move> moves;
         while (board.check_pass()) {
+            uint64_t move_strt = tim(); // result.time leaves out the preliminary (clog) search
             result = ai_with_settings(board, options, use_multi_thread, options->show_log);
+            uint64_t move_time = tim() - move_strt;
             if (global_searching && is_valid_policy(result.policy)) {
                 transcript.emplace_back(result.policy);
+                moves.emplace_back(Self_play_move{result.policy, true, result.value, move_time});
                 calc_flip(&flip, &board, result.policy);
                 board.move_board(&flip);
             } else {
@@ -264,6 +287,7 @@ std::string self_play_task(Board board_start, std::string pre_moves_transcript, 
                 for (int &elem: transcript) {
                     prev_transcript.emplace_back(elem);
                 }
+                prev_moves = moves;
             }
             break;
         }
@@ -284,14 +308,103 @@ std::string self_play_task(Board board_start, std::string pre_moves_transcript, 
         for (int &elem: transcript) {
             prev_transcript.emplace_back(elem);
         }
+        prev_moves = moves;
         if (break_flag) {
             break;
         }
     }
     for (int &elem: prev_transcript) {
-        res += idx_to_coord(elem);
+        res.transcript += idx_to_coord(elem);
     }
+    res.moves.insert(res.moves.end(), prev_moves.begin(), prev_moves.end());
     return res;
+}
+
+// other threads may still be searching: std::exit would destroy the engine's tables under them
+[[noreturn]] void self_play_ggf_fatal(const std::string &msg) {
+    std::cerr << "[ERROR] [FATAL] " << msg << std::endl;
+    std::_Exit(1);
+}
+
+/*
+    @brief GGF of a self play game (-selfplayggf)
+
+    A searched move is written as <move>/<value>/<time>: value is the search value for the player of the move,
+    time is the search time in seconds. Random moves and moves of the given opening have no value and time.
+    Passes are written as PA. RE is the final disc difference for black.
+*/
+std::string self_play_ggf(Board board, int player, const std::vector<Self_play_move> &moves, const Options *options) {
+    std::string board_str;
+    for (int cell = HW2_M1; cell >= 0; --cell) { // a1, b1, ..., h8
+        uint64_t bit = 1ULL << cell;
+        uint64_t black = player == BLACK ? board.player : board.opponent;
+        uint64_t white = player == BLACK ? board.opponent : board.player;
+        board_str += (black & bit) ? '*' : ((white & bit) ? 'O' : '-');
+    }
+    std::string start_player = player == BLACK ? "*" : "O";
+    std::stringstream moves_ss;
+    Flip flip;
+    for (const Self_play_move &move: moves) {
+        if (board.get_legal() == 0) {
+            board.pass();
+            if (board.get_legal() == 0) {
+                self_play_ggf_fatal("self play GGF: a move after the end of the game");
+            }
+            moves_ss << (player == BLACK ? "B" : "W") << "[PA]";
+            player ^= 1;
+        }
+        if (!is_valid_policy(move.policy) || (board.get_legal() & (1ULL << move.policy)) == 0) {
+            self_play_ggf_fatal("self play GGF: illegal move " + idx_to_coord(move.policy));
+        }
+        std::string coord = idx_to_coord(move.policy);
+        std::transform(coord.begin(), coord.end(), coord.begin(), ::toupper);
+        moves_ss << (player == BLACK ? "B[" : "W[") << coord;
+        if (move.searched) {
+            moves_ss << "/" << move.value << "/" << std::fixed << std::setprecision(2) << (double)move.time / 1000.0;
+        }
+        moves_ss << "]";
+        calc_flip(&flip, &board, move.policy);
+        board.move_board(&flip);
+        player ^= 1;
+    }
+    if (!board.is_end()) {
+        self_play_ggf_fatal("self play GGF: the game is not finished");
+    }
+    int black_score = player == BLACK ? board.score_player() : board.score_opponent();
+    std::string name = (std::string)"Egaroucid_" + EGAROUCID_ENGINE_VERSION + "_level" + std::to_string(options->level);
+    time_t now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+    std::tm tm;
+    get_localtime(&tm, &now);
+    std::stringstream ss;
+    ss << "(;GM[Othello]PC[Egaroucid_self_play]DT[" << std::put_time(&tm, "%Y.%m.%d_%H:%M:%S") << "]";
+    ss << "PB[" << name << "]PW[" << name << "]";
+    ss << "RE[" << (black_score >= 0 ? "+" : "") << black_score << ".000]";
+    ss << "TY[8]BO[8 " << board_str << " " << start_player << "]" << moves_ss.str() << ";)";
+    return ss.str();
+}
+
+// -selfplayggf: every finished self play game is appended to the file as one line
+void open_self_play_ggf(std::ofstream &ofs, const Options *options) {
+    if (options->self_play_ggf_file.empty()) {
+        return;
+    }
+    ofs.open(options->self_play_ggf_file, std::ios::app);
+    if (!ofs) {
+        std::cerr << "[ERROR] [FATAL] can't open " << options->self_play_ggf_file << std::endl;
+        std::exit(1);
+    }
+    std::cerr << "self play games are also written to " << options->self_play_ggf_file << " in GGF" << std::endl;
+}
+
+void write_self_play_ggf(std::ofstream &ofs, Board board, int player, const std::vector<Self_play_move> &moves, const Options *options) {
+    if (!ofs.is_open()) {
+        return;
+    }
+    ofs << self_play_ggf(board, player, moves, options) << '\n';
+    ofs.flush();
+    if (!ofs) {
+        self_play_ggf_fatal("can't write " + options->self_play_ggf_file);
+    }
 }
 
 struct Contest_record_scored_move {
@@ -1723,42 +1836,46 @@ void self_play(std::vector<std::string> arg, Options *options, State *state) {
     uint64_t strt = tim();
     Board board_start;
     board_start.reset();
+    std::ofstream ggf_ofs;
+    open_self_play_ggf(ggf_ofs, options);
     if (thread_pool.size() == 0) {
         for (int i = 0; i < n_games; ++i) {
-            std::string transcript = self_play_task(board_start, "", options, false, n_random_moves, SELF_PLAY_N_TRY);
-            std::cout << transcript << std::endl;
+            Self_play_result result = self_play_task(board_start, "", {}, options, false, n_random_moves, SELF_PLAY_N_TRY);
+            std::cout << result.transcript << std::endl;
+            write_self_play_ggf(ggf_ofs, board_start, BLACK, result.moves, options);
         }
     } else {
         int n_games_done = 0;
-        std::vector<std::future<std::string>> tasks;
+        std::vector<std::future<Self_play_result>> tasks;
         while (n_games_done < n_games) {
             if (thread_pool.get_n_idle() && (int)tasks.size() < n_games) {
                 bool pushed = false;
-                tasks.emplace_back(thread_pool.push(&pushed, std::bind(&self_play_task, board_start, "", options, false, n_random_moves, SELF_PLAY_N_TRY)));
+                tasks.emplace_back(thread_pool.push(&pushed, std::bind(&self_play_task, board_start, "", std::vector<Self_play_move>(), options, false, n_random_moves, SELF_PLAY_N_TRY)));
                 if (!pushed) {
                     tasks.pop_back();
                 }
             }
-            for (std::future<std::string> &task: tasks) {
+            for (std::future<Self_play_result> &task: tasks) {
                 if (task.valid()) {
                     if (task.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-                        std::string transcript = task.get();
-                        std::cout << transcript << std::endl;
+                        Self_play_result result = task.get();
+                        std::cout << result.transcript << std::endl;
+                        write_self_play_ggf(ggf_ofs, board_start, BLACK, result.moves, options);
                         ++n_games_done;
                     }
                 }
             }
             if (0 < n_games - n_games_done && n_games - n_games_done < thread_pool.size()) {
-                std::vector<std::string> transcripts_mid;
+                std::vector<Self_play_result> results_mid;
                 global_searching = false;
-                    for (std::future<std::string> &task: tasks) {
+                    for (std::future<Self_play_result> &task: tasks) {
                         if (task.valid()) {
-                            std::string transcript_mid = task.get();
-                            transcripts_mid.emplace_back(transcript_mid);
+                            results_mid.emplace_back(task.get());
                         }
                     }
                 global_searching = true;
-                for (std::string &transcript_mid: transcripts_mid) {
+                for (Self_play_result &result_mid: results_mid) {
+                    const std::string &transcript_mid = result_mid.transcript;
                     Board board_start_mid = board_start.copy();
                     Flip flip;
                     for (int i = 0; i < transcript_mid.size(); i += 2) {
@@ -1772,8 +1889,9 @@ void self_play(std::vector<std::string> arg, Options *options, State *state) {
                         }
                     }
                     int n_random_moves_additional = std::max(0, n_random_moves - (int)transcript_mid.size() / 2);
-                    std::string transcript = self_play_task(board_start_mid, transcript_mid, options, true, n_random_moves_additional, SELF_PLAY_N_TRY);
-                    std::cout << transcript << std::endl;
+                    Self_play_result result = self_play_task(board_start_mid, transcript_mid, result_mid.moves, options, true, n_random_moves_additional, SELF_PLAY_N_TRY);
+                    std::cout << result.transcript << std::endl;
+                    write_self_play_ggf(ggf_ofs, board_start, BLACK, result.moves, options);
                     ++n_games_done;
                 }
             }
@@ -1801,41 +1919,54 @@ void self_play_line(std::vector<std::string> arg, Options *options, State *state
     Flip flip;
     Search_result result;
     std::vector<std::pair<std::string, Board>> board_list;
+    std::vector<std::vector<Self_play_move>> opening_moves_list;
     while (std::getline(ifs, line)) {
         board_start.reset();
+        std::vector<Self_play_move> opening_moves;
         for (int i = 0; i < (int)line.size() - 1; i += 2) {
             int x = line[i] - 'a';
             int y = line[i + 1] - '1';
             int coord = HW2_M1 - (y * HW + x);
+            if (!options->self_play_ggf_file.empty() && (x < 0 || HW <= x || y < 0 || HW <= y || (board_start.get_legal() & (1ULL << coord)) == 0)) {
+                std::cerr << "[ERROR] [FATAL] -selfplayggf: illegal move " << line.substr(i, 2) << " in opening line " << board_list.size() + 1 << ": " << line << std::endl;
+                std::exit(1);
+            }
             calc_flip(&flip, &board_start, coord);
             board_start.move_board(&flip);
+            opening_moves.emplace_back(Self_play_move{coord, false, 0, 0});
             if (board_start.get_legal() == 0) {
                 board_start.pass();
             }
         }
         board_list.emplace_back(std::make_pair(line, board_start));
+        opening_moves_list.emplace_back(opening_moves);
     }
+    Board board_initial;
+    board_initial.reset();
+    std::ofstream ggf_ofs;
+    open_self_play_ggf(ggf_ofs, options);
     if (thread_pool.size() == 0) {
-        for (std::pair<std::string, Board> start_position: board_list) {
-            std::string transcript = self_play_task(start_position.second, start_position.first, options, false, 0, SELF_PLAY_N_TRY);
-            std::cout << transcript << std::endl;
+        for (int i = 0; i < (int)board_list.size(); ++i) {
+            Self_play_result result = self_play_task(board_list[i].second, board_list[i].first, opening_moves_list[i], options, false, 0, SELF_PLAY_N_TRY);
+            std::cout << result.transcript << std::endl;
+            write_self_play_ggf(ggf_ofs, board_initial, BLACK, result.moves, options);
         }
     } else {
         int task_idx = 0;
         int print_idx = 0;
         int n_running_task = 0;
-        std::vector<std::future<std::string>> tasks;
-        std::vector<std::string> results;
+        std::vector<std::future<Self_play_result>> tasks;
+        std::vector<Self_play_result> results;
         int n_games = board_list.size();
         while (print_idx < n_games) {
             // add task
             if (thread_pool.get_n_idle() && tasks.size() < n_games) {
                 bool pushed = false;
-                tasks.emplace_back(thread_pool.push(&pushed, std::bind(&self_play_task, board_list[task_idx].second, board_list[task_idx].first, options, false, 0, SELF_PLAY_N_TRY)));
+                tasks.emplace_back(thread_pool.push(&pushed, std::bind(&self_play_task, board_list[task_idx].second, board_list[task_idx].first, opening_moves_list[task_idx], options, false, 0, SELF_PLAY_N_TRY)));
                 if (pushed) {
                     ++task_idx;
                     ++n_running_task;
-                    results.emplace_back("");
+                    results.emplace_back(Self_play_result());
                 } else {
                     tasks.pop_back();
                 }
@@ -1852,8 +1983,9 @@ void self_play_line(std::vector<std::string> arg, Options *options, State *state
             // print result
             if (tasks.size() > print_idx) {
                 for (int i = print_idx; i < results.size(); ++i) {
-                    if (results[i] != "") {
-                        std::cout << results[i] << std::endl;
+                    if (results[i].transcript != "") {
+                        std::cout << results[i].transcript << std::endl;
+                        write_self_play_ggf(ggf_ofs, board_initial, BLACK, results[i].moves, options);
                         ++print_idx;
                     } else {
                         break;
@@ -1862,23 +1994,24 @@ void self_play_line(std::vector<std::string> arg, Options *options, State *state
             }
             // special case
             if (task_idx == n_games && 0 < n_running_task && n_running_task < thread_pool.size()) {
-                std::vector<std::pair<int, std::string>> mid_tasks;
+                std::vector<std::pair<int, Self_play_result>> mid_tasks;
                 global_searching = false;
                     for (int i = 0; i < tasks.size(); ++i) {
                         if (tasks[i].valid()) {
-                            std::string transcript_mid = tasks[i].get();
-                            //std::cerr << "mid task " << i << " " << transcript_mid << std::endl;
-                            mid_tasks.emplace_back(std::make_pair(i, transcript_mid));
+                            Self_play_result result_mid = tasks[i].get();
+                            //std::cerr << "mid task " << i << " " << result_mid.transcript << std::endl;
+                            mid_tasks.emplace_back(std::make_pair(i, result_mid));
                         }
                     }
                 global_searching = true;
-                for (std::pair<int, std::string> &mid_task: mid_tasks) {
+                for (std::pair<int, Self_play_result> &mid_task: mid_tasks) {
+                    const std::string &transcript_mid = mid_task.second.transcript;
                     Board board_start_mid;
                     board_start_mid.reset();
                     Flip flip;
-                    for (int i = 0; i < mid_task.second.size(); i += 2) {
-                        int x = mid_task.second[i] - 'a';
-                        int y = mid_task.second[i + 1] - '1';
+                    for (int i = 0; i < transcript_mid.size(); i += 2) {
+                        int x = transcript_mid[i] - 'a';
+                        int y = transcript_mid[i + 1] - '1';
                         int coord = HW2_M1 - (y * HW + x);
                         calc_flip(&flip, &board_start_mid, coord);
                         board_start_mid.move_board(&flip);
@@ -1886,14 +2019,15 @@ void self_play_line(std::vector<std::string> arg, Options *options, State *state
                             board_start_mid.pass();
                         }
                     }
-                    //std::cerr << "additional " << mid_task.first << " " << mid_task.second << " " << board_start_mid.to_str() << std::endl;
-                    std::string transcript = self_play_task(board_start_mid, mid_task.second, options, true, 0, SELF_PLAY_N_TRY);
-                    //std::cerr << "additional got " << mid_task.first << " " << transcript << std::endl;
-                    results[mid_task.first] = transcript;
+                    //std::cerr << "additional " << mid_task.first << " " << transcript_mid << " " << board_start_mid.to_str() << std::endl;
+                    Self_play_result result = self_play_task(board_start_mid, transcript_mid, mid_task.second.moves, options, true, 0, SELF_PLAY_N_TRY);
+                    //std::cerr << "additional got " << mid_task.first << " " << result.transcript << std::endl;
+                    results[mid_task.first] = result;
                     --n_running_task;
                     for (int i = print_idx; i < results.size(); ++i) {
-                        if (results[i] != "") {
-                            std::cout << results[i] << std::endl;
+                        if (results[i].transcript != "") {
+                            std::cout << results[i].transcript << std::endl;
+                            write_self_play_ggf(ggf_ofs, board_initial, BLACK, results[i].moves, options);
                             ++print_idx;
                         } else {
                             break;
@@ -1924,6 +2058,7 @@ void self_play_board(std::vector<std::string> arg, Options *options, State *stat
     Flip flip;
     Search_result result;
     std::vector<std::pair<std::string, Board>> board_list;
+    std::vector<int> player_list;
     while (std::getline(ifs, line)) {
         std::pair<Board, int> board_player = convert_board_from_str(line);
         if (board_player.second != BLACK && board_player.second != WHITE) {
@@ -1931,21 +2066,25 @@ void self_play_board(std::vector<std::string> arg, Options *options, State *stat
             std::exit(1);
         }
         board_list.emplace_back(std::make_pair(line, board_player.first));
+        player_list.emplace_back(board_player.second);
     }
+    std::ofstream ggf_ofs;
+    open_self_play_ggf(ggf_ofs, options);
     if (thread_pool.size() == 0) {
-        for (std::pair<std::string, Board> start_position: board_list) {
-            std::string transcript = self_play_task(start_position.second, "", options, false, 0, SELF_PLAY_N_TRY);
-            std::cout << start_position.first << " " << transcript << std::endl;
+        for (int i = 0; i < (int)board_list.size(); ++i) {
+            Self_play_result result = self_play_task(board_list[i].second, "", {}, options, false, 0, SELF_PLAY_N_TRY);
+            std::cout << board_list[i].first << " " << result.transcript << std::endl;
+            write_self_play_ggf(ggf_ofs, board_list[i].second, player_list[i], result.moves, options);
         }
     } else {
         int print_task_idx = 0;
-        std::vector<std::future<std::string>> tasks;
+        std::vector<std::future<Self_play_result>> tasks;
         for (std::pair<std::string, Board> start_position: board_list) {
             bool go_to_next_task = false;
             while (!go_to_next_task) {
                 if (thread_pool.get_n_idle() && tasks.size() < board_list.size()) {
                     bool pushed = false;
-                    tasks.emplace_back(thread_pool.push(&pushed, std::bind(&self_play_task, start_position.second, "", options, false, 0, SELF_PLAY_N_TRY)));
+                    tasks.emplace_back(thread_pool.push(&pushed, std::bind(&self_play_task, start_position.second, "", std::vector<Self_play_move>(), options, false, 0, SELF_PLAY_N_TRY)));
                     if (pushed) {
                         go_to_next_task = true;
                     } else {
@@ -1955,8 +2094,9 @@ void self_play_board(std::vector<std::string> arg, Options *options, State *stat
                 if (tasks.size() > print_task_idx) {
                     if (tasks[print_task_idx].valid()) {
                         if (tasks[print_task_idx].wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-                            std::string transcript = tasks[print_task_idx].get();
-                            std::cout << board_list[print_task_idx].first << " " << transcript << std::endl;
+                            Self_play_result result = tasks[print_task_idx].get();
+                            std::cout << board_list[print_task_idx].first << " " << result.transcript << std::endl;
+                            write_self_play_ggf(ggf_ofs, board_list[print_task_idx].second, player_list[print_task_idx], result.moves, options);
                             ++print_task_idx;
                         }
                     } else {
@@ -1968,8 +2108,9 @@ void self_play_board(std::vector<std::string> arg, Options *options, State *stat
         }
         while (print_task_idx < tasks.size()) {
             if (tasks[print_task_idx].valid()) {
-                std::string transcript = tasks[print_task_idx].get();
-                std::cout << board_list[print_task_idx].first << " " << transcript << std::endl;
+                Self_play_result result = tasks[print_task_idx].get();
+                std::cout << board_list[print_task_idx].first << " " << result.transcript << std::endl;
+                write_self_play_ggf(ggf_ofs, board_list[print_task_idx].second, player_list[print_task_idx], result.moves, options);
                 ++print_task_idx;
             } else {
                 std::cerr << "[ERROR] task not valid" << std::endl;

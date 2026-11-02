@@ -339,8 +339,7 @@ int get_localtime(tm* a, time_t* b) {
 #if _WIN64 || _WIN32
     return localtime_s(a, b);
 #else
-    a = localtime(b);
-    return 0;
+    return localtime_r(b, a) == nullptr;
 #endif
 }
 
