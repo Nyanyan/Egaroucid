@@ -7,6 +7,9 @@ mover's clock. A side whose clock runs out keeps playing with 0 ms left; the gam
 time-loss flag, and the disc result is kept as played. The clock used is recorded without clamping, so it
 can exceed the game time.
 
+--move-time-ms gives every move the same fixed time instead of a clock: the engines are started with -movetime and
+get "go" without "settimems"; there are no time losses, and the used time is still recorded.
+
 --ggs-time sends the time the GGS client would give the search instead of the clock (GGS reports whole
 seconds and src/console/ggs.hpp subtracts ggs_time_safety_margin_msec). --board-openings reads the problem
 file as start positions ("<64 squares X/O/-> <X|O>" per line, e.g. GGS s8r14 starts) instead of move lists.
@@ -60,6 +63,9 @@ def parse_args():
     parser.add_argument('--time-forfeit', action='store_true',
                         help='a side whose clock runs out loses the game at once by 64 discs (as on GGS); '
                              'without it the game is played to the end and scored by discs')
+    parser.add_argument('--move-time-ms', type=int, default=None,
+                        help='fixed time for every move (engine option -movetime) instead of the clock; game_time_msec '
+                             'is then only the reference for the recorded used time')
     return parser.parse_args()
 
 
@@ -103,8 +109,10 @@ def install_engine_logging(log_dir):
     base.start_engine = start_engine
 
 
-def build_player_command(cmd, threads_per_engine, hash_level):
+def build_player_command(cmd, threads_per_engine, hash_level, move_time_msec=None):
     result = cmd + ' -t ' + str(threads_per_engine)
+    if move_time_msec is not None:
+        result += ' -movetime ' + str(move_time_msec)
     if hash_level is not None:
         result += ' -hash ' + str(hash_level)
     return result
@@ -141,7 +149,7 @@ def read_move_or_report(proc, name, command):
 
 
 def play_single_game(players, p0_idx, p1_idx, opening_idx, opening, p0_black, game_time_msec, ggs_time, board_openings,
-                     time_forfeit=False):
+                     time_forfeit=False, move_time_msec=None):
     p0_proc = base.acquire_process(p0_idx, players)
     p1_proc = base.acquire_process(p1_idx, players)
     try:
@@ -174,12 +182,15 @@ def play_single_game(players, p0_idx, p1_idx, opening_idx, opening, p0_black, ga
             if ggs_time:
                 remaining = ggs_search_time_msec(remaining)
             t0 = time.perf_counter()
-            command = base.board_command(o) + 'settimems ' + ('X' if color == black else 'O') + ' ' + str(remaining) + '\ngo\n'
+            if move_time_msec is not None:
+                command = base.board_command(o) + 'go\n'  # the engine searches its fixed -movetime
+            else:
+                command = base.board_command(o) + 'settimems ' + ('X' if color == black else 'O') + ' ' + str(remaining) + '\ngo\n'
             base.send_command(proc, command)
             coord, line = read_move_or_report(proc, players[player_idx][NAME_IDX], command)
             elapsed = 1000.0 * (time.perf_counter() - t0)
             clock[color] -= elapsed
-            if clock[color] < 0:
+            if clock[color] < 0 and move_time_msec is None:
                 flagged[color] = True
             move_times.append(int(round(elapsed)))
             if coord == 'ps':
@@ -212,12 +223,12 @@ def play_single_game(players, p0_idx, p1_idx, opening_idx, opening, p0_black, ga
 
 
 def play_pair(players, p0_idx, p1_idx, opening_idx, opening, game_time_msec, ggs_time=False, board_openings=False,
-              time_forfeit=False):
+              time_forfeit=False, move_time_msec=None):
     with ThreadPoolExecutor(max_workers=2) as executor:
         fb = executor.submit(play_single_game, players, p0_idx, p1_idx, opening_idx, opening, True, game_time_msec, ggs_time,
-                             board_openings, time_forfeit)
+                             board_openings, time_forfeit, move_time_msec)
         fw = executor.submit(play_single_game, players, p0_idx, p1_idx, opening_idx, opening, False, game_time_msec, ggs_time,
-                             board_openings, time_forfeit)
+                             board_openings, time_forfeit, move_time_msec)
         results = [fb.result(), fw.result()]
     sum_diff = sum(r['p0_disc_diff'] for r in results)
     with stats_lock:
@@ -276,12 +287,14 @@ def main():
     args = parse_args()
     if args.game_time_msec <= 0 or args.n_set_games <= 0 or args.n_parallel_pairs <= 0:
         raise ValueError('game_time_msec, n_set_games and n_parallel_pairs must be positive')
+    if args.move_time_ms is not None and (args.move_time_ms <= 0 or args.ggs_time or args.time_forfeit):
+        raise ValueError('--move-time-ms must be positive and excludes --ggs-time and --time-forfeit')
     script_dir = Path(__file__).resolve().parent
     players = [base.parse_player_spec(spec) for spec in args.player] if args.player else base.default_players()
     if len(players) < 2:
         raise ValueError('at least two players are required')
     for player in players:
-        player[CMD_IDX] = build_player_command(player[CMD_IDX], args.threads_per_engine, args.hash_level)
+        player[CMD_IDX] = build_player_command(player[CMD_IDX], args.threads_per_engine, args.hash_level, args.move_time_ms)
     base.init_result_tables(players)
     problem_file = base.resolve_script_path(script_dir, args.problem_file)
     with open(problem_file, 'r', encoding='utf-8') as f:
@@ -293,6 +306,7 @@ def main():
         install_engine_logging(base.resolve_script_path(script_dir, args.engine_log_dir))
     init_kifu_file(kifu_path)
     print('game time msec per side:', args.game_time_msec, flush=True)
+    print('fixed move time msec:', '-' if args.move_time_ms is None else args.move_time_ms, flush=True)
     print('paired starting positions:', args.n_set_games, flush=True)
     print('parallel pairs:', args.n_parallel_pairs, flush=True)
     print('threads per engine:', args.threads_per_engine, flush=True)
@@ -320,7 +334,7 @@ def main():
             for _ in range(min(args.n_parallel_pairs, total)):
                 match = next(iterator)
                 futures[executor.submit(play_pair, players, *match, args.game_time_msec, args.ggs_time, args.board_openings,
-                                         args.time_forfeit)] = match
+                                         args.time_forfeit, args.move_time_ms)] = match
             while futures:
                 for future in as_completed(list(futures.keys())):
                     futures.pop(future)
@@ -340,7 +354,7 @@ def main():
                         pass
                     else:
                         futures[executor.submit(play_pair, players, *next_match, args.game_time_msec, args.ggs_time,
-                                                     args.board_openings, args.time_forfeit)] = next_match
+                                                     args.board_openings, args.time_forfeit, args.move_time_ms)] = next_match
                     break
     finally:
         base.shutdown_all_processes()
