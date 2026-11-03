@@ -385,6 +385,9 @@ class Transposition_table{
 #ifdef EGAROUCID_LARGE_PAGES_TT
 #error "EGAROUCID_LARGE_PAGES_TT is implemented only for the clustered transposition table (USE_CLUSTERED_TT)"
 #endif
+#ifdef EGAROUCID_TT_COST_REPLACEMENT
+#error "EGAROUCID_TT_COST_REPLACEMENT is implemented only for the clustered transposition table (USE_CLUSTERED_TT)"
+#endif
 class Transposition_table {
     private:
         std::mutex mtx;

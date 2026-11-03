@@ -1012,6 +1012,52 @@ inline int mid_evaluate_raw(Search *search) {
     return calc_pattern(phase_idx, &search->eval.features[search->eval.feature_idx]) + eval_num_arr[phase_idx][pop_count_ull(search->board.player)];
 }
 
+#ifdef EGAROUCID_NNUE_CALL_SAMPLE
+// Diagnostic build only: every EGAROUCID_NNUE_CALL_SAMPLE-th network run of each thread appends the board, the
+// pattern value and the network value to the file named by the environment variable EGAROUCID_NNUE_CALL_SAMPLE_FILE
+// (the positions where the search uses the network, compared with the training positions). A new file is written
+// for each run. Only the residual pattern-input network at scope 1 is sampled: other configurations stop the engine.
+// The root empties are one global for all searches: a probe that runs before the next root search, or two searches
+// at once, can record another search's root.
+#if defined(EGAROUCID_NNUE_SCOPE) && EGAROUCID_NNUE_SCOPE >= 2
+#error "EGAROUCID_NNUE_CALL_SAMPLE samples only EGAROUCID_NNUE_SCOPE=1 (other scopes run the network in other functions)"
+#endif
+struct Nnue_call_sample {
+    uint64_t player;
+    uint64_t opponent;
+    int32_t raw_pattern;    // pattern evaluation before rounding (1 disc = STEP)
+    int16_t value;          // network value (search score units)
+    uint8_t root_empties;   // empties of the root of the search that made the call
+    uint8_t kind;           // 0: mid_evaluate_nnue, 1: mid_evaluate_nnue_and_u
+};
+static_assert(sizeof(Nnue_call_sample) == 24);
+inline std::atomic<int> nnue_call_sample_root_empties{0};
+inline void nnue_call_sample(const Search *search, int raw, int value, int kind) {
+    thread_local uint64_t count = 0;
+    if (++count % EGAROUCID_NNUE_CALL_SAMPLE != 0) return;
+    static std::mutex mtx;
+    static FILE *file = nullptr;
+    const Nnue_call_sample s{search->board.player, search->board.opponent, raw, (int16_t)value,
+                             (uint8_t)nnue_call_sample_root_empties.load(std::memory_order_relaxed), (uint8_t)kind};
+    std::lock_guard lock(mtx);
+    if (!file) {
+        if (nnue::weights.mode != nnue::MODE_RESIDUAL || nnue::weights.input_squares) {
+            std::cerr << "[FATAL] EGAROUCID_NNUE_CALL_SAMPLE samples only the residual pattern-input network" << std::endl;
+            std::exit(1);
+        }
+        const char *path = std::getenv("EGAROUCID_NNUE_CALL_SAMPLE_FILE");
+        if (!path || !(file = std::fopen(path, "wb"))) {
+            std::cerr << "[FATAL] EGAROUCID_NNUE_CALL_SAMPLE_FILE is not set or cannot be opened" << std::endl;
+            std::exit(1);
+        }
+    }
+    if (std::fwrite(&s, sizeof(s), 1, file) != 1) {
+        std::cerr << "[FATAL] EGAROUCID_NNUE_CALL_SAMPLE_FILE write failed" << std::endl;
+        std::exit(1);
+    }
+}
+#endif
+
 // the rounding of mid_evaluate_diff
 template<int Scale = 1>
 inline int mid_evaluate_round(int res) {
@@ -1041,6 +1087,9 @@ inline int mid_evaluate_nnue(Search *search, int raw_pattern = INT_MIN) {
         std::abort();
     }
 #endif
+#ifdef EGAROUCID_NNUE_CALL_SAMPLE
+    nnue_call_sample(search, raw, nnue::score_of_total<Scale>(total), 0);
+#endif
     return nnue::score_of_total<Scale>(total);
 #else
     nnue_ensure_lanes(&search->eval);
@@ -1059,6 +1108,9 @@ inline int mid_evaluate_nnue(Search *search, int raw_pattern = INT_MIN) {
     }
 #endif
     const int64_t total = nnue::evaluate_total_lanes(&view, search->board.player, HW2 - search->n_discs, raw);
+#ifdef EGAROUCID_NNUE_CALL_SAMPLE
+    nnue_call_sample(search, raw, nnue::score_of_total<Scale>(total), 0);
+#endif
     return nnue::score_of_total<Scale>(total);
 #endif
 }
@@ -1109,6 +1161,9 @@ inline int mid_evaluate_nnue_and_u(Search *search, int raw_pattern, double *u) {
     if (!nnue::evaluate_total_and_u_lanes(&view, search->board.player, HW2 - search->n_discs, raw, &total, u)) {
         *u = nnue_mpc_net::MEAN_U[search->n_discs];
     }
+#endif
+#ifdef EGAROUCID_NNUE_CALL_SAMPLE
+    nnue_call_sample(search, raw, nnue::score_of_total<Scale>(total), 1);
 #endif
     return nnue::score_of_total<Scale>(total);
 }
