@@ -209,6 +209,21 @@
 #define USE_CLUSTERED_TT true
 #endif
 
+// Transposition-table replacement: when all four entries of a bucket are used, the
+// entry with the smallest rank is overwritten, rank = depth * 256 + MPC level
+// + W * (bit width of the node count of the search that stored the entry)
+// - generation difference * 2048. W = EGAROUCID_TT_COST_REPLACEMENT (1024: doubling
+// the node count counts as four more depths). 0 drops the node-count term.
+// Adopted 2026-11-04 (idea 8 of reports/20261103_12_next_ideas.md).
+#ifndef EGAROUCID_TT_COST_REPLACEMENT
+#if USE_CLUSTERED_TT
+#define EGAROUCID_TT_COST_REPLACEMENT 1024
+#else
+// The previous 3-entry table has no node-count term.
+#define EGAROUCID_TT_COST_REPLACEMENT 0
+#endif
+#endif
+
 // Endgame local table: child empties at which records are shared among
 // positions that differ only in the colors of solid discs (all four lines
 // full). Bit n set = used at n empties (6 <= n <= 12); 0 disables it. As in

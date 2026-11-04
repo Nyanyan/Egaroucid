@@ -185,9 +185,7 @@ inline int nega_alpha_eval1(Search *search, int alpha, int beta, const bool skip
     @return the value
 */
 int nega_scout_node(Search *search, int alpha, int beta, const int depth, const bool skipped, uint64_t legal, const bool is_end_search, Search_node_type node_type, const Search_cancellation_context &cancellation) {
-#ifdef EGAROUCID_TT_COST_REPLACEMENT
     const uint64_t tt_first_n_nodes = search->n_nodes;
-#endif
     if (!global_searching || !is_searching(cancellation)) {
         return SEARCH_SCORE_UNDEFINED;
     }
@@ -396,11 +394,7 @@ int nega_scout_node(Search *search, int alpha, int beta, const int depth, const 
 #endif
         is_searching(cancellation) && global_searching
     ) {
-#ifdef EGAROUCID_TT_COST_REPLACEMENT
         transposition_table.reg(search, hash_code, depth, first_alpha, first_beta, v, best_move, search->n_nodes - tt_first_n_nodes);
-#else
-        transposition_table.reg(search, hash_code, depth, first_alpha, first_beta, v, best_move);
-#endif
     }
     return v;
 }
@@ -607,9 +601,7 @@ inline int aspiration_search(Search *search, int alpha, int beta, int predicted_
     @return pair of value and best move
 */
 std::pair<int, int> first_nega_scout_legal(Search *search, int alpha, int beta, const int depth, const bool is_end_search, const std::vector<Clog_result> clogs, uint64_t legal, uint64_t strt, bool *searching) {
-#ifdef EGAROUCID_TT_COST_REPLACEMENT
     const uint64_t tt_first_n_nodes = search->n_nodes;
-#endif
     alpha = search_alpha_from_disc(alpha);
     beta = search_beta_from_disc(beta);
 #ifdef EGAROUCID_NNUE_CALL_SAMPLE
@@ -722,11 +714,7 @@ std::pair<int, int> first_nega_scout_legal(Search *search, int alpha, int beta, 
 #endif
         *searching && global_searching && is_all_legal
     ) {
-#ifdef EGAROUCID_TT_COST_REPLACEMENT
         transposition_table.reg(search, hash_code, depth, first_alpha, beta, v, best_move, search->n_nodes - tt_first_n_nodes);
-#else
-        transposition_table.reg(search, hash_code, depth, first_alpha, beta, v, best_move);
-#endif
     }
     return std::make_pair(search_score_to_disc(v), best_move);
 }
@@ -751,9 +739,7 @@ std::pair<int, int> first_nega_scout(Search *search, int alpha, int beta, const 
 }
 
 Analyze_result first_nega_scout_analyze(Search *search, int alpha, int beta, const int depth, const bool is_end_search, const std::vector<Clog_result> clogs, int clog_depth, uint_fast8_t played_move, uint64_t strt, bool *searching) {
-#ifdef EGAROUCID_TT_COST_REPLACEMENT
     const uint64_t tt_first_n_nodes = search->n_nodes;
-#endif
     alpha = search_alpha_from_disc(alpha);
     beta = search_beta_from_disc(beta);
 #ifdef EGAROUCID_NNUE_CALL_SAMPLE
@@ -907,11 +893,7 @@ Analyze_result first_nega_scout_analyze(Search *search, int alpha, int beta, con
             v = res.alt_score;
             best_move = res.alt_move;
         }
-#ifdef EGAROUCID_TT_COST_REPLACEMENT
         transposition_table.reg(search, hash_code, depth, first_alpha, beta, v, best_move, search->n_nodes - tt_first_n_nodes);
-#else
-        transposition_table.reg(search, hash_code, depth, first_alpha, beta, v, best_move);
-#endif
     }
     res.played_score = search_score_to_disc(res.played_score);
     res.alt_score = search_score_to_disc(res.alt_score);

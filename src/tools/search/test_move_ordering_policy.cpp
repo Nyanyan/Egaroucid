@@ -88,7 +88,7 @@ int main(int argc, char **argv) {
             const auto hash = search.board.hash();
             uint64_t legal = search.board.get_legal();
             const int policy = first_bit(&legal);
-            transposition_table.reg(&search, hash, 5, -64, 64, 11, policy);
+            transposition_table.reg(&search, hash, 5, -64, 64, 11, policy, 1);
             {
                 Move_ordering_eval_scope scope(search, 5, true);
                 require(search_uses_separate_shallow_evaluation(&search) == item.auxiliary, "five-ply probe eligibility");
@@ -98,7 +98,7 @@ int main(int argc, char **argv) {
                     require(!search.use_multi_thread, "auxiliary search stays serial");
                     int lower = -64, upper = 64;
                     require(transposition_table.get_bounds(&search, hash, 5, &lower, &upper) == item.sharing, "TT access follows policy");
-                    transposition_table.reg(&search, hash, 5, -64, 64, 13, policy);
+                    transposition_table.reg(&search, hash, 5, -64, 64, 13, policy, 1);
                     Flip_value hint;
                     hint.static_eval = SCORE_UNDEFINED;
                     require(move_ordering_mid_evaluate(&search, &hint, true) == expected && hint.static_eval == expected, "MPC hint uses matching model");

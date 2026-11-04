@@ -171,7 +171,7 @@ void test_resize_register_probe_delete_repeat() {
                 -SCORE_MAX,
                 SCORE_MAX,
                 values[i],
-                moves[i]
+                moves[i], 1
             );
         }
         for (int i = 0; i < 3; ++i) {
@@ -268,7 +268,7 @@ void test_concurrent_disjoint_access() {
             const int value = thread_idx * 2 - 3;
             for (int i = 0; i < iterations; ++i) {
                 transposition_table.reg(
-                    &search, hash, 12, -SCORE_MAX, SCORE_MAX, value, 8 + thread_idx
+                    &search, hash, 12, -SCORE_MAX, SCORE_MAX, value, 8 + thread_idx, 1
                 );
                 int lower = -SCORE_MAX;
                 int upper = SCORE_MAX;

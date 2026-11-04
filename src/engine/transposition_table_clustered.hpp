@@ -16,7 +16,7 @@ struct alignas(32) Clustered_hash_node {
     std::atomic<uint64_t> opponent{0};
     Hash_data data;
     uint16_t generation = 0;
-#ifdef EGAROUCID_TT_COST_REPLACEMENT
+#if EGAROUCID_TT_COST_REPLACEMENT
     uint8_t cost = 0; // bit width of the node count of the search that stored the record
 #endif
     Spinlock lock; // The first lane owns the lock for all four lanes.
@@ -83,17 +83,16 @@ class Transposition_table {
         data->get_bounds(lower, upper);
         return true;
     }
-#ifdef EGAROUCID_TT_COST_REPLACEMENT
-    // EGAROUCID_TT_COST_REPLACEMENT = W: a record's replacement rank gains W per doubling of the nodes its search
-    // used (256 = one depth), so records that took many nodes to make stay longer (idea 8 of
+#if EGAROUCID_TT_COST_REPLACEMENT
+    // EGAROUCID_TT_COST_REPLACEMENT = W (setting.hpp): an entry's replacement rank gains W per doubling of the nodes its search
+    // used (256 = one depth), so entries that took many nodes to make stay longer (idea 8 of
     // reports/20261103_12_next_ideas.md)
     static uint8_t cost_of(uint64_t nodes) { return uint8_t(std::bit_width(nodes)); }
+#endif
     void store(const Search *search, uint32_t hash, int depth, int alpha,
-               int beta, int value, int policy, bool overwrite_only, uint64_t nodes) {
+               int beta, int value, int policy, bool overwrite_only, [[maybe_unused]] uint64_t nodes) {
+#if EGAROUCID_TT_COST_REPLACEMENT
         const uint8_t cost = cost_of(nodes);
-#else
-    void store(const Search *search, uint32_t hash, int depth, int alpha,
-               int beta, int value, int policy, bool overwrite_only) {
 #endif
         if (!search->can_use_tt_eval_bounds()) return;
         auto &b = bucket(hash);
@@ -110,7 +109,7 @@ class Transposition_table {
                     if (overwrite_only) node.data.reg_new_level(depth, search->mpc_level, alpha, beta, value, policy);
                     else node.data.reg_same_level(alpha, beta, value, policy);
                     node.generation = now;
-#ifdef EGAROUCID_TT_COST_REPLACEMENT
+#if EGAROUCID_TT_COST_REPLACEMENT
                     node.cost = std::max(node.cost, cost);
 #endif
                     return;
@@ -119,7 +118,7 @@ class Transposition_table {
                 if (depth >= node.data.get_depth() && search->mpc_level >= node.data.get_mpc_level()) dominated = &node;
             }
             const int age = std::min<int>(uint16_t(now - node.generation), 255);
-#ifdef EGAROUCID_TT_COST_REPLACEMENT
+#if EGAROUCID_TT_COST_REPLACEMENT
             const int rank = node.data.get_importance()
                 ? int(node.data.get_level_no_importance()) + int(node.cost) * (EGAROUCID_TT_COST_REPLACEMENT) - age * 2048 : INT_MIN;
 #else
@@ -138,7 +137,7 @@ class Transposition_table {
             if (!matching) return;
             matching->data.reg_new_level(depth, search->mpc_level, alpha, beta, value, policy);
             matching->generation = now;
-#ifdef EGAROUCID_TT_COST_REPLACEMENT
+#if EGAROUCID_TT_COST_REPLACEMENT
             matching->cost = cost;
 #endif
             return;
@@ -146,14 +145,14 @@ class Transposition_table {
         if (dominated) {
             dominated->data.reg_new_level(depth, search->mpc_level, alpha, beta, value, policy);
             dominated->generation = now;
-#ifdef EGAROUCID_TT_COST_REPLACEMENT
+#if EGAROUCID_TT_COST_REPLACEMENT
             dominated->cost = cost;
 #endif
         } else {
             victim->data.init();
             victim->data.reg_new_data(depth, search->mpc_level, alpha, beta, value, policy);
             victim->generation = now;
-#ifdef EGAROUCID_TT_COST_REPLACEMENT
+#if EGAROUCID_TT_COST_REPLACEMENT
             victim->cost = cost;
 #endif
             victim->player.store(search->board.player, std::memory_order_relaxed);
@@ -197,7 +196,7 @@ public:
                 node.opponent.store(0, std::memory_order_relaxed);
                 node.data.init();
                 node.generation = 0;
-#ifdef EGAROUCID_TT_COST_REPLACEMENT
+#if EGAROUCID_TT_COST_REPLACEMENT
                 node.cost = 0;
 #endif
             }
@@ -208,13 +207,9 @@ public:
     // registration counter or a concurrent full-table importance sweep.
     void reset_importance() { generation.fetch_add(1, std::memory_order_relaxed); }
     void reset_importance_new_thread(int) { reset_importance(); }
-#ifdef EGAROUCID_TT_COST_REPLACEMENT
+    // nodes: nodes used by the search that found the value (used only by EGAROUCID_TT_COST_REPLACEMENT)
     void reg(const Search *s, uint32_t h, int d, int a, int b, int v, int p, uint64_t nodes) { store(s, h, d, a, b, v, p, false, nodes); }
     void reg_overwrite(const Search *s, uint32_t h, int d, int a, int b, int v, int p, uint64_t nodes) { store(s, h, d, a, b, v, p, true, nodes); }
-#else
-    void reg(const Search *s, uint32_t h, int d, int a, int b, int v, int p) { store(s, h, d, a, b, v, p, false); }
-    void reg_overwrite(const Search *s, uint32_t h, int d, int a, int b, int v, int p) { store(s, h, d, a, b, v, p, true); }
-#endif
     void get(const Search *s, uint32_t h, int d, int *l, int *u, uint_fast8_t moves[]) {
         auto &b = bucket(h);
         if (!possible_hit(b, s->board)) return;

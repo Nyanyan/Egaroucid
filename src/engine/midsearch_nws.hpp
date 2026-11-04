@@ -220,9 +220,7 @@ int nega_alpha_eval2_nws(Search *search, int alpha, const Nws_node_hint node_hin
     @return the value
 */
 int nega_alpha_ordering_nws_simple(Search *search, int alpha, const int depth, const Nws_node_hint node_hint, uint64_t legal, bool *searching) {
-#ifdef EGAROUCID_TT_COST_REPLACEMENT
     const uint64_t tt_first_n_nodes = search->n_nodes;
-#endif
     if (depth == 2) {
         return nega_alpha_eval2_nws(search, alpha, node_hint, legal, searching);
     }
@@ -364,11 +362,7 @@ int nega_alpha_ordering_nws_simple(Search *search, int alpha, const int depth, c
 #endif
         search_cancellation_load(searching) && global_searching
     ) {
-#ifdef EGAROUCID_TT_COST_REPLACEMENT
         transposition_table.reg(search, hash_code, depth, alpha, alpha + 1, v, best_move, search->n_nodes - tt_first_n_nodes);
-#else
-        transposition_table.reg(search, hash_code, depth, alpha, alpha + 1, v, best_move);
-#endif
     }
     return v;
 }
@@ -452,9 +446,7 @@ inline void move_list_evaluate_end_nws_search(Search *search, Flip_value move_li
     @return the value
 */
 int nega_alpha_ordering_nws(Search *search, int alpha, const int depth, const Nws_node_hint node_hint, uint64_t legal, const bool is_end_search, const Search_cancellation_context &cancellation) {
-#ifdef EGAROUCID_TT_COST_REPLACEMENT
     const uint64_t tt_first_n_nodes = search->n_nodes;
-#endif
     if (!global_searching || !is_searching(cancellation)) {
         return SEARCH_SCORE_UNDEFINED;
     }
@@ -658,11 +650,7 @@ int nega_alpha_ordering_nws(Search *search, int alpha, const int depth, const Nw
 #endif
         global_searching && is_searching(cancellation)
     ) {
-#ifdef EGAROUCID_TT_COST_REPLACEMENT
         transposition_table.reg(search, hash_code, depth, alpha, alpha + 1, v, best_move, search->n_nodes - tt_first_n_nodes);
-#else
-        transposition_table.reg(search, hash_code, depth, alpha, alpha + 1, v, best_move);
-#endif
     }
     return v;
 }

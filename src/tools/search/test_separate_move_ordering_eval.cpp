@@ -137,7 +137,7 @@ int main(int argc, char **argv) {
         uint64_t legal = auxiliary.board.get_legal();
         const int policy = first_bit(&legal);
         transposition_table.init();
-        transposition_table.reg(&auxiliary, hash, 5, -64, 64, 11, policy);
+        transposition_table.reg(&auxiliary, hash, 5, -64, 64, 11, policy, 1);
         {
             Move_ordering_eval_scope scope(auxiliary, 5);
             require(search_uses_separate_shallow_evaluation(&auxiliary), "five-ply auxiliary search switches leaves");
@@ -146,7 +146,7 @@ int main(int argc, char **argv) {
             require(!auxiliary.can_use_tt_eval_bounds(), "isolated context forbids TT bounds");
             int lower = -64, upper = 64;
             require(!transposition_table.get_bounds(&auxiliary, hash, 5, &lower, &upper), "isolated auxiliary search ignores shared bounds");
-            transposition_table.reg(&auxiliary, hash, 5, -64, 64, 13, policy);
+            transposition_table.reg(&auxiliary, hash, 5, -64, 64, 13, policy, 1);
             Flip_value hint;
             hint.static_eval = SCORE_UNDEFINED;
             move_ordering_mid_evaluate(&auxiliary, &hint, true);
@@ -223,7 +223,7 @@ int main(int argc, char **argv) {
             Search mixed(&sample->first, MPC_100_LEVEL, false, false);
             const int main_leaf = mid_evaluate_diff(&mixed);
             transposition_table.init();
-            transposition_table.reg(&mixed, mixed.board.hash(), 5, -64, 64, 11, policy);
+            transposition_table.reg(&mixed, mixed.board.hash(), 5, -64, 64, 11, policy, 1);
             {
                 Move_ordering_eval_scope isolated(mixed, 5, true);
                 bool searching = true;

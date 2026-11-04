@@ -385,7 +385,7 @@ class Transposition_table{
 #ifdef EGAROUCID_LARGE_PAGES_TT
 #error "EGAROUCID_LARGE_PAGES_TT is implemented only for the clustered transposition table (USE_CLUSTERED_TT)"
 #endif
-#ifdef EGAROUCID_TT_COST_REPLACEMENT
+#if EGAROUCID_TT_COST_REPLACEMENT
 #error "EGAROUCID_TT_COST_REPLACEMENT is implemented only for the clustered transposition table (USE_CLUSTERED_TT)"
 #endif
 class Transposition_table {
@@ -624,9 +624,9 @@ class Transposition_table {
             @param beta                 beta bound
             @param value                best score
             @param policy               best move
-            @param cost                 search cost (log2(nodes))
+            @param nodes                nodes used by the search (not used by this table)
         */
-        inline void reg(const Search *search, uint32_t hash, const int depth, int alpha, int beta, int value, int policy) {
+        inline void reg(const Search *search, uint32_t hash, const int depth, int alpha, int beta, int value, int policy, uint64_t /*nodes*/) {
             if (!search->can_use_tt_eval_bounds()) { return; }
 
             // This option is fixed before searches start.  When disabled, the
@@ -703,7 +703,7 @@ class Transposition_table {
         }
 
 
-        inline void reg_overwrite(const Search *search, uint32_t hash, const int depth, int alpha, int beta, int value, int policy) {
+        inline void reg_overwrite(const Search *search, uint32_t hash, const int depth, int alpha, int beta, int value, int policy, uint64_t /*nodes*/) {
             if (!search->can_use_tt_eval_bounds()) { return; }
 
             const bool track_registrations = transposition_table_auto_reset_importance;
