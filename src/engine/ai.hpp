@@ -859,6 +859,46 @@ inline void lazy_smp_advance_depth(int *main_depth, int *main_mpc_level, int dep
     }
 }
 
+// EGAROUCID_ROOT_ASPIRATION = d (setting.hpp): search the root in [predicted - d, predicted + d] (inside
+// [alpha, beta]). On a fail low (high) the failed side is widened to the original alpha (beta) and the
+// root is searched again; if that search fails on the other, still narrowed side (search instability
+// with MPC), the original window is searched. predicted = SCORE_UNDEFINED searches the original window.
+// *researches counts the extra root searches.
+inline std::pair<int, int> first_nega_scout_legal_aspiration(Search *search, int alpha, int beta, int predicted, const int depth, const bool is_end_search, const std::vector<Clog_result> clogs, uint64_t legal, uint64_t strt, bool *searching, int *researches) {
+#if EGAROUCID_ROOT_ASPIRATION
+    if (predicted != SCORE_UNDEFINED && alpha < beta) {
+        int a = std::max(alpha, predicted - EGAROUCID_ROOT_ASPIRATION);
+        int b = std::min(beta, predicted + EGAROUCID_ROOT_ASPIRATION);
+        if (a >= b) {
+            a = alpha;
+            b = beta;
+        }
+        while (alpha < a || b < beta) {
+            const std::pair<int, int> r = first_nega_scout_legal(search, a, b, depth, is_end_search, clogs, legal, strt, searching);
+            if (!(*searching) || !global_searching || r.first == SCORE_UNDEFINED || (a < r.first && r.first < b)) {
+                return r;
+            }
+            if (r.first <= a) {
+                if (a <= alpha) {
+                    return r;
+                }
+                a = alpha;
+            } else {
+                if (beta <= b) {
+                    return r;
+                }
+                b = beta;
+            }
+            ++(*researches);
+        }
+    }
+#else
+    (void)predicted;
+    (void)researches;
+#endif
+    return first_nega_scout_legal(search, alpha, beta, depth, is_end_search, clogs, legal, strt, searching);
+}
+
 inline Lazy_smp_worker_result lazy_smp_worker(
     Board board,
     int alpha,
@@ -889,6 +929,7 @@ inline Lazy_smp_worker_result lazy_smp_worker(
         main_mpc_level = MPC_74_LEVEL;
     }
     const int depth_bias = lazy_smp_depth_bias(worker_idx);
+    int aspiration_predicted = SCORE_UNDEFINED; // raw value of the previous completed iteration
 
     while (main_depth <= depth && main_mpc_level <= mpc_level && global_searching && *searching) {
         int worker_depth = main_depth;
@@ -913,10 +954,12 @@ inline Lazy_smp_worker_result lazy_smp_worker(
         Search main_search(&board, worker_mpc_level, use_tree_parallel, !worker_is_target);
         main_search.thread_id = thread_id;
         main_search.lazy_smp_worker_idx = use_tree_parallel ? ((worker_idx == 0 && preserve_main_presearch_importance) ? -1 : worker_idx) : 0;
-        std::pair<int, int> id_result = first_nega_scout_legal(&main_search, alpha, beta, worker_depth, worker_is_end_search, clogs, use_legal, strt, searching);
+        int aspiration_researches = 0;
+        std::pair<int, int> id_result = first_nega_scout_legal_aspiration(&main_search, alpha, beta, aspiration_predicted, worker_depth, worker_is_end_search, clogs, use_legal, strt, searching, &aspiration_researches);
         result->nodes += main_search.n_nodes;
 
         if (*searching) {
+            aspiration_predicted = id_result.first;
             if (result->value != SCORE_UNDEFINED && !worker_is_end_search) {
                 double n_value = (0.9 * result->value + 1.1 * id_result.first) / 2.0;
                 result->value = round(n_value);
@@ -950,7 +993,11 @@ inline Lazy_smp_worker_result lazy_smp_worker(
             }
             std::cerr << "depth " << result->depth << "@" << SELECTIVITY_PERCENTAGE[worker_mpc_level] << "%"
                       << " value " << result->value << " (raw " << id_result.first << ") policy " << idx_to_coord(id_result.second)
-                      << " n_nodes " << result->nodes << " time " << result->time << " NPS " << result->nps << std::endl;
+                      << " n_nodes " << result->nodes << " time " << result->time << " NPS " << result->nps
+#if EGAROUCID_ROOT_ASPIRATION
+                      << " asp_re " << aspiration_researches
+#endif
+                      << std::endl;
         }
         if (worker_result.completed_target && worker_idx > 0) {
             break;
@@ -1077,6 +1124,8 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
         std::cerr << "thread pool size " << thread_pool.size() << " n_idle " << thread_pool.get_n_idle() << std::endl;
     }
     int before_raw_value = -100;
+    int aspiration_predicted = SCORE_UNDEFINED; // raw value of the previous completed main iteration
+    int aspiration_researches = 0;
     bool policy_changed_before = true;
 #if IS_GGS_TOURNAMENT
     uint64_t conditional_match_reserve = 0ULL;
@@ -1371,10 +1420,12 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
             }
         }
 #endif
-        std::future<std::pair<int, int>> f = std::async(std::launch::async, first_nega_scout_legal, &main_search, alpha, beta, main_depth, main_is_end_search, clogs, use_legal, strt, &main_searching);
+        aspiration_researches = 0;
+        std::future<std::pair<int, int>> f = std::async(std::launch::async, first_nega_scout_legal_aspiration, &main_search, alpha, beta, aspiration_predicted, main_depth, main_is_end_search, clogs, use_legal, strt, &main_searching, &aspiration_researches);
         if (f.wait_for(std::chrono::milliseconds(time_limit_this_search)) == std::future_status::ready) {
             id_result = f.get();
             search_success = true;
+            aspiration_predicted = id_result.first;
         } else {
             main_searching = false;
             try {
@@ -1717,7 +1768,11 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
             }
             if (show_log) {
                 std::cerr << "value " << result->value << " (raw " << id_result.first << ") policy " << idx_to_coord(result->policy) << verify_log << " n_nodes " << result->nodes << " time " << result->time << " NPS " << result->nps
-                          << " pv_ext " << get_pv_extension_count(thread_id) - pv_extensions_before << std::endl;
+                          << " pv_ext " << get_pv_extension_count(thread_id) - pv_extensions_before
+#if EGAROUCID_ROOT_ASPIRATION
+                          << " asp_re " << aspiration_researches
+#endif
+                          << std::endl;
             }
 #if USE_YBWC_SPLIT_STATISTICS
             if (show_log && main_is_end_search) {

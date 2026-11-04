@@ -370,6 +370,13 @@ static_assert(MPC_MAX_PROBE_NESTING >= 1 && MPC_MAX_PROBE_NESTING <= 2);
 // aspiration search in negascout
 #define USE_ASPIRATION_NEGASCOUT false
 
+// Root aspiration window (idea 4 of reports/20261103_12_next_ideas.md): half width in discs of the
+// window around the value of the previous completed iteration in which the root of the next
+// iteration is searched (timed and fixed-level iterative deepening). 0 = the original window.
+#ifndef EGAROUCID_ROOT_ASPIRATION
+#define EGAROUCID_ROOT_ASPIRATION 0
+#endif
+
 // Extend a sufficiently deep midgame PV to the end of the game. The trigger
 // follows Edax's depth-dependent schedule and does not depend on a time limit.
 #ifndef USE_PV_EXTENSION
