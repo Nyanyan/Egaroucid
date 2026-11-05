@@ -860,10 +860,14 @@ inline void lazy_smp_advance_depth(int *main_depth, int *main_mpc_level, int dep
 }
 
 // EGAROUCID_ROOT_ASPIRATION = d (setting.hpp): search the root in [predicted - d, predicted + d] (inside
-// [alpha, beta]). On a fail low (high) the failed side is widened to the original alpha (beta) and the
-// root is searched again; if that search fails on the other, still narrowed side (search instability
-// with MPC), the original window is searched. predicted = SCORE_UNDEFINED searches the original window.
-// *researches counts the extra root searches.
+// [alpha, beta]). first_nega_scout_legal is fail-soft: a fail low returning r means "root value <= r", a
+// fail high returning r means "root value >= r". After a fail low the root is searched again in
+// [alpha, r] (after a fail high in [r, beta]); if that search fails high (low) returning exactly r, the
+// two bounds meet and r is the root value. Any other result outside the window contradicts the first
+// search (search instability with MPC), and the original window is searched. At most 3 root searches.
+// With EGAROUCID_SCORE_SCALE 2 or 4 the bounds are rounded to discs, so meeting bounds prove only the rounded
+// value (a worse move with the same rounded value could be returned); there the original window is searched.
+// predicted = SCORE_UNDEFINED searches the original window. *researches counts the extra root searches.
 inline std::pair<int, int> first_nega_scout_legal_aspiration(Search *search, int alpha, int beta, int predicted, const int depth, const bool is_end_search, const std::vector<Clog_result> clogs, uint64_t legal, uint64_t strt, bool *searching, int *researches) {
 #if EGAROUCID_ROOT_ASPIRATION
     if (predicted != SCORE_UNDEFINED && alpha < beta) {
@@ -873,21 +877,45 @@ inline std::pair<int, int> first_nega_scout_legal_aspiration(Search *search, int
             a = alpha;
             b = beta;
         }
+        bool upper_known = false; // b is an upper bound returned by an earlier fail low
+        bool lower_known = false; // a is a lower bound returned by an earlier fail high
+        int lower_move = MOVE_UNDEFINED; // the move that failed high in that search (its value is >= a)
         while (alpha < a || b < beta) {
             const std::pair<int, int> r = first_nega_scout_legal(search, a, b, depth, is_end_search, clogs, legal, strt, searching);
             if (!(*searching) || !global_searching || r.first == SCORE_UNDEFINED || (a < r.first && r.first < b)) {
                 return r;
             }
-            if (r.first <= a) {
-                if (a <= alpha) {
+            if (r.first <= a) { // fail low: root value <= r.first
+                if (lower_known) {
+                    if (r.first == a && SEARCH_SCORE_SCALE == 1) {
+                        // root value >= a (earlier fail high) and <= a. The move of a fail low is only the
+                        // move with the largest upper bound, so the move that failed high is returned.
+                        return std::make_pair(r.first, lower_move);
+                    }
+                    a = alpha; // contradiction: search the original window
+                    b = beta;
+                } else if (r.first <= alpha) {
                     return r;
+                } else {
+                    a = alpha;
+                    b = r.first;
+                    upper_known = true;
                 }
-                a = alpha;
-            } else {
-                if (beta <= b) {
+            } else { // fail high: root value >= r.first
+                if (upper_known) {
+                    if (r.first == b && SEARCH_SCORE_SCALE == 1) {
+                        return r; // root value <= b (earlier fail low) and >= b
+                    }
+                    a = alpha; // contradiction: search the original window
+                    b = beta;
+                } else if (beta <= r.first) {
                     return r;
+                } else {
+                    a = r.first;
+                    b = beta;
+                    lower_known = true;
+                    lower_move = r.second;
                 }
-                b = beta;
             }
             ++(*researches);
         }
