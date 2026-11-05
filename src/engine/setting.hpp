@@ -373,8 +373,9 @@ static_assert(MPC_MAX_PROBE_NESTING >= 1 && MPC_MAX_PROBE_NESTING <= 2);
 // Root aspiration window (idea 4 of reports/20261103_12_next_ideas.md): half width in discs of the
 // window around the value of the previous completed iteration in which the root of the next
 // iteration is searched (timed and fixed-level iterative deepening). 0 = the original window.
+// 3 by default since 2026-11-05 (the user adopted idea 4).
 #ifndef EGAROUCID_ROOT_ASPIRATION
-#define EGAROUCID_ROOT_ASPIRATION 0
+#define EGAROUCID_ROOT_ASPIRATION 3
 #endif
 
 // Extend a sufficiently deep midgame PV to the end of the game. The trigger
