@@ -5,7 +5,14 @@
 
     Run from bin/:
         mid_probcut_dataset_tool.exe <positions> <deep-depth> <shallow-depths>
-            <threads> <hash-level> [position-limit]
+            <threads> <hash-level> [position-limit] [flags]
+
+    position-limit 0 means no limit. flags is a comma-separated list:
+        skip-deep        do not run the deep search; deep_value is SCORE_UNDEFINED and the deep
+                         value comes from elsewhere (e.g. the console's -solve with -dpr ... 99.9)
+        shallow-level=L  run the shallow searches at MPC level L (0 = 74%, ..., 6 = 100%, the
+                         default) as one probe level of the engine does: the search starts with
+                         mpc_probe_nesting = 1, so probes inside it run without MPC
 */
 
 #include <algorithm>
@@ -64,13 +71,16 @@ std::vector<int> parse_depths(const std::string &text, int deep_depth) {
     return result;
 }
 
-Score search_score(const Board &board, int depth, int n_threads) {
+Score search_score(const Board &board, int depth, int n_threads, uint_fast8_t mpc_level = MPC_100_LEVEL) {
     transposition_table.init();
     global_searching = true;
     bool searching = true;
     const uint64_t start = tim();
-    Search search(&board, MPC_100_LEVEL, n_threads > 1, false);
+    Search search(&board, mpc_level, n_threads > 1, false);
     search.thread_id = THREAD_ID_NONE;
+    if (mpc_level != MPC_100_LEVEL) {
+        search.mpc_probe_nesting = 1;  // like a first-level MPC probe of the engine
+    }
     const bool is_end_search = depth == HW2 - board.n_discs();
     const std::pair<int, int> result = first_nega_scout_legal(
         &search,
@@ -89,11 +99,11 @@ Score search_score(const Board &board, int depth, int n_threads) {
 } // namespace
 
 int main(int argc, char **argv) {
-    if (argc != 6 && argc != 7) {
+    if (argc < 6 || argc > 8) {
         std::cerr
             << "usage: " << argv[0]
             << " <positions> <deep-depth> <shallow-depths> <threads> <hash-level>"
-               " [position-limit]\n";
+               " [position-limit] [flags: skip-deep,shallow-level=L]\n";
         return 2;
     }
     const std::string positions_path = argv[1];
@@ -101,7 +111,27 @@ int main(int argc, char **argv) {
     const std::vector<int> shallow_depths = parse_depths(argv[3], deep_depth);
     const int n_threads = std::atoi(argv[4]);
     const int hash_level = std::atoi(argv[5]);
-    const int position_limit = argc == 7 ? std::atoi(argv[6]) : 0;
+    const int position_limit = argc >= 7 ? std::atoi(argv[6]) : 0;
+    bool skip_deep = false;
+    int shallow_level = MPC_100_LEVEL;
+    if (argc == 8) {
+        std::stringstream flags(argv[7]);
+        std::string flag;
+        while (std::getline(flags, flag, ',')) {
+            if (flag == "skip-deep") {
+                skip_deep = true;
+            } else if (flag.rfind("shallow-level=", 0) == 0) {
+                shallow_level = std::atoi(flag.c_str() + 14);
+                if (shallow_level < 0 || shallow_level > MPC_100_LEVEL) {
+                    std::cerr << "invalid shallow-level\n";
+                    return 2;
+                }
+            } else if (!flag.empty()) {
+                std::cerr << "unknown flag " << flag << '\n';
+                return 2;
+            }
+        }
+    }
     if (
         deep_depth <= 1 || shallow_depths.empty() || n_threads <= 0 ||
         hash_level < 0 || hash_level >= N_HASH_LEVEL
@@ -143,7 +173,7 @@ int main(int argc, char **argv) {
 #else
         const int static_value = pattern_value;
 #endif
-        const Score deep = search_score(board, deep_depth, n_threads);
+        const Score deep = skip_deep ? Score{SCORE_UNDEFINED, 0, 0, true} : search_score(board, deep_depth, n_threads);
         if (!deep.complete) {
             std::cerr << "deep search terminated at line " << index << '\n';
             return 4;
@@ -153,7 +183,7 @@ int main(int argc, char **argv) {
             if (shallow_depth == 0) {
                 shallow = Score{static_value, 0, 0, true};
             } else {
-                shallow = search_score(board, shallow_depth, n_threads);
+                shallow = search_score(board, shallow_depth, n_threads, static_cast<uint_fast8_t>(shallow_level));
             }
             if (!shallow.complete) {
                 std::cerr << "shallow search terminated at line " << index << '\n';
