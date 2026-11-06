@@ -59,6 +59,12 @@ void solve_problems(std::vector<std::string> arg, Options *options, State *state
     Search_result total;
     total.nodes = 0;
     total.time = 0;
+    #ifdef EGAROUCID_MO_STATS
+        mo_stats_reset();
+    #endif
+    #ifdef EGAROUCID_NNUE_LAZY_STATS
+        nnue_lazy_stats_reset();
+    #endif
     #if USE_YBWC_SPLIT_STATISTICS
         ybwc_split_stats_reset();
     #endif
@@ -78,6 +84,12 @@ void solve_problems(std::vector<std::string> arg, Options *options, State *state
         total.time += res.time;
     }
     std::cout << "total " << total.nodes << " nodes in " << ((double)total.time / 1000) << "s NPS " << calc_nps(total.nodes, total.time) << std::endl;
+    #ifdef EGAROUCID_MO_STATS
+        mo_stats_print();
+    #endif
+    #ifdef EGAROUCID_NNUE_LAZY_STATS
+        nnue_lazy_stats_print();
+    #endif
     #if YBWC_IDLE_PROFILE
         ybwc_idle_profile_print((double)(tim() - idle_profile_start) / 1000.0, thread_pool.size() + 1);
     #endif

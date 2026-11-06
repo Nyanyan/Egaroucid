@@ -19,6 +19,7 @@
 #include <cstring>
 #include <climits>
 #include "setting.hpp"
+#include "nnue_lazy_stats.hpp"
 #include "common.hpp"
 #include "board.hpp"
 #include "search.hpp"
@@ -1068,7 +1069,8 @@ inline int mid_evaluate_round(int res) {
 
 // raw_pattern: mid_evaluate_raw of this node when the caller has it (residual model), INT_MIN otherwise
 template<int Scale = 1>
-inline int mid_evaluate_nnue(Search *search, int raw_pattern = INT_MIN) {
+inline int mid_evaluate_nnue(Search *search, int raw_pattern = INT_MIN, Nnue_lazy_site site = Nnue_lazy_site::other_leaf) {
+    nnue_lazy_count(site);
     int raw = 0;
     if (nnue::weights.mode == nnue::MODE_RESIDUAL) {
         raw = raw_pattern != INT_MIN ? raw_pattern : mid_evaluate_raw(search);
@@ -1118,6 +1120,7 @@ inline int mid_evaluate_nnue(Search *search, int raw_pattern = INT_MIN) {
 #ifdef EGAROUCID_NNUE_MPC_UNCERTAINTY
 // learned uncertainty of the position (log sigma^2 of the outcome residual) minus its mean for the disc count
 inline double nnue_uncertainty_dev(Search *search) {
+    nnue_lazy_count(Nnue_lazy_site::u);
 #ifndef EGAROUCID_NNUE_OWN_LANES
     alignas(32) int idx[NNUE_N_INSTANCES];
     nnue_rows_of_features(&search->eval.features[search->eval.feature_idx], idx);
@@ -1144,6 +1147,7 @@ inline double nnue_uncertainty_raw(Search *search) {
 // raw_pattern as in mid_evaluate_nnue; u is the disc-count mean if the head cannot run
 template<int Scale = 1>
 inline int mid_evaluate_nnue_and_u(Search *search, int raw_pattern, double *u) {
+    nnue_lazy_count(Nnue_lazy_site::u);
     const int raw = raw_pattern != INT_MIN ? raw_pattern : mid_evaluate_raw(search);
     int64_t total;
 #ifndef EGAROUCID_NNUE_OWN_LANES

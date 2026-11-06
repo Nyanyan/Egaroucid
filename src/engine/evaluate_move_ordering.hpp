@@ -14,6 +14,7 @@
 #include <vector>
 #include "large_pages.hpp"
 #include "move_ordering_policy.hpp"
+#include "nnue_lazy_stats.hpp"
 
 inline int eval_move_ordering_mid_shallow_max_depth = 0;
 inline bool eval_move_ordering_mid_shallow_share_tt = false;
@@ -312,7 +313,7 @@ inline bool search_uses_separate_shallow_evaluation(const Search *search) {
 #endif
 }
 
-inline int mid_evaluate_for_search(Search *search) {
+inline int mid_evaluate_for_search(Search *search, Nnue_lazy_site site = Nnue_lazy_site::other_leaf) {
 #if USE_SEPARATE_MID_MOVE_ORDERING_EVALUATION && !defined(USE_NNUE_EVALUATION)
     if (search->use_separate_shallow_evaluation) {
         return mid_evaluate_separate_move_ordering<SEARCH_SCORE_SCALE>(search, search->separate_shallow_model == Move_ordering_model::secondary);
@@ -324,7 +325,7 @@ inline int mid_evaluate_for_search(Search *search) {
     }
 #endif
 #ifdef EGAROUCID_NNUE
-    return mid_evaluate_nnue<SEARCH_SCORE_SCALE>(search);
+    return mid_evaluate_nnue<SEARCH_SCORE_SCALE>(search, INT_MIN, site);
 #else
     return mid_evaluate_diff<SEARCH_SCORE_SCALE>(search);
 #endif
@@ -335,21 +336,28 @@ inline int mid_evaluate_for_search(Search *search) {
 // than C discs from alpha, so the network runs only near the window (not exact: the network may
 // disagree with the pattern evaluation by more than C).
 inline int mid_evaluate_for_search_nws_leaf(Search *search, int alpha) {
-#if defined(EGAROUCID_NNUE) && defined(EGAROUCID_NNUE_LAZY)
+#if defined(EGAROUCID_NNUE) && (defined(EGAROUCID_NNUE_LAZY) || defined(EGAROUCID_NNUE_LAZY_LEAF_ALWAYS) || defined(EGAROUCID_NNUE_LAZY_STATS))
 #if USE_SEPARATE_MID_MOVE_ORDERING_EVALUATION
     if (search->use_separate_shallow_evaluation) {
-        return -mid_evaluate_for_search(search);
+        return -mid_evaluate_for_search(search, Nnue_lazy_site::nws_leaf);
     }
 #endif
     const int raw = mid_evaluate_raw(search);
     const int pattern_value = -mid_evaluate_round<SEARCH_SCORE_SCALE>(raw);
-    if (pattern_value > alpha + EGAROUCID_NNUE_LAZY * SEARCH_SCORE_SCALE || pattern_value < alpha - EGAROUCID_NNUE_LAZY * SEARCH_SCORE_SCALE) {
-        return pattern_value;
-    }
-    return -mid_evaluate_nnue<SEARCH_SCORE_SCALE>(search, raw);
+    bool skip = false;
+#if defined(EGAROUCID_NNUE_LAZY) && !defined(EGAROUCID_NNUE_LAZY_LEAF_ALWAYS)
+    skip = pattern_value > alpha + EGAROUCID_NNUE_LAZY * SEARCH_SCORE_SCALE || pattern_value < alpha - EGAROUCID_NNUE_LAZY * SEARCH_SCORE_SCALE;
+#endif
+    const int value = skip ? pattern_value : -mid_evaluate_nnue<SEARCH_SCORE_SCALE>(search, raw, Nnue_lazy_site::nws_leaf);
+#ifdef EGAROUCID_NNUE_LAZY_STATS
+    // The production result is fixed. The extra network result is counting-only.
+    const int network = skip ? -mid_evaluate_nnue<SEARCH_SCORE_SCALE>(search, raw, Nnue_lazy_site::diagnostic) : value;
+    nnue_lazy_hist(0, std::abs(pattern_value - alpha), (pattern_value > alpha) != (network > alpha));
+#endif
+    return value;
 #else
     (void)alpha;
-    return -mid_evaluate_for_search(search);
+    return -mid_evaluate_for_search(search, Nnue_lazy_site::nws_leaf);
 #endif
 }
 

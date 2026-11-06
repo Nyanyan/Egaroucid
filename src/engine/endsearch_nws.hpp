@@ -21,6 +21,7 @@
 #include "evaluate.hpp"
 #include "search.hpp"
 #include "move_ordering.hpp"
+#include "mo_stats.hpp"
 #include "multi_probcut.hpp"
 #include "transposition_table.hpp"
 #include "util.hpp"
@@ -411,6 +412,7 @@ int nega_alpha_end_simple_nws(Search *search, int alpha, const bool skipped, uin
     if (search->n_discs >= HW2 - END_FAST_DEPTH) {
         return nega_alpha_end_fast_nws(search, alpha, skipped, cancellation);
     }
+    MO_STATS_END_FRAME(search, HW2 - search->n_discs, alpha + 1);
     ++search->n_nodes;
 #if USE_SEARCH_STATISTICS
     ++search->n_nodes_discs[search->n_discs];
@@ -419,7 +421,7 @@ int nega_alpha_end_simple_nws(Search *search, int alpha, const bool skipped, uin
     if (!skipped) {
         int stab_res = stability_cut_nws(search, alpha);
         if (stab_res != SCORE_UNDEFINED) {
-            return stab_res;
+            return MO_STATS_RESULT(stab_res);
         }
     }
 #endif
@@ -429,12 +431,13 @@ int nega_alpha_end_simple_nws(Search *search, int alpha, const bool skipped, uin
     int v = -SCORE_INF;
     if (legal == 0ULL) {
         if (skipped) {
-            return end_evaluate(&search->board);
+            return MO_STATS_RESULT(end_evaluate(&search->board));
         }
         search->pass_noeval();
+            MO_STATS_BEFORE();
             const int child_value = nega_alpha_end_simple_nws(search, -alpha - 1, true, LEGAL_UNDEFINED, cancellation);
         search->pass_noeval();
-        return child_value == SCORE_UNDEFINED ? SCORE_UNDEFINED : -child_value;
+        return MO_STATS_RESULT(child_value == SCORE_UNDEFINED ? SCORE_UNDEFINED : -child_value);
     }
     const int canput = pop_count_ull(legal);
     const uint32_t child_n_discs = search->n_discs + 1;
@@ -448,7 +451,7 @@ int nega_alpha_end_simple_nws(Search *search, int alpha, const bool skipped, uin
     for (uint_fast8_t cell = first_bit(&legal); legal; cell = next_bit(&legal)) {
         calc_flip_value(&move_list[idx], &search->board, cell);
         if (move_list[idx].flip.flip == search->board.opponent) {
-            return SCORE_MAX;
+            return MO_STATS_RESULT(SCORE_MAX);
         }
         ++idx;
     }
@@ -456,6 +459,10 @@ int nega_alpha_end_simple_nws(Search *search, int alpha, const bool skipped, uin
     // move ordering
 #if DOGAI_LOCAL_TT_EMPTIES_MASK
     const Dogai_full_lines parent_full = dogai_local_tt_full_lines(search->board, child_n_discs);
+#endif
+#ifdef EGAROUCID_MO_STATS
+    const uint_fast8_t mo_no_tt[] = {MOVE_UNDEFINED, MOVE_UNDEFINED};
+    MO_STATS_PREPARE(move_list, canput, mo_no_tt);
 #endif
     uint64_t done = 0;
     if (canput > 1) {
@@ -512,7 +519,7 @@ int nega_alpha_end_simple_nws(Search *search, int alpha, const bool skipped, uin
 #endif
                         v = tt_lower;
                         search->undo_noeval(&flip_value->flip);
-                        return v;
+                        return MO_STATS_RESULT(v);
                     }
                     if (tt_upper <= alpha) {
 #if USE_LOCAL_TT_STATISTICS
@@ -532,12 +539,14 @@ int nega_alpha_end_simple_nws(Search *search, int alpha, const bool skipped, uin
                 flip_value->n_legal = search->board.get_legal();
                 int nm = get_n_moves_cornerX2(flip_value->n_legal);
                 if (nm <= 1) {
+                    MO_STATS_BEFORE();
                     const int child_value = nega_alpha_end_simple_nws(search, -alpha - 1, false, flip_value->n_legal, cancellation);
                     search->undo_noeval(&flip_value->flip);
                     if (child_value == SCORE_UNDEFINED) {
-                        return SCORE_UNDEFINED;
+                        return MO_STATS_RESULT(SCORE_UNDEFINED);
                     }
                     g = -child_value;
+                    MO_STATS_AFTER(flip_value->flip.pos, g);
                     if (v < g) {
                         v = g;
                         if (alpha < v) {
@@ -548,7 +557,7 @@ int nega_alpha_end_simple_nws(Search *search, int alpha, const bool skipped, uin
 #if USE_LOCAL_TT_STATISTICS && DOGAI_LOCAL_TT_EMPTIES_MASK
                             tt->writer_player = nboard.player ^ solid;
 #endif
-                            return v;
+                            return MO_STATS_RESULT(v);
                         }
                     }
 #if USE_LOCAL_TT_STATISTICS
@@ -590,12 +599,14 @@ int nega_alpha_end_simple_nws(Search *search, int alpha, const bool skipped, uin
                 : hash_bb(&nboard);
 #endif
             LocalTTEntry *tt = child_lttable + ltt_index;
+            MO_STATS_BEFORE();
             const int child_value = nega_alpha_end_simple_nws(search, -alpha - 1, false, move_list[move_idx].n_legal, cancellation);
         search->undo_noeval(&move_list[move_idx].flip);
         if (child_value == SCORE_UNDEFINED) {
-            return SCORE_UNDEFINED;
+            return MO_STATS_RESULT(SCORE_UNDEFINED);
         }
         g = -child_value;
+        MO_STATS_AFTER(move_list[move_idx].flip.pos, g);
         if (v < g) {
             v = g;
             if (alpha < v) {
@@ -617,7 +628,7 @@ int nega_alpha_end_simple_nws(Search *search, int alpha, const bool skipped, uin
         tt->writer_player = nboard.player ^ solid;
 #endif
     }
-    return v;
+    return MO_STATS_RESULT(v);
 }
 
 /*
@@ -639,6 +650,7 @@ int nega_alpha_end_nws(Search *search, int alpha, const bool skipped, uint64_t l
     if (search->n_discs >= HW2 - END_SIMPLE_DEPTH) {
         return nega_alpha_end_simple_nws(search, alpha, skipped, legal, cancellation);
     }
+    MO_STATS_END_FRAME(search, HW2 - search->n_discs, alpha + 1);
     ++search->n_nodes;
     #if USE_SEARCH_STATISTICS
         ++search->n_nodes_discs[search->n_discs];
@@ -647,7 +659,7 @@ int nega_alpha_end_nws(Search *search, int alpha, const bool skipped, uint64_t l
         if (!skipped) {
             int stab_res = stability_cut_nws(search, alpha);
             if (stab_res != SCORE_UNDEFINED) {
-                return stab_res;
+                return MO_STATS_RESULT(stab_res);
             }
         }
     #endif
@@ -657,12 +669,13 @@ int nega_alpha_end_nws(Search *search, int alpha, const bool skipped, uint64_t l
     int v = -SCORE_INF;
     if (legal == 0ULL) {
         if (skipped) {
-            return end_evaluate(&search->board);
+            return MO_STATS_RESULT(end_evaluate(&search->board));
         }
         search->pass_endsearch();
+            MO_STATS_BEFORE();
             const int child_value = nega_alpha_end_nws(search, -alpha - 1, true, LEGAL_UNDEFINED, cancellation);
         search->pass_endsearch();
-        return child_value == SCORE_UNDEFINED ? SCORE_UNDEFINED : -child_value;
+        return MO_STATS_RESULT(child_value == SCORE_UNDEFINED ? SCORE_UNDEFINED : -child_value);
     }
     int g;
     const int canput = pop_count_ull(legal);
@@ -677,12 +690,16 @@ int nega_alpha_end_nws(Search *search, int alpha, const bool skipped, uint64_t l
     for (uint_fast8_t cell = first_bit(&legal); legal; cell = next_bit(&legal)) {
         calc_flip_value(&move_list[idx], &search->board, cell);
         if (move_list[idx].flip.flip == search->board.opponent) {
-            return SCORE_MAX;
+            return MO_STATS_RESULT(SCORE_MAX);
         }
         ++idx;
     }
 #if DOGAI_LOCAL_TT_EMPTIES_MASK
     const Dogai_full_lines parent_full = dogai_local_tt_full_lines(search->board, child_n_discs);
+#endif
+#ifdef EGAROUCID_MO_STATS
+    const uint_fast8_t mo_no_tt[] = {MOVE_UNDEFINED, MOVE_UNDEFINED};
+    MO_STATS_PREPARE(move_list, canput, mo_no_tt);
 #endif
     uint64_t done = 0;
     if (canput > 1) {
@@ -736,7 +753,7 @@ int nega_alpha_end_nws(Search *search, int alpha, const bool skipped, uint64_t l
 #endif
                         v = tt_lower;
                         search->undo_endsearch(&flip_value->flip);
-                        return v;
+                        return MO_STATS_RESULT(v);
                     }
                     if (tt_upper <= alpha) {
 #if USE_LOCAL_TT_STATISTICS
@@ -756,12 +773,14 @@ int nega_alpha_end_nws(Search *search, int alpha, const bool skipped, uint64_t l
                 flip_value->n_legal = search->board.get_legal();
                 int nm = get_n_moves_cornerX2(flip_value->n_legal);
                 if (nm <= 1) {
+                    MO_STATS_BEFORE();
                     const int child_value = nega_alpha_end_nws(search, -alpha - 1, false, flip_value->n_legal, cancellation);
                     search->undo_endsearch(&flip_value->flip);
                     if (child_value == SCORE_UNDEFINED) {
-                        return SCORE_UNDEFINED;
+                        return MO_STATS_RESULT(SCORE_UNDEFINED);
                     }
                     g = -child_value;
+                    MO_STATS_AFTER(flip_value->flip.pos, g);
                     if (v < g) {
                         v = g;
                         if (alpha < v) {
@@ -772,7 +791,7 @@ int nega_alpha_end_nws(Search *search, int alpha, const bool skipped, uint64_t l
 #if USE_LOCAL_TT_STATISTICS && DOGAI_LOCAL_TT_EMPTIES_MASK
                             tt->writer_player = nboard.player ^ solid;
 #endif
-                            return v;
+                            return MO_STATS_RESULT(v);
                         }
                     }
 #if USE_LOCAL_TT_STATISTICS
@@ -814,12 +833,14 @@ int nega_alpha_end_nws(Search *search, int alpha, const bool skipped, uint64_t l
                 : hash_bb(&nboard);
 #endif
             LocalTTEntry *tt = child_lttable + ltt_index;
+            MO_STATS_BEFORE();
             const int child_value = nega_alpha_end_nws(search, -alpha - 1, false, move_list[move_idx].n_legal, cancellation);
         search->undo_endsearch(&move_list[move_idx].flip);
         if (child_value == SCORE_UNDEFINED) {
-            return SCORE_UNDEFINED;
+            return MO_STATS_RESULT(SCORE_UNDEFINED);
         }
         g = -child_value;
+        MO_STATS_AFTER(move_list[move_idx].flip.pos, g);
         if (v < g) {
             v = g;
             if (alpha < v) {
@@ -841,5 +862,5 @@ int nega_alpha_end_nws(Search *search, int alpha, const bool skipped, uint64_t l
         tt->writer_player = nboard.player ^ solid;
 #endif
     }
-    return v;
+    return MO_STATS_RESULT(v);
 }

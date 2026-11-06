@@ -166,12 +166,25 @@ inline void move_ordering_init() {
 }
 #endif
 
+#include "mo_nnue.hpp"
+
 inline int move_ordering_mid_evaluate(
     Search *search,
     Flip_value *flip_value,
     const bool cache_static_eval
 ) {
+#ifdef EGAROUCID_MO_METADATA
+    if (Mo_ordering_scope::use_r1) {
+        const int value = mid_evaluate_nnue<SEARCH_SCORE_SCALE>(search);
+        flip_value->mo_value = value;
+        if (cache_static_eval) flip_value->static_eval = value;
+        return value;
+    }
+#endif
     const int static_eval = mid_evaluate_for_ordering(search);
+#ifdef EGAROUCID_MO_METADATA
+    flip_value->mo_value = static_eval;
+#endif
     if (search_uses_separate_ordering_evaluation(search)) {
         // Only a search already using the separate leaf model can reuse its
         // static hint. Main-search MPC gates retain the main evaluator.
@@ -299,6 +312,11 @@ inline void move_evaluate(Search *search, Flip_value *flip_value, int alpha, int
         }
         int child_value = SEARCH_SCORE_UNDEFINED;
         const bool has_tt_value = depth >= MOVE_ORDERING_TT_REUSE_MIN_DEPTH && get_move_ordering_tt_value(search, search->board.hash(), depth, alpha, beta, &child_value);
+#ifdef EGAROUCID_MO_METADATA
+        flip_value->mo_tt_value = has_tt_value;
+        flip_value->mo_value = child_value;
+        flip_value->mo_weight = W_VALUE + depth * W_VALUE_DEEP_ADDITIONAL;
+#endif
         switch (depth) {
             case 0:
                 flip_value->value += (SEARCH_SCORE_MAX - move_ordering_mid_evaluate(search, flip_value, use_dynamic_ordering)) * W_VALUE / SEARCH_SCORE_SCALE;
@@ -349,6 +367,11 @@ inline void move_evaluate_nws(Search *search, Flip_value *flip_value, int alpha,
         flip_value->value += (MO_OFFSET_L_PM - get_weighted_n_moves(flip_value->n_legal)) * W_NWS_MOBILITY;
         int child_value = SEARCH_SCORE_UNDEFINED;
         const bool has_tt_value = depth >= MOVE_ORDERING_NWS_TT_REUSE_MIN_DEPTH && get_move_ordering_tt_value(search, search->board.hash(), depth, alpha, beta, &child_value);
+#ifdef EGAROUCID_MO_METADATA
+        flip_value->mo_tt_value = has_tt_value;
+        flip_value->mo_value = child_value;
+        flip_value->mo_weight = W_NWS_VALUE + depth * W_NWS_VALUE_DEEP_ADDITIONAL;
+#endif
         switch (depth) {
             case 0:
                 flip_value->value += (SEARCH_SCORE_MAX - move_ordering_mid_evaluate(search, flip_value, cache_static_eval)) * W_NWS_VALUE / SEARCH_SCORE_SCALE;
@@ -404,6 +427,11 @@ inline void move_evaluate_nws_from_sibling_base(
         flip_value->value += (MO_OFFSET_L_PM - get_weighted_n_moves(flip_value->n_legal)) * W_NWS_MOBILITY;
         int child_value = SEARCH_SCORE_UNDEFINED;
         const bool has_tt_value = depth >= MOVE_ORDERING_NWS_TT_REUSE_MIN_DEPTH && get_move_ordering_tt_value(search, search->board.hash(), depth, alpha, beta, &child_value);
+#ifdef EGAROUCID_MO_METADATA
+        flip_value->mo_tt_value = has_tt_value;
+        flip_value->mo_value = child_value;
+        flip_value->mo_weight = W_NWS_VALUE + depth * W_NWS_VALUE_DEEP_ADDITIONAL;
+#endif
         switch (depth) {
             case 0:
                 flip_value->value += (SEARCH_SCORE_MAX - move_ordering_mid_evaluate(search, flip_value, cache_static_eval)) * W_NWS_VALUE / SEARCH_SCORE_SCALE;
@@ -620,7 +648,18 @@ inline bool move_list_tt_check(Search *search, std::vector<Flip_value> &move_lis
     @param beta                 beta value
     @param searching            flag for terminating this search
 */
-inline bool move_list_evaluate(Search *search, std::vector<Flip_value> &move_list, uint_fast8_t moves[], int depth, int alpha, int beta, bool is_end_search, bool *searching) {
+inline bool move_list_evaluate(Search *search, std::vector<Flip_value> &move_list, uint_fast8_t moves[], int depth, int alpha, int beta, bool is_end_search, bool *searching
+#ifdef EGAROUCID_MO_NNUE_PV_ONLY
+    , bool mo_pv_node = true
+#endif
+) {
+#ifdef EGAROUCID_MO_METADATA
+    Mo_ordering_scope mo_scope(true, is_end_search, depth, moves
+#ifdef EGAROUCID_MO_NNUE_PV_ONLY
+        , mo_pv_node
+#endif
+    );
+#endif
     if (move_list.size() == 1) {
         return false;
     }
@@ -648,6 +687,9 @@ inline bool move_list_evaluate(Search *search, std::vector<Flip_value> &move_lis
         }
 #endif
     }
+#ifdef EGAROUCID_MO_METADATA
+    mo_apply_close(search, move_list.data(), static_cast<int>(move_list.size()), moves, depth, is_end_search, true);
+#endif
     return false;
 }
 
@@ -662,7 +704,18 @@ inline bool move_list_evaluate(Search *search, std::vector<Flip_value> &move_lis
     @param beta                 beta value
     @param searching            flag for terminating this search
 */
-inline bool move_list_evaluate(Search *search, Flip_value move_list[], int canput, uint_fast8_t moves[], int depth, int alpha, int beta, bool is_end_search, bool *searching) {
+inline bool move_list_evaluate(Search *search, Flip_value move_list[], int canput, uint_fast8_t moves[], int depth, int alpha, int beta, bool is_end_search, bool *searching
+#ifdef EGAROUCID_MO_NNUE_PV_ONLY
+    , bool mo_pv_node = true
+#endif
+) {
+#ifdef EGAROUCID_MO_METADATA
+    Mo_ordering_scope mo_scope(true, is_end_search, depth, moves
+#ifdef EGAROUCID_MO_NNUE_PV_ONLY
+        , mo_pv_node
+#endif
+    );
+#endif
     if (canput == 1) {
         return false;
     }
@@ -690,6 +743,9 @@ inline bool move_list_evaluate(Search *search, Flip_value move_list[], int canpu
         }
 #endif
     }
+#ifdef EGAROUCID_MO_METADATA
+    mo_apply_close(search, move_list, canput, moves, depth, is_end_search, true);
+#endif
     return false;
 }
 
@@ -704,6 +760,9 @@ inline bool move_list_evaluate(Search *search, Flip_value move_list[], int canpu
     @param searching            flag for terminating this search
 */
 inline bool move_list_evaluate_nws(Search *search, std::vector<Flip_value> &move_list, uint_fast8_t moves[], int depth, int alpha, bool is_end_search, bool *searching) {
+#ifdef EGAROUCID_MO_METADATA
+    Mo_ordering_scope mo_scope(false, is_end_search, depth, moves);
+#endif
     if (move_list.size() <= 1) {
         return false;
     }
@@ -747,6 +806,9 @@ inline bool move_list_evaluate_nws(Search *search, std::vector<Flip_value> &move
                 }
             }
         }
+#ifdef EGAROUCID_MO_METADATA
+        mo_apply_close(search, move_list.data(), static_cast<int>(move_list.size()), moves, depth, is_end_search, false);
+#endif
         return false;
     }
 #endif
@@ -761,6 +823,9 @@ inline bool move_list_evaluate_nws(Search *search, std::vector<Flip_value> &move
             }
         }
     }
+#ifdef EGAROUCID_MO_METADATA
+    mo_apply_close(search, move_list.data(), static_cast<int>(move_list.size()), moves, depth, is_end_search, false);
+#endif
     return false;
 }
 
@@ -775,6 +840,9 @@ inline bool move_list_evaluate_nws(Search *search, std::vector<Flip_value> &move
     @param searching            flag for terminating this search
 */
 inline bool move_list_evaluate_nws(Search *search, Flip_value move_list[], int canput, uint_fast8_t moves[], int depth, int alpha, bool is_end_search, bool *searching) {
+#ifdef EGAROUCID_MO_METADATA
+    Mo_ordering_scope mo_scope(false, is_end_search, depth, moves);
+#endif
     if (canput <= 1) {
         return false;
     }
@@ -818,6 +886,9 @@ inline bool move_list_evaluate_nws(Search *search, Flip_value move_list[], int c
                 }
             }
         }
+#ifdef EGAROUCID_MO_METADATA
+        mo_apply_close(search, move_list, canput, moves, depth, is_end_search, false);
+#endif
         return false;
     }
 #endif
@@ -832,6 +903,9 @@ inline bool move_list_evaluate_nws(Search *search, Flip_value move_list[], int c
             }
         }
     }
+#ifdef EGAROUCID_MO_METADATA
+    mo_apply_close(search, move_list, canput, moves, depth, is_end_search, false);
+#endif
     return false;
 }
 

@@ -908,6 +908,12 @@ struct Flip_value {
     int static_eval;
     uint64_t n_legal;
 
+#ifdef EGAROUCID_MO_METADATA
+    int mo_value; // child perspective, search units
+    int mo_weight;
+    bool mo_tt_value;
+#endif
+
     Flip_value() = default;
 
     bool operator<(const Flip_value &another) const{
@@ -924,9 +930,16 @@ inline void calc_flip_value(Flip_value *flip_value, Board *board, const uint_fas
     flip_value->value = 0;
     flip_value->static_eval = SEARCH_SCORE_UNDEFINED;
     flip_value->n_legal = LEGAL_UNDEFINED;
+#ifdef EGAROUCID_MO_METADATA
+    flip_value->mo_value = SEARCH_SCORE_UNDEFINED;
+    flip_value->mo_weight = 0;
+    flip_value->mo_tt_value = false;
+#endif
 }
 
+#ifndef EGAROUCID_MO_METADATA
 static_assert(sizeof(Flip_value) == 32);
+#endif
 
 inline Nws_node_hint child_nws_hint(const Flip_value &move, const bool is_end_search) {
     return is_end_search

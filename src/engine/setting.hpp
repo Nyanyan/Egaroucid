@@ -23,6 +23,34 @@
 #pragma once
 #include <string>
 
+// Experimental deep move ordering. Zero keeps the historical search.
+#ifndef EGAROUCID_MO_NNUE_MIN_DEPTH
+#define EGAROUCID_MO_NNUE_MIN_DEPTH 0
+#endif
+#ifndef EGAROUCID_MO_NNUE_CLOSE_M
+#define EGAROUCID_MO_NNUE_CLOSE_M 0
+#endif
+#ifndef EGAROUCID_MO_NNUE_CLOSE_DELTA
+#define EGAROUCID_MO_NNUE_CLOSE_DELTA 2
+#endif
+#if EGAROUCID_MO_NNUE_MIN_DEPTH > 0 || defined(EGAROUCID_MO_STATS)
+#define EGAROUCID_MO_METADATA
+#ifndef EGAROUCID_NNUE
+#error "NNUE move ordering and diagnostics require EGAROUCID_NNUE"
+#endif
+#endif
+static_assert(EGAROUCID_MO_NNUE_MIN_DEPTH >= 0);
+static_assert(EGAROUCID_MO_NNUE_CLOSE_M == 0 || EGAROUCID_MO_NNUE_CLOSE_M == 2 || EGAROUCID_MO_NNUE_CLOSE_M == 3);
+static_assert(EGAROUCID_MO_NNUE_CLOSE_DELTA >= 0);
+#if defined(EGAROUCID_MO_NNUE_PV_ONLY) && EGAROUCID_MO_NNUE_CLOSE_M != 0
+#error "PV_ONLY supports R1 only"
+#endif
+
+// MPC and null-window leaves keep the historical shared threshold by default.
+#if !defined(EGAROUCID_NNUE_LAZY_MPC) && defined(EGAROUCID_NNUE_LAZY)
+#define EGAROUCID_NNUE_LAZY_MPC EGAROUCID_NNUE_LAZY
+#endif
+
 // EGAROUCID_LARGE_PAGES = both parts; a build may define only EGAROUCID_LARGE_PAGES_TT or EGAROUCID_LARGE_PAGES_EVAL
 #ifdef EGAROUCID_LARGE_PAGES
     #ifndef EGAROUCID_LARGE_PAGES_TT

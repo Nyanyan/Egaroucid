@@ -18,6 +18,10 @@
 #include "midsearch.hpp"
 #include "util.hpp"
 
+#if defined(EGAROUCID_NNUE_MPC_DEEP_HEADER) && !defined(EGAROUCID_NNUE_MPC_NET)
+#error EGAROUCID_NNUE_MPC_DEEP_HEADER requires EGAROUCID_NNUE_MPC_NET
+#endif
+
 constexpr int USE_MPC_MIN_DEPTH = 3;
 
 //constexpr int MPC_ADD_DEPTH_VALUE_THRESHOLD = 5;
@@ -884,7 +888,7 @@ int nega_alpha_ordering_nws(Search *search, int alpha, int depth, Nws_node_hint 
 int nega_alpha_ordering_nws(Search *search, int alpha, int depth, Nws_node_hint node_hint, uint64_t legal, const bool is_end_search, bool *searching);
 
 /*
-    Depth-0 value for the MPC gates (side to move). With the NNUE and EGAROUCID_NNUE_LAZY = C, a
+    Depth-0 value for the MPC gates (side to move). With the NNUE and EGAROUCID_NNUE_LAZY_MPC = C, a
     comparison with a threshold more than C away from the pattern value takes the pattern value,
     and the network runs at most once, for a threshold within C (the same approximation as the
     leaves of the null window search).
@@ -892,15 +896,19 @@ int nega_alpha_ordering_nws(Search *search, int alpha, int depth, Nws_node_hint 
 struct Mpc_d0 {
     Search *search;
     int value;
-#if defined(EGAROUCID_NNUE) && defined(EGAROUCID_NNUE_LAZY)
+#if defined(EGAROUCID_NNUE) && (defined(EGAROUCID_NNUE_LAZY_MPC) || defined(EGAROUCID_NNUE_LAZY_MPC_ALWAYS))
     int raw = 0;
     bool exact = true;
 #endif
 
     int at(int threshold) {
-#if defined(EGAROUCID_NNUE) && defined(EGAROUCID_NNUE_LAZY)
-        if (!exact && value - EGAROUCID_NNUE_LAZY * SEARCH_SCORE_SCALE <= threshold && threshold <= value + EGAROUCID_NNUE_LAZY * SEARCH_SCORE_SCALE) {
-            value = mid_evaluate_nnue<SEARCH_SCORE_SCALE>(search, raw);
+#if defined(EGAROUCID_NNUE) && (defined(EGAROUCID_NNUE_LAZY_MPC) || defined(EGAROUCID_NNUE_LAZY_MPC_ALWAYS))
+        if (!exact
+#ifndef EGAROUCID_NNUE_LAZY_MPC_ALWAYS
+            && value - EGAROUCID_NNUE_LAZY_MPC * SEARCH_SCORE_SCALE <= threshold && threshold <= value + EGAROUCID_NNUE_LAZY_MPC * SEARCH_SCORE_SCALE
+#endif
+        ) {
+            value = mid_evaluate_nnue<SEARCH_SCORE_SCALE>(search, raw, Nnue_lazy_site::mpc_d0);
             exact = true;
         }
 #else
@@ -912,15 +920,62 @@ struct Mpc_d0 {
     bool le(int threshold) { return at(threshold) <= threshold; }
     // the full value (trace builds log it, so they skip the shortcut to keep log and decision equal)
     int exact_value() {
-#if defined(EGAROUCID_NNUE) && defined(EGAROUCID_NNUE_LAZY)
+#if defined(EGAROUCID_NNUE) && (defined(EGAROUCID_NNUE_LAZY_MPC) || defined(EGAROUCID_NNUE_LAZY_MPC_ALWAYS))
         if (!exact) {
-            value = mid_evaluate_nnue<SEARCH_SCORE_SCALE>(search, raw);
+            value = mid_evaluate_nnue<SEARCH_SCORE_SCALE>(search, raw, Nnue_lazy_site::mpc_d0);
             exact = true;
         }
 #endif
         return value;
     }
+#ifdef EGAROUCID_NNUE_LAZY_STATS
+    // Register both sides before production comparisons, including a side that
+    // an earlier cut short-circuits. Endgame static + shallow gives at most 4.
+    int stats_thresholds[4] = {};
+    int stats_gate_count = 0;
+    void stats_gates(int high, int low) {
+        assert(stats_gate_count + 2 <= 4);
+        stats_thresholds[stats_gate_count++] = high;
+        stats_thresholds[stats_gate_count++] = low;
+    }
+#endif
 };
+
+#ifdef EGAROUCID_NNUE_LAZY_STATS
+// A separate guard avoids destructors/copy side effects on the production d0.
+// It runs after every production comparison/probe and after probe scopes unwind.
+// It never calls exact_value(), at(), ge(), or le(), and never writes d0.
+class Mpc_lazy_stats_scope {
+    const Mpc_d0 &d0;
+    const int depth;
+public:
+    Mpc_lazy_stats_scope(const Mpc_d0 &value, int d) : d0(value), depth(d) {}
+    ~Mpc_lazy_stats_scope() {
+        if (depth < 3 || d0.stats_gate_count == 0 || search_uses_separate_shallow_evaluation(d0.search)) return;
+        const int raw = mid_evaluate_raw(d0.search);
+        const int pattern = mid_evaluate_round<SEARCH_SCORE_SCALE>(raw);
+#if defined(EGAROUCID_NNUE_LAZY_MPC) || defined(EGAROUCID_NNUE_LAZY_MPC_ALWAYS)
+        const int network = d0.exact ? d0.value
+            : mid_evaluate_nnue<SEARCH_SCORE_SCALE>(d0.search, raw, Nnue_lazy_site::diagnostic);
+#else
+        const int network = d0.value;
+#endif
+        int distance = INT_MAX;
+        bool changed = false;
+        for (int i = 0; i < d0.stats_gate_count; ++i) {
+            const int gate = d0.stats_thresholds[i];
+            distance = std::min(distance, std::abs(pattern - gate));
+            // Pairs are registered high (>=), low (<=).
+            changed |= (i % 2 == 0) ? ((pattern >= gate) != (network >= gate))
+                                    : ((pattern <= gate) != (network <= gate));
+        }
+        nnue_lazy_hist(depth <= 4 ? 1 : 2, distance, changed);
+    }
+};
+#define EGAROUCID_LAZY_GATES(d0, high, low) (d0).stats_gates(high, low)
+#else
+#define EGAROUCID_LAZY_GATES(d0, high, low) do {} while (0)
+#endif
 
 #ifdef EGAROUCID_NNUE_MPC_UNCERTAINTY
 /*
@@ -1000,6 +1055,13 @@ inline int nnue_mpc_scale_error(int error, double mult) {
 #ifndef EGAROUCID_NNUE_END_MPC_NET_MAX_DEPTH
     #define EGAROUCID_NNUE_END_MPC_NET_MAX_DEPTH 30
 #endif
+#ifndef EGAROUCID_NNUE_END_MPC_DEEP_MAX_DEPTH
+    #define EGAROUCID_NNUE_END_MPC_DEEP_MAX_DEPTH 40
+#endif
+#ifdef EGAROUCID_NNUE_MPC_DEEP_HEADER
+#include EGAROUCID_NNUE_MPC_DEEP_HEADER
+static_assert(0 <= EGAROUCID_NNUE_END_MPC_DEEP_MAX_DEPTH && EGAROUCID_NNUE_END_MPC_DEEP_MAX_DEPTH <= 64);
+#endif
 // Experiments for the midgame shallow-search group at remaining depth > 18:
 // 0 = unchanged network, 1 = pattern margins, 2 = rescale network sigma only.
 #ifndef EGAROUCID_NNUE_MID_MPC_DEEP_MODE
@@ -1035,27 +1097,29 @@ struct Mpc_net_margins {
     int high = -1, low = -1;
 };
 
-inline Mpc_net_margins mpc_net_margins(int group, double z, double u, int n_discs, int deep_depth, int shallow_depth, int static_value) {
+inline Mpc_net_margins mpc_net_margins_coefficients(const double (&mu_coeff)[5], const double (&ls_coeff)[7],
+        double s_max, double gap_max, double zscale, double z, double u, int n_discs,
+        int deep_depth, int shallow_depth, int static_value, bool rescale_mid = false) {
     const double n = (n_discs - 28.0) / 14.0;
     const double fm[5] = {1.0, (double)(deep_depth & 1), n, u, static_value / (32.0 * SEARCH_SCORE_SCALE)};
     // depths beyond the training data keep the edge value
     const double fs[7] = {
-        1.0, n, std::min<double>(shallow_depth, nnue_mpc_net::S_MAX[group]) / 13.0,
-        std::min<double>(deep_depth - shallow_depth, nnue_mpc_net::GAP_MAX[group]) / 13.0, u, u * u, std::abs(static_value) / (32.0 * SEARCH_SCORE_SCALE)
+        1.0, n, std::min<double>(shallow_depth, s_max) / 13.0,
+        std::min<double>(deep_depth - shallow_depth, gap_max) / 13.0, u, u * u, std::abs(static_value) / (32.0 * SEARCH_SCORE_SCALE)
     };
     double mu = 0.0, ls = 0.0;
     for (int i = 0; i < 5; ++i) {
-        mu += nnue_mpc_net::MU[group][i] * fm[i];
+        mu += mu_coeff[i] * fm[i];
     }
     for (int i = 0; i < 7; ++i) {
-        ls += nnue_mpc_net::LOG_SIGMA[group][i] * fs[i];
+        ls += ls_coeff[i] * fs[i];
     }
-    const double zs = z * mpc_net_zscale[group] * std::exp(std::clamp(ls, -1.0, 4.2));  // sigma within 0.37-67 discs
+    const double zs = z * zscale * std::exp(std::clamp(ls, -1.0, 4.2));  // sigma within 0.37-67 discs
     Mpc_net_margins m;
 #if EGAROUCID_NNUE_MID_MPC_DEEP_MODE == 2
-    if (group == MPC_NET_MID_SHALLOW && deep_depth > 18) {
-        const int sc = std::min<double>(shallow_depth, nnue_mpc_net::S_MAX[group]);
-        const int dc = sc + std::min<double>(deep_depth - shallow_depth, nnue_mpc_net::GAP_MAX[group]);
+    if (rescale_mid && deep_depth > 18) {
+        const int sc = std::min<double>(shallow_depth, s_max);
+        const int dc = sc + std::min<double>(deep_depth - shallow_depth, gap_max);
         const double denominator_high = probcut_sigma_mid_direction(n_discs, sc, dc, true);
         const double denominator_low = probcut_sigma_mid_direction(n_discs, sc, dc, false);
         assert(std::isfinite(denominator_high) && denominator_high > 0.0);
@@ -1076,6 +1140,12 @@ inline Mpc_net_margins mpc_net_margins(int group, double z, double u, int n_disc
     return m;
 }
 
+inline Mpc_net_margins mpc_net_margins(int group, double z, double u, int n_discs, int deep_depth, int shallow_depth, int static_value) {
+    return mpc_net_margins_coefficients(nnue_mpc_net::MU[group], nnue_mpc_net::LOG_SIGMA[group],
+        nnue_mpc_net::S_MAX[group], nnue_mpc_net::GAP_MAX[group], mpc_net_zscale[group],
+        z, u, n_discs, deep_depth, shallow_depth, static_value, group == MPC_NET_MID_SHALLOW);
+}
+
 #ifdef EGAROUCID_NNUE_MPC_DUAL
 /*
     u from the uncertainty head on the main network's first layer. The same pass gives the exact NNUE value,
@@ -1084,7 +1154,7 @@ inline Mpc_net_margins mpc_net_margins(int group, double z, double u, int n_disc
 inline double mpc_net_u(Search *search, int depth, Mpc_d0 &d0) {
     if (depth >= EGAROUCID_NNUE_MPC_NET_MIN_DEPTH) {
         double u;
-#if defined(EGAROUCID_NNUE_LAZY)
+#if defined(EGAROUCID_NNUE_LAZY_MPC) || defined(EGAROUCID_NNUE_LAZY_MPC_ALWAYS)
         const int value = mid_evaluate_nnue_and_u<SEARCH_SCORE_SCALE>(search, d0.exact ? INT_MIN : d0.raw, &u);
         if (!d0.exact) {
             d0.value = value;
@@ -1115,7 +1185,7 @@ inline double mpc_net_u(Search *search, int depth, Mpc_d0 &d0) {
 #endif
 
 inline Mpc_d0 mpc_d0_evaluate(Search *search) {
-#if defined(EGAROUCID_NNUE) && defined(EGAROUCID_NNUE_LAZY)
+#if defined(EGAROUCID_NNUE) && (defined(EGAROUCID_NNUE_LAZY_MPC) || defined(EGAROUCID_NNUE_LAZY_MPC_ALWAYS))
     if (!search_uses_separate_shallow_evaluation(search)) {
         Mpc_d0 d0{search, 0};
         d0.raw = mid_evaluate_raw(search);
@@ -1124,7 +1194,7 @@ inline Mpc_d0 mpc_d0_evaluate(Search *search) {
         return d0;
     }
 #endif
-    return Mpc_d0{search, mid_evaluate_for_search(search)};
+    return Mpc_d0{search, mid_evaluate_for_search(search, Nnue_lazy_site::mpc_d0)};
 }
 
 inline bool mpc_end_static_eval_cut(
@@ -1169,6 +1239,7 @@ inline bool mpc_end_static_eval_cut(
         search->mpc_level
     );
 #endif
+    EGAROUCID_LAZY_GATES(d0, static_high_threshold, static_low_threshold);
     if (d0.ge(static_high_threshold)) {
         *v = search_score_even_ceil(beta);
         return true;
@@ -1222,6 +1293,8 @@ inline bool mpc_end_recalibrated_shallow(
 #if defined(END_PROBCUT_CONTEXT_TRACE)
     d0.exact_value();
 #endif
+    EGAROUCID_LAZY_GATES(d0, high_threshold - end_mpc_shallow_gate_slack(mpc_level, depth, true),
+        low_threshold + end_mpc_shallow_gate_slack(mpc_level, depth, false));
     const bool high_gate = d0.ge(high_threshold -
         end_mpc_shallow_gate_slack(mpc_level, depth, true));
     const bool low_gate = d0.le(low_threshold +
@@ -1458,6 +1531,9 @@ inline bool mpc_impl(Search* search, int alpha, int beta, int depth, uint64_t le
     }
     Mpc_d0 d0{search, d0value};
 #endif
+#ifdef EGAROUCID_NNUE_LAZY_STATS
+    Mpc_lazy_stats_scope lazy_stats_scope(d0, depth);
+#endif
     /*
     if (alpha - MPC_ADD_DEPTH_VALUE_THRESHOLD < d0value && d0value < beta + MPC_ADD_DEPTH_VALUE_THRESHOLD && depth >= 20 && search_depth < depth - 2) {
         search_depth += 2; // if value is near [alpha, beta], increase search_depth
@@ -1557,6 +1633,7 @@ inline bool mpc_impl(Search* search, int alpha, int beta, int depth, uint64_t le
             );
         }
 #endif
+        EGAROUCID_LAZY_GATES(d0, beta + static_error_high, alpha - static_error_low);
         if (d0.ge(beta + static_error_high)) {
             *v = beta;
             if constexpr (IsEndSearch) {
@@ -1590,6 +1667,18 @@ inline bool mpc_impl(Search* search, int alpha, int beta, int depth, uint64_t le
             error_search_high = net_m.high;
             error_search_low = net_m.low;
         }
+#ifdef EGAROUCID_NNUE_MPC_DEEP_HEADER
+        if constexpr (IsEndSearch) {
+            if (depth > EGAROUCID_NNUE_END_MPC_NET_MAX_DEPTH && depth <= EGAROUCID_NNUE_END_MPC_DEEP_MAX_DEPTH) {
+                const Mpc_net_margins net_m = mpc_net_margins_coefficients(
+                    nnue_mpc_deep::MU, nnue_mpc_deep::LOG_SIGMA, nnue_mpc_deep::S_MAX, nnue_mpc_deep::GAP_MAX,
+                    mpc_net_zscale[MPC_NET_END_SHALLOW], nnue_mpc_deep::Z[mpc_level], net_u,
+                    search->n_discs, depth, search_depth, net_static_v);
+                error_search_high = net_m.high;
+                error_search_low = net_m.low;
+            }
+        }
+#endif
 #elif defined(EGAROUCID_NNUE)
         // margin multiplier: the NNUE endgame scale, or the learned per-position uncertainty
         error_search_high = nnue_mpc_scale_error(error_search_high, u_mult);
@@ -1658,6 +1747,7 @@ inline bool mpc_impl(Search* search, int alpha, int beta, int depth, uint64_t le
             }
         }
 #endif
+        EGAROUCID_LAZY_GATES(d0, beta + error_0_high, alpha - error_0_low);
         if (d0.ge(beta + error_0_high)) {
             EGAROUCID_MPC_COUNT(gate_high, depth);
             int pc_beta = beta + error_search_high;
