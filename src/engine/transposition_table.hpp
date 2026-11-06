@@ -127,16 +127,28 @@ class Hash_data {
             @param value                best value
             @param policy               best move
         */
+// Selective searches can contradict an older bound at the same depth/MPC.
+// Keep the newest bound and retire only the incompatible opposite bound.
+// Off by default so the historical search remains reproducible.
+#ifndef EGAROUCID_TT_REPAIR_CROSSED_BOUNDS
+#define EGAROUCID_TT_REPAIR_CROSSED_BOUNDS 0
+#endif
         inline void reg_same_level(const int alpha, const int beta, const int value, const int policy) {
             register_move(alpha, beta, value, policy, depth, mpc_level);
             if (value < beta && value < upper) {
                 upper = static_cast<Search_score_storage>(value);
+#if EGAROUCID_TT_REPAIR_CROSSED_BOUNDS
+                if (value <= alpha && value < lower) lower = -SEARCH_SCORE_MAX;
+#endif
                 if (alpha < value && value < lower) {
                     lower = value;
                 }
             }
             if (alpha < value && lower < value) {
                 lower = static_cast<Search_score_storage>(value);
+#if EGAROUCID_TT_REPAIR_CROSSED_BOUNDS
+                if (beta <= value && upper < value) upper = SEARCH_SCORE_MAX;
+#endif
                 if (value < beta && upper < value) {
                     upper = value;
                 }

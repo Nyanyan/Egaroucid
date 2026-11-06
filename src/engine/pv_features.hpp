@@ -115,7 +115,14 @@ inline void pv_fill_features(Search *parent, const Flip_value *list, int n, int 
             const int v = -pv_shallow_value(&shadow, a, b, ds[j], end, MPC_74_LEVEL, child.n_legal, &searching);
             cost->shallow[j] += shadow.n_nodes - before;
             const int k = PF_S1 + 4*j;
-            if (v < -SEARCH_SCORE_MAX || v > SEARCH_SCORE_MAX) continue;
+            if (v < -SEARCH_SCORE_MAX || v > SEARCH_SCORE_MAX) {
+#ifdef EGAROUCID_PV_SCORED_DEBUG_NAN
+                std::cerr << "[PVDEBUG] probe value out of range v " << v << " global_searching " << global_searching
+                    << " node depth " << depth << " probe depth " << ds[j] << " end " << end << " child n_discs " << shadow.n_discs
+                    << " window " << a << " " << b << " child legal " << child.n_legal << std::endl;
+#endif
+                continue;
+            }
             x[k] = pv_discs(v); x[k+1] = v <= -b; x[k+2] = v >= -a;
             x[k+3] = pv_alpha_feature(x[k], alpha);
         }

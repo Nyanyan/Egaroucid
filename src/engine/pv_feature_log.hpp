@@ -110,6 +110,11 @@ public:
 #endif
         std::vector<Pv_feature_vector> features(n);
         pv_fill_features(s,list,n,d,e,a,b,tt,groups,features.data(),&cost);
+#if defined(EGAROUCID_PV_MO_SCORED) && !defined(EGAROUCID_PV_FEATURES)
+        // Deployed scoring: the probes ran on a shadow Search; their nodes are search work, so count them
+        // (the logging build leaves node counts identical to the default build).
+        for (auto z : cost.shallow) s->n_nodes += z;
+#endif
         for (int i = 0; i < n; ++i) { Child c; c.move = list[i]; c.x = features[i]; children.push_back(c); }
     }
     void prepare(const Flip_value *, int, const uint_fast8_t *, Tt_move_kind) {}
@@ -182,7 +187,12 @@ public:
             double score = 0;
             for (const auto &c : children) if (c.move.flip.pos == list[i].flip.pos) {
                 for (int j = 0; j < PF_COUNT; ++j) if (model->weights[j] != 0) {
-                    if (!std::isfinite(c.x[j])) { std::cerr << "[FATAL] scored PV weight requires disabled feature\n"; std::exit(1); }
+                    if (!std::isfinite(c.x[j])) {
+                        // A probe returns undefined only when the whole search is being stopped
+                        // (global_searching false); that node's result is discarded, so leave the order.
+                        if (!global_searching) return;
+                        std::cerr << "[FATAL] scored PV weight requires disabled feature\n"; std::exit(1);
+                    }
                     score += model->weights[j]*c.x[j];
                 }
                 break;
