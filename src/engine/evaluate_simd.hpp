@@ -1034,6 +1034,7 @@ struct Nnue_call_sample {
 static_assert(sizeof(Nnue_call_sample) == 24);
 inline std::atomic<int> nnue_call_sample_root_empties{0};
 inline void nnue_call_sample(const Search *search, int raw, int value, int kind) {
+    PV_DIAGNOSTIC_READ_ONLY();
     thread_local uint64_t count = 0;
     if (++count % EGAROUCID_NNUE_CALL_SAMPLE != 0) return;
     static std::mutex mtx;

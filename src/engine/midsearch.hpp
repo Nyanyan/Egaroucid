@@ -21,6 +21,8 @@
 #include "transposition_table.hpp"
 #include "transposition_cutoff.hpp"
 #include "move_ordering.hpp"
+#include "pv_ordering.hpp"
+#include "pv_stats.hpp"
 #include "mo_stats.hpp"
 #include "multi_probcut.hpp"
 #include "thread_pool.hpp"
@@ -198,7 +200,8 @@ int nega_scout_node(Search *search, int alpha, int beta, const int depth, const 
         );
     }
     if (is_end_search && search->n_discs == HW2 - 4) {
-        return search_score_from_disc(-last4(search, score_floor_div(-beta), score_ceil_div(-alpha)));
+        PV_STATS_FRAME(search, depth, true, alpha, beta, false, is_pv_node(node_type));
+        return PV_STATS_RESULT(search_score_from_disc(-last4(search, score_floor_div(-beta), score_ceil_div(-alpha))));
     }
     if (search->n_discs == HW2) {
         return search_score_from_disc(end_evaluate(&search->board));
@@ -234,6 +237,7 @@ int nega_scout_node(Search *search, int alpha, int beta, const int depth, const 
             return mid_evaluate_for_search(search, Nnue_lazy_site::depth0);
         }
     }
+    PV_STATS_FRAME(search, depth, is_end_search, alpha, beta, false, is_pv_node(node_type));
     MO_STATS_FRAME(search, depth, !is_end_search && is_pv_node(node_type) ? 1 : -1, beta);
     ++search->n_nodes;
     int first_alpha = alpha;
@@ -245,7 +249,7 @@ int nega_scout_node(Search *search, int alpha, int beta, const int depth, const 
     if (is_end_search) {
         int stab_res = search_stability_cut(search, &alpha, &beta);
         if (stab_res != SEARCH_SCORE_UNDEFINED) {
-            return MO_STATS_RESULT(stab_res);
+            return PV_STATS_RESULT(MO_STATS_RESULT(stab_res));
         }
     }
 #endif
@@ -255,20 +259,25 @@ int nega_scout_node(Search *search, int alpha, int beta, const int depth, const 
     int v = -SEARCH_SCORE_INF;
     if (legal == 0ULL) {
         if (skipped) {
-            return MO_STATS_RESULT(search_score_from_disc(end_evaluate(&search->board)));
+            return PV_STATS_RESULT(MO_STATS_RESULT(search_score_from_disc(end_evaluate(&search->board))));
         }
         search->pass();
             v = -nega_scout_node(search, -beta, -alpha, depth, true, LEGAL_UNDEFINED, is_end_search, node_type, cancellation);
         search->pass();
-        return MO_STATS_RESULT(v);
+        return PV_STATS_RESULT(MO_STATS_RESULT(v));
     }
     uint32_t hash_code = search->board.hash();
     transposition_table.prefetch(hash_code);
     uint_fast8_t moves[N_TRANSPOSITION_MOVES] = {MOVE_UNDEFINED, MOVE_UNDEFINED};
+    Tt_move_kind tt_kind = Tt_move_kind::UNVERIFIED;
     if (is_pv_node(node_type)) {
+#if defined(EGAROUCID_PV_STATS) || EGAROUCID_PV_MO_TT_KIND
+        transposition_table.get_moves_any_level_with_kind(&search->board, hash_code, moves, &tt_kind);
+#else
         transposition_table.get_moves_any_level(&search->board, hash_code, moves);
+#endif
     } else if (transposition_cutoff(search, hash_code, depth, &alpha, &beta, &v, moves)) {
-        return MO_STATS_RESULT(v);
+        return PV_STATS_RESULT(MO_STATS_RESULT(v));
     }
     int best_move = MOVE_UNDEFINED;
     const int canput = pop_count_ull(legal);
@@ -279,7 +288,7 @@ int nega_scout_node(Search *search, int alpha, int beta, const int depth, const 
     for (uint_fast8_t cell = first_bit(&legal); legal; cell = next_bit(&legal)) {
         calc_flip_value(&move_list[idx], &search->board, cell);
         if (move_list[idx].flip.flip == search->board.opponent) {
-            return MO_STATS_RESULT(SEARCH_SCORE_MAX);
+            return PV_STATS_RESULT(MO_STATS_RESULT(SEARCH_SCORE_MAX));
         }
         if (cell == moves[0]) {
             tt_moves_idx0 = idx;
@@ -290,14 +299,14 @@ int nega_scout_node(Search *search, int alpha, int beta, const int depth, const 
 #if USE_MID_ETC
     if (!is_pv_node(node_type) && depth >= MID_ETC_DEPTH) {
         if (etc(search, move_list, canput, depth, &alpha, &beta, &v, &n_etc_done)) {
-            return MO_STATS_RESULT(v);
+            return PV_STATS_RESULT(MO_STATS_RESULT(v));
         }
     }
 #endif
 #if USE_MID_MPC
     if (!is_pv_node(node_type) && search->mpc_level < MPC_100_LEVEL && depth >= USE_MPC_MIN_DEPTH) {
         if (is_end_search ? mpc_end(search, alpha, beta, depth, legal, &v, cancellation) : mpc_mid(search, alpha, beta, depth, legal, &v, cancellation)) {
-            return MO_STATS_RESULT(v);
+            return PV_STATS_RESULT(MO_STATS_RESULT(v));
         }
     }
 #endif
@@ -307,18 +316,22 @@ int nega_scout_node(Search *search, int alpha, int beta, const int depth, const 
         int l = -SEARCH_SCORE_MAX, u = SEARCH_SCORE_MAX;
         transposition_table.get_bounds(search, hash_code, depth - 5, &l, &u);
         if (l == u && alpha < l && l < beta && !((l % (2 * SEARCH_SCORE_SCALE)) && is_end_search)) {
-            return MO_STATS_RESULT(aspiration_search(search, alpha, beta, l, depth, skipped, legal, is_end_search, node_type, cancellation));
+            return PV_STATS_RESULT(MO_STATS_RESULT(aspiration_search(search, alpha, beta, l, depth, skipped, legal, is_end_search, node_type, cancellation)));
         }
     }
 #endif
     MO_STATS_PREPARE(move_list, canput, moves);
+    PV_STATS_PREPARE(move_list, canput, moves, tt_kind);
     bool serial_searched = false;
-    if (tt_moves_idx0 != -1 && move_list[tt_moves_idx0].flip.flip) {
+    if (tt_moves_idx0 != -1 && move_list[tt_moves_idx0].flip.flip && !pv_ordering_demote_tt(depth, tt_kind, is_pv_node(node_type))) {
         MO_STATS_BEFORE();
+        PV_STATS_BEFORE();
         search->move(&move_list[tt_moves_idx0].flip);
             g = -nega_scout_node(search, -beta, -alpha, depth - 1, false, move_list[tt_moves_idx0].n_legal, is_end_search, search_child_node_type(node_type), cancellation);
         search->undo(&move_list[tt_moves_idx0].flip);
         MO_STATS_AFTER(move_list[tt_moves_idx0].flip.pos, g);
+        PV_STATS_AFTER(0, g, alpha);
+        PV_STATS_CHILD(move_list[tt_moves_idx0].flip.pos, g);
         if (v < g) {
             v = g;
             best_move = move_list[tt_moves_idx0].flip.pos;
@@ -331,11 +344,8 @@ int nega_scout_node(Search *search, int alpha, int beta, const int depth, const 
         move_list[tt_moves_idx0].value = -INF;
     }
     if (alpha < beta) {
-        move_list_evaluate(search, move_list, canput, moves, depth, alpha, beta, is_end_search, cancellation.current
-#ifdef EGAROUCID_MO_NNUE_PV_ONLY
-            , is_pv_node(node_type)
-#endif
-        );
+        PV_STATS_ORDERING_WINDOW(alpha, beta);
+        move_list_evaluate_pv(search, move_list, canput, moves, tt_kind, depth, alpha, beta, is_end_search, cancellation.current, is_pv_node(node_type));
         MO_STATS_SCORED(move_list, canput);
 #if USE_YBWC_NEGASCOUT
         if (search->use_multi_thread && ybwc_can_split_child(search->mpc_level, depth - 1, is_end_search)) {
@@ -343,10 +353,13 @@ int nega_scout_node(Search *search, int alpha, int beta, const int depth, const 
             if (move_list[0].flip.flip) {
                 if (!serial_searched) {
                     MO_STATS_BEFORE();
+                    PV_STATS_BEFORE();
                     search->move(&move_list[0].flip);
                         g = -nega_scout_node(search, -beta, -alpha, depth - 1, false, move_list[0].n_legal, is_end_search, search_child_node_type(node_type), cancellation);
                     search->undo(&move_list[0].flip);
                     MO_STATS_AFTER(move_list[0].flip.pos, g);
+                    PV_STATS_AFTER(0, g, alpha);
+                    PV_STATS_CHILD(move_list[0].flip.pos, g);
                     move_list[0].flip.flip = 0;
                     if (v < g) {
                         v = g;
@@ -357,7 +370,7 @@ int nega_scout_node(Search *search, int alpha, int beta, const int depth, const 
                     }
                 }
                 if (alpha < beta) {
-                    ybwc_search_young_brothers(search, &alpha, &beta, &v, &best_move, canput - n_etc_done - 1, hash_code, depth, is_end_search, move_list, canput, node_type, false, cancellation);
+                    ybwc_search_young_brothers(search, &alpha, &beta, &v, &best_move, canput - n_etc_done - 1, hash_code, depth, is_end_search, move_list, canput, node_type, false, cancellation PV_STATS_PARENT_ARG);
                 }
             }
         } else{
@@ -370,16 +383,22 @@ int nega_scout_node(Search *search, int alpha, int beta, const int depth, const 
                 }
 #endif
                 MO_STATS_BEFORE();
+                PV_STATS_BEFORE();
                 search->move(&move_list[move_idx].flip);
                     if (v == -SEARCH_SCORE_INF) {
                         g = -nega_scout_node(search, -beta, -alpha, depth - 1, false, move_list[move_idx].n_legal, is_end_search, search_child_node_type(node_type), cancellation);
+                        PV_STATS_AFTER(0, g, alpha);
                     } else{
                         g = -nega_alpha_ordering_nws(search, -alpha - 1, depth - 1, child_nws_hint(move_list[move_idx], is_end_search), move_list[move_idx].n_legal, is_end_search, cancellation);
+                        PV_STATS_AFTER(1, g, alpha);
                         if (alpha < g && g < beta) {
+                            PV_STATS_BEFORE();
                             g = -nega_scout_node(search, -beta, -g, depth - 1, false, move_list[move_idx].n_legal, is_end_search, search_child_node_type(node_type), cancellation);
+                            PV_STATS_AFTER(3, g, alpha);
                         }
                     }
                 search->undo(&move_list[move_idx].flip);
+                PV_STATS_CHILD(move_list[move_idx].flip.pos, g);
                 MO_STATS_AFTER(move_list[move_idx].flip.pos, g);
                 if (v < g) {
                     v = g;
@@ -410,7 +429,7 @@ int nega_scout_node(Search *search, int alpha, int beta, const int depth, const 
     ) {
         transposition_table.reg(search, hash_code, depth, first_alpha, first_beta, v, best_move, search->n_nodes - tt_first_n_nodes);
     }
-    return MO_STATS_RESULT(v);
+    return PV_STATS_FINAL(MO_STATS_RESULT(v), best_move);
 }
 
 int nega_scout_node(Search *search, int alpha, int beta, const int depth, const bool skipped, uint64_t legal, const bool is_end_search, Search_node_type node_type, bool *searching) {
@@ -623,6 +642,7 @@ std::pair<int, int> first_nega_scout_legal(Search *search, int alpha, int beta, 
 #endif
     search->configure_move_ordering(depth, is_end_search);
     search->configure_pv_extension(depth, is_end_search);
+    PV_STATS_FRAME(search, depth, is_end_search, alpha, beta, true, true);
     ++search->n_nodes;
 #if USE_SEARCH_STATISTICS
     ++search->n_nodes_discs[search->n_discs];
@@ -656,13 +676,21 @@ std::pair<int, int> first_nega_scout_legal(Search *search, int alpha, int beta, 
         for (uint_fast8_t cell = first_bit(&legal); legal; cell = next_bit(&legal)) {
             calc_flip_value(&move_list[idx], &search->board, cell);
             if (move_list[idx].flip.flip == search->board.opponent) {
+                (void)PV_STATS_RESULT(SEARCH_SCORE_MAX);
                 return std::make_pair(SCORE_MAX, (int)cell);
             }
             ++idx;
         }
         uint_fast8_t moves[N_TRANSPOSITION_MOVES] = {MOVE_UNDEFINED, MOVE_UNDEFINED};
+        Tt_move_kind tt_kind = Tt_move_kind::UNVERIFIED;
+#if defined(EGAROUCID_PV_STATS) || EGAROUCID_PV_MO_TT_KIND
+        transposition_table.get_moves_any_level_with_kind(&search->board, hash_code, moves, &tt_kind);
+#else
         transposition_table.get_moves_any_level(&search->board, hash_code, moves);
-        move_list_evaluate(search, move_list, canput, moves, depth, alpha, beta, is_end_search, searching);
+#endif
+        PV_STATS_ORDERING_WINDOW(alpha, beta);
+        PV_STATS_PREPARE(move_list, canput, moves, tt_kind);
+        move_list_evaluate_pv(search, move_list, canput, moves, tt_kind, depth, alpha, beta, is_end_search, searching);
         apply_lazy_smp_root_order_bias(search, move_list, canput, depth, is_end_search);
 #if USE_YBWC_NEGASCOUT
         if (
@@ -672,9 +700,12 @@ std::pair<int, int> first_nega_scout_legal(Search *search, int alpha, int beta, 
         ) {
             move_list_sort(move_list, canput);
             if (move_list[0].flip.flip) {
+                PV_STATS_BEFORE();
                 search->move(&move_list[0].flip);
                     g = -nega_scout_node(search, -beta, -alpha, depth - 1, false, move_list[0].n_legal, is_end_search, SEARCH_NODE_PV, searching);
                 search->undo(&move_list[0].flip);
+                PV_STATS_AFTER(0, g, alpha);
+                PV_STATS_CHILD(move_list[0].flip.pos, g);
                 move_list[0].flip.flip = 0;
                 if (v < g) {
                     v = g;
@@ -684,23 +715,29 @@ std::pair<int, int> first_nega_scout_legal(Search *search, int alpha, int beta, 
                     }
                 }
                 if (alpha < beta && *searching) {
-                    ybwc_search_young_brothers(search, &alpha, &beta, &v, &best_move, canput - 1, hash_code, depth, is_end_search, move_list, canput, SEARCH_NODE_PV, true, searching);
+                    ybwc_search_young_brothers(search, &alpha, &beta, &v, &best_move, canput - 1, hash_code, depth, is_end_search, move_list, canput, SEARCH_NODE_PV, true, searching PV_STATS_PARENT_ARG);
                 }
             }
         } else{
 #endif
             for (int move_idx = 0; move_idx < canput && *searching; ++move_idx) {
                 swap_next_best_move(move_list, move_idx, canput);
+                PV_STATS_BEFORE();
                 search->move(&move_list[move_idx].flip);
                     if (v == -SEARCH_SCORE_INF) {
                         g = -nega_scout_node(search, -beta, -alpha, depth - 1, false, move_list[move_idx].n_legal, is_end_search, SEARCH_NODE_PV, searching);
+                        PV_STATS_AFTER(0, g, alpha);
                     } else{
                         g = -nega_alpha_ordering_nws(search, -alpha - 1, depth - 1, child_nws_hint(move_list[move_idx], is_end_search), move_list[move_idx].n_legal, is_end_search, searching);
+                        PV_STATS_AFTER(1, g, alpha);
                         if (alpha < g && g < beta) {
+                            PV_STATS_BEFORE();
                             g = -nega_scout_node(search, -beta, -g, depth - 1, false, move_list[move_idx].n_legal, is_end_search, SEARCH_NODE_PV, searching);
+                            PV_STATS_AFTER(3, g, alpha);
                         }
                     }
                 search->undo(&move_list[move_idx].flip);
+                PV_STATS_CHILD(move_list[move_idx].flip.pos, g);
                 //std::cerr << move_idx << " " << idx_to_coord(move_list[move_idx].flip.pos) << " " << g << " " << alpha << "," << beta << std::endl;
                 if (v < g) {
                     v = g;
@@ -730,6 +767,7 @@ std::pair<int, int> first_nega_scout_legal(Search *search, int alpha, int beta, 
     ) {
         transposition_table.reg(search, hash_code, depth, first_alpha, beta, v, best_move, search->n_nodes - tt_first_n_nodes);
     }
+    (void)PV_STATS_FINAL(v, best_move);
     return std::make_pair(search_score_to_disc(v), best_move);
 }
 

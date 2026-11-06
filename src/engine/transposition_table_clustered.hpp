@@ -8,6 +8,10 @@
 #include <bit>
 #include "large_pages.hpp"
 
+#if EGAROUCID_TT_COST_REPLACEMENT || defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_MO_ENABLED)
+#define EGAROUCID_TT_STORE_COST
+#endif
+
 // Only the board prefilter is read without the bucket lock. Atomic board words
 // make even a concurrent replacement well-defined; a hit is always rechecked
 // under the lock before reading its bounds, depth, precision or moves.
@@ -16,7 +20,7 @@ struct alignas(32) Clustered_hash_node {
     std::atomic<uint64_t> opponent{0};
     Hash_data data;
     uint16_t generation = 0;
-#if EGAROUCID_TT_COST_REPLACEMENT
+#ifdef EGAROUCID_TT_STORE_COST
     uint8_t cost = 0; // bit width of the node count of the search that stored the record
 #endif
     Spinlock lock; // The first lane owns the lock for all four lanes.
@@ -83,7 +87,7 @@ class Transposition_table {
         data->get_bounds(lower, upper);
         return true;
     }
-#if EGAROUCID_TT_COST_REPLACEMENT
+#ifdef EGAROUCID_TT_STORE_COST
     // EGAROUCID_TT_COST_REPLACEMENT = W (setting.hpp): an entry's replacement rank gains W per doubling of the nodes its search
     // used (256 = one depth), so entries that took many nodes to make stay longer (idea 8 of
     // reports/20261103_12_next_ideas.md)
@@ -91,7 +95,8 @@ class Transposition_table {
 #endif
     void store(const Search *search, uint32_t hash, int depth, int alpha,
                int beta, int value, int policy, bool overwrite_only, [[maybe_unused]] uint64_t nodes) {
-#if EGAROUCID_TT_COST_REPLACEMENT
+        PV_DIAGNOSTIC_READ_ONLY();
+#ifdef EGAROUCID_TT_STORE_COST
         const uint8_t cost = cost_of(nodes);
 #endif
         if (!search->can_use_tt_eval_bounds()) return;
@@ -109,7 +114,7 @@ class Transposition_table {
                     if (overwrite_only) node.data.reg_new_level(depth, search->mpc_level, alpha, beta, value, policy);
                     else node.data.reg_same_level(alpha, beta, value, policy);
                     node.generation = now;
-#if EGAROUCID_TT_COST_REPLACEMENT
+#ifdef EGAROUCID_TT_STORE_COST
                     node.cost = std::max(node.cost, cost);
 #endif
                     return;
@@ -137,7 +142,7 @@ class Transposition_table {
             if (!matching) return;
             matching->data.reg_new_level(depth, search->mpc_level, alpha, beta, value, policy);
             matching->generation = now;
-#if EGAROUCID_TT_COST_REPLACEMENT
+#ifdef EGAROUCID_TT_STORE_COST
             matching->cost = cost;
 #endif
             return;
@@ -145,14 +150,14 @@ class Transposition_table {
         if (dominated) {
             dominated->data.reg_new_level(depth, search->mpc_level, alpha, beta, value, policy);
             dominated->generation = now;
-#if EGAROUCID_TT_COST_REPLACEMENT
+#ifdef EGAROUCID_TT_STORE_COST
             dominated->cost = cost;
 #endif
         } else {
             victim->data.init();
             victim->data.reg_new_data(depth, search->mpc_level, alpha, beta, value, policy);
             victim->generation = now;
-#if EGAROUCID_TT_COST_REPLACEMENT
+#ifdef EGAROUCID_TT_STORE_COST
             victim->cost = cost;
 #endif
             victim->player.store(search->board.player, std::memory_order_relaxed);
@@ -196,7 +201,7 @@ public:
                 node.opponent.store(0, std::memory_order_relaxed);
                 node.data.init();
                 node.generation = 0;
-#if EGAROUCID_TT_COST_REPLACEMENT
+#ifdef EGAROUCID_TT_STORE_COST
                 node.cost = 0;
 #endif
             }
@@ -235,6 +240,39 @@ public:
         auto *data = find(b, *board, 0, 0, true);
         if (!data) return false;
         data->get_moves(moves);
+        return true;
+    }
+    bool get_moves_any_level_with_kind(const Board *board, uint32_t h, uint_fast8_t moves[], Tt_move_kind *kind) {
+        *kind = Tt_move_kind::UNVERIFIED;
+        auto &b = bucket(h);
+        if (!possible_hit(b, *board)) return false;
+        std::lock_guard lock(b.lanes[0].lock);
+        auto *data = find(b, *board, 0, 0, true);
+        if (!data) return false;
+        data->get_moves(moves);
+        *kind = data->get_best_move_kind();
+        return true;
+    }
+    // Ordering-only estimate: any MPC precision, but one complete record with
+    // sufficient depth. Sentinel physical extrema represent an absent bound.
+    bool get_ordering_bound_estimate(const Search *s, uint32_t h, int depth, int *value, int *cost) {
+        *cost = 0;
+        if (!s->can_use_tt_eval_bounds()) return false;
+        auto &b = bucket(h);
+        if (!possible_hit(b, s->board)) return false;
+        std::lock_guard lock(b.lanes[0].lock);
+        auto *data = find(b, s->board, depth, 0, true);
+        if (!data) return false;
+#ifdef EGAROUCID_TT_STORE_COST
+        for (int i = 0; i < lane_count; ++i) if (&b.lanes[i].data == data) *cost = b.lanes[i].cost;
+#endif
+        int l, u;
+        data->get_bounds(&l, &u);
+        if (l == u) *value = l;
+        else if (l == -SEARCH_SCORE_MAX && u == SEARCH_SCORE_MAX) return false;
+        else if (l == -SEARCH_SCORE_MAX) *value = u;
+        else if (u == SEARCH_SCORE_MAX) *value = l;
+        else *value = (l + u) / 2;
         return true;
     }
     // Disc-facing diagnostics; ordinary search probes retain fine bounds.

@@ -22,6 +22,7 @@
 
 #pragma once
 #include <string>
+#include "pv_ordering_config.hpp"
 
 // Experimental deep move ordering. Zero keeps the historical search.
 #ifndef EGAROUCID_MO_NNUE_MIN_DEPTH

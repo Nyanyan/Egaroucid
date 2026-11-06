@@ -3,6 +3,7 @@
 #pragma once
 #include "setting.hpp"
 #include "search_score.hpp"
+#include "pv_context.hpp"
 
 enum class Nnue_lazy_site { nws_leaf, other_leaf, depth0, mpc_d0, u, diagnostic, count };
 
@@ -38,9 +39,11 @@ inline Nnue_lazy_stats &nnue_lazy_stats_local() {
     return *local;
 }
 inline void nnue_lazy_count(Nnue_lazy_site site) {
+    PV_DIAGNOSTIC_READ_ONLY();
     ++nnue_lazy_stats_local().calls[static_cast<int>(site)];
 }
 inline void nnue_lazy_hist(int group, int distance, bool changed) {
+    PV_DIAGNOSTIC_READ_ONLY();
     // Ceil to discs: bucket > integer C iff distance > C * SEARCH_SCORE_SCALE.
     const int bucket = std::min(21, (distance + SEARCH_SCORE_SCALE - 1) / SEARCH_SCORE_SCALE);
     auto &stats = nnue_lazy_stats_local();

@@ -62,6 +62,9 @@ void solve_problems(std::vector<std::string> arg, Options *options, State *state
     #ifdef EGAROUCID_MO_STATS
         mo_stats_reset();
     #endif
+    #ifdef EGAROUCID_PV_STATS
+        pv_stats_reset();
+    #endif
     #ifdef EGAROUCID_NNUE_LAZY_STATS
         nnue_lazy_stats_reset();
     #endif
@@ -86,6 +89,9 @@ void solve_problems(std::vector<std::string> arg, Options *options, State *state
     std::cout << "total " << total.nodes << " nodes in " << ((double)total.time / 1000) << "s NPS " << calc_nps(total.nodes, total.time) << std::endl;
     #ifdef EGAROUCID_MO_STATS
         mo_stats_print();
+    #endif
+    #ifdef EGAROUCID_PV_STATS
+        pv_stats_print();
     #endif
     #ifdef EGAROUCID_NNUE_LAZY_STATS
         nnue_lazy_stats_print();

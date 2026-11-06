@@ -15,6 +15,7 @@
 #include "thread_pool.hpp"
 #include "spinlock.hpp"
 #include "search.hpp"
+#include "pv_context.hpp"
 #include <cstdlib>
 #include <future>
 #include <functional>
@@ -36,6 +37,7 @@ constexpr size_t TRANSPOSITION_TABLE_STACK_SIZE = hash_sizes[DEFAULT_HASH_LEVEL]
 #endif
 #endif
 constexpr int N_TRANSPOSITION_MOVES = 2;
+enum class Tt_move_kind : uint8_t { UNVERIFIED, BEST };
 constexpr double TT_REGISTER_THRESHOLD_RATE = 0.4;
 
 constexpr int TRANSPOSITION_TABLE_HAS_NODE = 100 * SEARCH_SCORE_SCALE;
@@ -70,6 +72,20 @@ class Hash_data {
         Search_score_storage upper;
         uint8_t moves[N_TRANSPOSITION_MOVES];
 
+        // importance bit 0 retains its old meaning; bit 1 describes moves[0].
+        // The payload and all move readers retain their original representation.
+        inline void register_move(int alpha, int beta, int value, int policy) {
+            if ((alpha < value || value == -SEARCH_SCORE_MAX) && is_valid_policy(policy)) {
+                const bool best = alpha < value && value < beta;
+                const bool retained = moves[0] == policy && (importance & 2);
+                importance = uint8_t(1 | ((best || retained) ? 2 : 0));
+                if (moves[0] != policy) {
+                    moves[1] = moves[0];
+                    moves[0] = uint8_t(policy);
+                }
+            } else importance |= 1;
+        }
+
     public:
 
         //Hash_data()
@@ -97,6 +113,7 @@ class Hash_data {
             @param policy               best move
         */
         inline void reg_same_level(const int alpha, const int beta, const int value, const int policy) {
+            register_move(alpha, beta, value, policy);
             if (value < beta && value < upper) {
                 upper = static_cast<Search_score_storage>(value);
                 if (alpha < value && value < lower) {
@@ -109,11 +126,6 @@ class Hash_data {
                     upper = value;
                 }
             }
-            if ((alpha < value || value == -SEARCH_SCORE_MAX) && moves[0] != policy && is_valid_policy(policy)) {
-                moves[1] = moves[0];
-                moves[0] = (uint8_t)policy;
-            }
-            importance = 1;
         }
 
         /*
@@ -130,6 +142,7 @@ class Hash_data {
             @param policy               best move
         */
         inline void reg_new_level(const int d, const uint_fast8_t ml, const int alpha, const int beta, const int value, const int policy) {
+            register_move(alpha, beta, value, policy);
             if (value < beta) {
                 upper = static_cast<Search_score_storage>(value);
             } else {
@@ -140,13 +153,8 @@ class Hash_data {
             } else {
                 lower = -SEARCH_SCORE_MAX;
             }
-            if ((alpha < value || value == -SEARCH_SCORE_MAX) && moves[0] != policy && is_valid_policy(policy)) {
-                moves[1] = moves[0];
-                moves[0] = policy;
-            }
             depth = d;
             mpc_level = ml;
-            importance = 1;
         }
 
         /*
@@ -175,13 +183,14 @@ class Hash_data {
             }
             if ((alpha < value || value == -SEARCH_SCORE_MAX) && moves[0] != policy) {
                 moves[0] = policy;
+                importance = uint8_t(1 | ((is_valid_policy(policy) && alpha < value && value < beta) ? 2 : 0));
             } else {
                 moves[0] = MOVE_UNDEFINED;
+                importance = 1;
             }
             moves[1] = MOVE_UNDEFINED;
             depth = d;
             mpc_level = ml;
-            importance = 1;
         }
 
         /*
@@ -190,7 +199,7 @@ class Hash_data {
             @return level
         */
         inline uint32_t get_level() {
-            if (importance) {
+            if (importance & 1) {
                 return get_level_common(depth, mpc_level);
             }
             return 0;
@@ -231,6 +240,10 @@ class Hash_data {
             res_moves[1] = moves[1];
         }
 
+        inline Tt_move_kind get_best_move_kind() const {
+            return (importance & 2) ? Tt_move_kind::BEST : Tt_move_kind::UNVERIFIED;
+        }
+
         /*
             @brief Get bounds
 
@@ -246,11 +259,11 @@ class Hash_data {
             @brief Reset date
         */
         inline void set_importance_zero() {
-            importance = 0;
+            importance &= 2;
         }
 
         inline uint8_t get_importance() const {
-            return importance;
+            return importance & 1;
         }
 };
 
@@ -627,6 +640,7 @@ class Transposition_table {
             @param nodes                nodes used by the search (not used by this table)
         */
         inline void reg(const Search *search, uint32_t hash, const int depth, int alpha, int beta, int value, int policy, uint64_t /*nodes*/) {
+            PV_DIAGNOSTIC_READ_ONLY();
             if (!search->can_use_tt_eval_bounds()) { return; }
 
             // This option is fixed before searches start.  When disabled, the
@@ -704,6 +718,7 @@ class Transposition_table {
 
 
         inline void reg_overwrite(const Search *search, uint32_t hash, const int depth, int alpha, int beta, int value, int policy, uint64_t /*nodes*/) {
+            PV_DIAGNOSTIC_READ_ONLY();
             if (!search->can_use_tt_eval_bounds()) { return; }
 
             const bool track_registrations = transposition_table_auto_reset_importance;
@@ -899,6 +914,38 @@ class Transposition_table {
                 }
                 ++hash;
                 node = get_node(hash);
+            }
+            return false;
+        }
+
+        inline bool get_moves_any_level_with_kind(const Board *board, uint32_t hash, uint_fast8_t moves[], Tt_move_kind *kind) {
+            *kind = Tt_move_kind::UNVERIFIED;
+            for (int i = 0; i < TRANSPOSITION_TABLE_N_LOOP; ++i) {
+                auto *node = get_node(hash + i);
+                std::lock_guard lock(node->lock);
+                if (node->board.player == board->player && node->board.opponent == board->opponent) {
+                    node->data.get_moves(moves);
+                    *kind = node->data.get_best_move_kind();
+                    return true;
+                }
+            }
+            return false;
+        }
+        inline bool get_ordering_bound_estimate(const Search *s, uint32_t hash, int depth, int *value, int *cost) {
+            *cost = 0; // The legacy (non-clustered) table does not store cost.
+            if (!s->can_use_tt_eval_bounds()) return false;
+            for (int i = 0; i < TRANSPOSITION_TABLE_N_LOOP; ++i) {
+                auto *node = get_node(hash + i);
+                std::lock_guard lock(node->lock);
+                if (node->board.player != s->board.player || node->board.opponent != s->board.opponent || node->data.get_depth() < depth) continue;
+                int l, u;
+                node->data.get_bounds(&l, &u);
+                if (l == u) *value = l;
+                else if (l == -SEARCH_SCORE_MAX && u == SEARCH_SCORE_MAX) return false;
+                else if (l == -SEARCH_SCORE_MAX) *value = u;
+                else if (u == SEARCH_SCORE_MAX) *value = l;
+                else *value = (l + u) / 2;
+                return true;
             }
             return false;
         }

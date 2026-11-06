@@ -704,11 +704,11 @@ inline void ybwc_search_young_brothers_nws(Search *search, int alpha, int *v, in
 #endif
 
 #if USE_YBWC_NEGASCOUT
-void ybwc_search_young_brothers(Search *search, int *alpha, int *beta, int *v, int *best_move, int n_available_moves, uint32_t hash_code, int depth, bool is_end_search, std::vector<Flip_value> &move_list, Search_node_type node_type, bool need_best_move, bool *searching) {
+void ybwc_search_young_brothers(Search *search, int *alpha, int *beta, int *v, int *best_move, int n_available_moves, uint32_t hash_code, int depth, bool is_end_search, std::vector<Flip_value> &move_list, Search_node_type node_type, bool need_best_move, bool *searching PV_STATS_PARENT_PARAM) {
 #if USE_SHARED_YBWC
     const Search_cancellation_context shared_parent{searching, nullptr};
     if (ybwc_search_shared(search, alpha, *beta, v, best_move, depth, is_end_search,
-        move_list.data(), static_cast<int>(move_list.size()), node_type, true, shared_parent)) return;
+        move_list.data(), static_cast<int>(move_list.size()), node_type, true, shared_parent PV_STATS_PARENT_FORWARD)) return;
 #endif
     alignas(std::atomic_ref<bool>::required_alignment) bool n_searching = true;
     const Search_cancellation_context root_cancellation{searching, nullptr};
@@ -721,12 +721,22 @@ void ybwc_search_young_brothers(Search *search, int *alpha, int *beta, int *v, i
     bool cutoff_found = false;
     int n_searched = 0;
     int n_moves_seen = 0;
+#ifdef EGAROUCID_PV_STATS
+    Pv_parallel_trace pv_trace;
+    int pv_alphas[MAX_N_BRANCHES] = {};
+#endif
     for (int move_idx = 0; move_idx < canput && search_cancellation_load(searching) && search_cancellation_load(&n_searching); ++move_idx) {
         if (move_list[move_idx].flip.flip) {
             ++n_moves_seen;
             bool move_done = false;
             const Nws_node_hint child_hint = child_nws_hint(move_list[move_idx], is_end_search);
             const bool use_endsearch_move = ybwc_use_endsearch_move(search, depth - 1, is_end_search);
+#ifdef EGAROUCID_PV_STATS
+            auto &pv_work = pv_trace.work[move_idx];
+            if (pv_parent) pv_work.pos = move_list[move_idx].flip.pos;
+            pv_alphas[move_idx] = *alpha;
+            const uint64_t pv_before = search->n_nodes;
+#endif
             ybwc_move_child(search, &move_list[move_idx].flip, use_endsearch_move);
                 int ybwc_split_state = ybwc_split_nws(search, *alpha, depth - 1, child_hint, move_list[move_idx].n_legal, is_end_search, cancellation, move_list[move_idx].flip.pos, n_available_moves - n_moves_seen, move_idx, running_count, parallel_tasks);
                 if (ybwc_split_state == YBWC_PUSHED) {
@@ -738,6 +748,12 @@ void ybwc_search_young_brothers(Search *search, int *alpha, int *beta, int *v, i
                         g = ybwc_split_state;
                         ++search->n_nodes;
                     }
+#ifdef EGAROUCID_PV_STATS
+                    if (pv_parent) {
+                        pv_work.value = g;
+                        (g > pv_alphas[move_idx] ? pv_work.high : pv_work.low) += search->n_nodes - pv_before;
+                    }
+#endif
                     if (search_cancellation_load(searching) && search_cancellation_load(&n_searching)) {
                         if (*alpha < g) {
                             if (g >= *beta) {
@@ -772,6 +788,13 @@ void ybwc_search_young_brothers(Search *search, int *alpha, int *beta, int *v, i
         while (running_count > 0 && ybwc_wait_task_with_help(parallel_tasks, search->thread_id, !is_end_search || YBWC_END_WAIT_HELP, &task_result)) {
             --running_count;
             search->n_nodes += task_result.n_nodes;
+#ifdef EGAROUCID_PV_STATS
+            if (pv_parent) {
+                auto &w = pv_trace.work[task_result.move_idx];
+                w.value = task_result.value;
+                (w.value > pv_alphas[task_result.move_idx] ? w.high : w.low) += task_result.n_nodes;
+            }
+#endif
             if (!cutoff_found && task_result.value != SEARCH_SCORE_UNDEFINED) {
                 if (*alpha < task_result.value) {
                     if (task_result.value >= *beta) {
@@ -795,11 +818,23 @@ void ybwc_search_young_brothers(Search *search, int *alpha, int *beta, int *v, i
         }
         // thread_pool.finish_idling();
     }
+#ifdef EGAROUCID_PV_STATS
+    if (pv_parent) pv_parent->parallel(pv_trace);
+#endif
     if (!cutoff_found && research_idxes.size() && *alpha < *beta && *searching) {
         for (const int &research_idx: research_idxes) {
+#ifdef EGAROUCID_PV_STATS
+            if (pv_parent) pv_parent->before();
+#endif
             search->move(&move_list[research_idx].flip);
                 g = -nega_scout_node(search, -(*beta), -(*alpha), depth - 1, false, move_list[research_idx].n_legal, is_end_search, search_child_node_type(node_type), searching);
             search->undo(&move_list[research_idx].flip);
+#ifdef EGAROUCID_PV_STATS
+            if (pv_parent) {
+                pv_parent->after(3, g, *alpha);
+                pv_parent->child(move_list[research_idx].flip.pos, g);
+            }
+#endif
             move_list[research_idx].flip.flip = 0;
             ++n_searched;
             if (*searching) {
@@ -816,7 +851,7 @@ void ybwc_search_young_brothers(Search *search, int *alpha, int *beta, int *v, i
             }
         }
         if (*alpha < *beta && *searching) {
-            ybwc_search_young_brothers(search, alpha, beta, v, best_move, n_moves_seen - n_searched, hash_code, depth, is_end_search, move_list, node_type, need_best_move, searching);
+            ybwc_search_young_brothers(search, alpha, beta, v, best_move, n_moves_seen - n_searched, hash_code, depth, is_end_search, move_list, node_type, need_best_move, searching PV_STATS_PARENT_FORWARD);
         }
     }
 }
@@ -826,10 +861,10 @@ void ybwc_search_young_brothers(Search *search, int *alpha, int *beta, int *v, i
 
 // The parent chain must reach the root flag: a PV re-search below a helper
 // otherwise keeps running after the root search has been stopped.
-void ybwc_search_young_brothers(Search *search, int *alpha, int *beta, int *v, int *best_move, int n_available_moves, uint32_t hash_code, int depth, bool is_end_search, Flip_value move_list[], int canput, Search_node_type node_type, bool need_best_move, const Search_cancellation_context &parent_cancellation) {
+void ybwc_search_young_brothers(Search *search, int *alpha, int *beta, int *v, int *best_move, int n_available_moves, uint32_t hash_code, int depth, bool is_end_search, Flip_value move_list[], int canput, Search_node_type node_type, bool need_best_move, const Search_cancellation_context &parent_cancellation PV_STATS_PARENT_PARAM) {
 #if USE_SHARED_YBWC
     if (ybwc_search_shared(search, alpha, *beta, v, best_move, depth, is_end_search,
-        move_list, canput, node_type, true, parent_cancellation)) return;
+        move_list, canput, node_type, true, parent_cancellation PV_STATS_PARENT_FORWARD)) return;
 #endif
     alignas(std::atomic_ref<bool>::required_alignment) bool n_searching = true;
     const Search_cancellation_context cancellation{&n_searching, &parent_cancellation};
@@ -840,12 +875,22 @@ void ybwc_search_young_brothers(Search *search, int *alpha, int *beta, int *v, i
     bool cutoff_found = false;
     int n_searched = 0;
     int n_moves_seen = 0;
+#ifdef EGAROUCID_PV_STATS
+    Pv_parallel_trace pv_trace;
+    int pv_alphas[MAX_N_BRANCHES] = {};
+#endif
     for (int move_idx = 0; move_idx < canput && is_searching(parent_cancellation) && search_cancellation_load(&n_searching); ++move_idx) {
         if (move_list[move_idx].flip.flip) {
             ++n_moves_seen;
             bool move_done = false;
             const Nws_node_hint child_hint = child_nws_hint(move_list[move_idx], is_end_search);
             const bool use_endsearch_move = ybwc_use_endsearch_move(search, depth - 1, is_end_search);
+#ifdef EGAROUCID_PV_STATS
+            auto &pv_work = pv_trace.work[move_idx];
+            if (pv_parent) pv_work.pos = move_list[move_idx].flip.pos;
+            pv_alphas[move_idx] = *alpha;
+            const uint64_t pv_before = search->n_nodes;
+#endif
             ybwc_move_child(search, &move_list[move_idx].flip, use_endsearch_move);
                 int ybwc_split_state = ybwc_split_nws(search, *alpha, depth - 1, child_hint, move_list[move_idx].n_legal, is_end_search, cancellation, move_list[move_idx].flip.pos, n_available_moves - n_moves_seen, move_idx, running_count, parallel_tasks);
                 if (ybwc_split_state == YBWC_PUSHED) {
@@ -857,6 +902,12 @@ void ybwc_search_young_brothers(Search *search, int *alpha, int *beta, int *v, i
                         g = ybwc_split_state;
                         ++search->n_nodes;
                     }
+#ifdef EGAROUCID_PV_STATS
+                    if (pv_parent) {
+                        pv_work.value = g;
+                        (g > pv_alphas[move_idx] ? pv_work.high : pv_work.low) += search->n_nodes - pv_before;
+                    }
+#endif
                     if (is_searching(parent_cancellation) && search_cancellation_load(&n_searching)) {
                         if (*alpha < g) {
                             if (g >= *beta) {
@@ -891,6 +942,13 @@ void ybwc_search_young_brothers(Search *search, int *alpha, int *beta, int *v, i
         while (running_count > 0 && ybwc_wait_task_with_help(parallel_tasks, search->thread_id, !is_end_search || YBWC_END_WAIT_HELP, &task_result)) {
             --running_count;
             search->n_nodes += task_result.n_nodes;
+#ifdef EGAROUCID_PV_STATS
+            if (pv_parent) {
+                auto &w = pv_trace.work[task_result.move_idx];
+                w.value = task_result.value;
+                (w.value > pv_alphas[task_result.move_idx] ? w.high : w.low) += task_result.n_nodes;
+            }
+#endif
             if (!cutoff_found && task_result.value != SEARCH_SCORE_UNDEFINED) {
                 if (*alpha < task_result.value) {
                     if (task_result.value >= *beta) {
@@ -914,11 +972,23 @@ void ybwc_search_young_brothers(Search *search, int *alpha, int *beta, int *v, i
         }
         // thread_pool.finish_idling();
     }
+#ifdef EGAROUCID_PV_STATS
+    if (pv_parent) pv_parent->parallel(pv_trace);
+#endif
     if (!cutoff_found && research_idxes.size() && *alpha < *beta && is_searching(parent_cancellation)) {
         for (const int &research_idx: research_idxes) {
+#ifdef EGAROUCID_PV_STATS
+            if (pv_parent) pv_parent->before();
+#endif
             search->move(&move_list[research_idx].flip);
                 g = -nega_scout_node(search, -(*beta), -(*alpha), depth - 1, false, move_list[research_idx].n_legal, is_end_search, search_child_node_type(node_type), parent_cancellation);
             search->undo(&move_list[research_idx].flip);
+#ifdef EGAROUCID_PV_STATS
+            if (pv_parent) {
+                pv_parent->after(3, g, *alpha);
+                pv_parent->child(move_list[research_idx].flip.pos, g);
+            }
+#endif
             move_list[research_idx].flip.flip = 0;
             ++n_searched;
             if (is_searching(parent_cancellation)) {
@@ -935,13 +1005,13 @@ void ybwc_search_young_brothers(Search *search, int *alpha, int *beta, int *v, i
             }
         }
         if (*alpha < *beta && is_searching(parent_cancellation)) {
-            ybwc_search_young_brothers(search, alpha, beta, v, best_move, n_moves_seen - n_searched, hash_code, depth, is_end_search, move_list, canput, node_type, need_best_move, parent_cancellation);
+            ybwc_search_young_brothers(search, alpha, beta, v, best_move, n_moves_seen - n_searched, hash_code, depth, is_end_search, move_list, canput, node_type, need_best_move, parent_cancellation PV_STATS_PARENT_FORWARD);
         }
     }
 }
 
-void ybwc_search_young_brothers(Search *search, int *alpha, int *beta, int *v, int *best_move, int n_available_moves, uint32_t hash_code, int depth, bool is_end_search, Flip_value move_list[], int canput, Search_node_type node_type, bool need_best_move, bool *searching) {
+void ybwc_search_young_brothers(Search *search, int *alpha, int *beta, int *v, int *best_move, int n_available_moves, uint32_t hash_code, int depth, bool is_end_search, Flip_value move_list[], int canput, Search_node_type node_type, bool need_best_move, bool *searching PV_STATS_PARENT_PARAM) {
     const Search_cancellation_context root_cancellation{searching, nullptr};
-    ybwc_search_young_brothers(search, alpha, beta, v, best_move, n_available_moves, hash_code, depth, is_end_search, move_list, canput, node_type, need_best_move, root_cancellation);
+    ybwc_search_young_brothers(search, alpha, beta, v, best_move, n_available_moves, hash_code, depth, is_end_search, move_list, canput, node_type, need_best_move, root_cancellation PV_STATS_PARENT_FORWARD);
 }
 #endif

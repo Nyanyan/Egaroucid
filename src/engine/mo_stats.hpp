@@ -1,6 +1,7 @@
 // Optional observational move-ordering diagnostics. No production state is changed.
 #pragma once
 #include "setting.hpp"
+#include "pv_context.hpp"
 #ifdef EGAROUCID_MO_STATS
 #include <memory>
 #include <mutex>
@@ -161,6 +162,9 @@ class Mo_stats_frame {
     }
 public:
     Mo_stats_frame(Search *s, int depth, int k, int beta_, bool discs = false) : search(s), kind(k), beta(beta_), undefined(discs ? SCORE_UNDEFINED : SEARCH_SCORE_UNDEFINED), depth(depth) {
+#ifdef EGAROUCID_PV_STATS
+        if (pv_diagnostic_active) return;
+#endif
         if (depth >= 6 && kind >= 0) {
             const int band = depth < 8 ? 0 : depth < 12 ? 1 : depth < 16 ? 2 : 3;
             cell = &mo_stats_local().cell[kind][band];
