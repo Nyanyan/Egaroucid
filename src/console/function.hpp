@@ -75,6 +75,9 @@ void solve_problems(std::vector<std::string> arg, Options *options, State *state
         ybwc_idle_profile_reset();
         const uint64_t idle_profile_start = tim();
     #endif
+    #ifdef EGAROUCID_PV_FEATURES
+        pv_features_begin();
+    #endif
     while (std::getline(ifs, line)) {
         transposition_table.init();
         setboard(&board, options, state, line);
@@ -82,6 +85,9 @@ void solve_problems(std::vector<std::string> arg, Options *options, State *state
             start_thread_monitor();
         #endif
         Search_result res = go_noprint(&board, options, state);
+        #ifdef EGAROUCID_PV_FEATURES
+            pv_features_flush();
+        #endif
         print_search_result_body(res, options, state);
         total.nodes += res.nodes;
         total.time += res.time;

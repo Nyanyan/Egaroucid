@@ -254,7 +254,7 @@ static int vectorcall last3(Search *search, __m128i OP, int alpha, int beta, uin
         1 - 1 - 0 - 0 > need to sort
         1 - 1 - 1 - 1
 */
-int last4(Search *search, int alpha, int beta) {
+int last4(Search *search, int alpha, int beta PV_LAST4_PARAM) {
     __m128i flipped;
     uint64_t opponent;
     __m128i OP = _mm_loadu_si128((__m128i*) & search->board);
@@ -305,7 +305,9 @@ int last4(Search *search, int alpha, int beta) {
         opponent = _mm_extract_epi64(OP, 1);
         if (bit_around[p0] & opponent) {
             if (!TESTZ_FLIP(flipped = Flip::calc_flip(OP, p0))) {
+                PV_LAST4_START();
                 v = last3(search, board_flip_next(OP, p0, flipped), alpha, beta, p1, p2, p3);
+                PV_LAST4_CHILD(p0, v);
                 if (alpha >= v) {
                     return v * pol;
                 }
@@ -318,7 +320,9 @@ int last4(Search *search, int alpha, int beta) {
         int g;
         if (bit_around[p1] & opponent) {
             if (!TESTZ_FLIP(flipped = Flip::calc_flip(OP, p1))) {
+                PV_LAST4_START();
                 g = last3(search, board_flip_next(OP, p1, flipped), alpha, beta, p0, p2, p3);
+                PV_LAST4_CHILD(p1, g);
                 if (alpha >= g) {
                     return g * pol;
                 }
@@ -333,7 +337,9 @@ int last4(Search *search, int alpha, int beta) {
  
         if (bit_around[p2] & opponent) {
             if (!TESTZ_FLIP(flipped = Flip::calc_flip(OP, p2))) {
+                PV_LAST4_START();
                 g = last3(search, board_flip_next(OP, p2, flipped), alpha, beta, p0, p1, p3);
+                PV_LAST4_CHILD(p2, g);
                 if (alpha >= g) {
                     return g * pol;
                 }
@@ -348,7 +354,9 @@ int last4(Search *search, int alpha, int beta) {
  
         if (bit_around[p3] & opponent) {
             if (!TESTZ_FLIP(flipped = Flip::calc_flip(OP, p3))) {
+                PV_LAST4_START();
                 g = last3(search, board_flip_next(OP, p3, flipped), alpha, beta, p0, p1, p2);
+                PV_LAST4_CHILD(p3, g);
                 if (v > g) {
                     v = g;
                 }

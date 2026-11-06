@@ -8,7 +8,7 @@
 #include <bit>
 #include "large_pages.hpp"
 
-#if EGAROUCID_TT_COST_REPLACEMENT || defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_MO_ENABLED)
+#if EGAROUCID_TT_COST_REPLACEMENT || defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES) || defined(EGAROUCID_PV_MO_SCORED) || defined(EGAROUCID_PV_MO_ENABLED)
 #define EGAROUCID_TT_STORE_COST
 #endif
 
@@ -252,6 +252,30 @@ public:
         data->get_moves(moves);
         *kind = data->get_best_move_kind();
         return true;
+    }
+    bool get_move_tuple(const Board *board, uint32_t h, Tt_move_tuple *t) {
+        *t = {};
+        auto &b = bucket(h);
+        if (!possible_hit(b, *board)) return false;
+        std::lock_guard lock(b.lanes[0].lock);
+        auto *data = find(b, *board, 0, 0, true);
+        if (!data) return false;
+        data->get_move_tuple(t); return true;
+    }
+    Tt_feature_record get_feature_record(const Search *s, uint32_t h) {
+        Tt_feature_record r;
+        if (!s->can_use_tt_eval_bounds()) return r;
+        auto &b = bucket(h);
+        if (!possible_hit(b, s->board)) return r;
+        std::lock_guard lock(b.lanes[0].lock);
+        auto *data = find(b, s->board, 0, 0, s->can_use_tt_nonexact_bounds());
+        if (!data) return r;
+        r.valid = true; data->get_bounds(&r.lower, &r.upper);
+        r.depth = data->get_depth(); r.mpc = data->get_mpc_level();
+#ifdef EGAROUCID_TT_STORE_COST
+        for (int i = 0; i < lane_count; ++i) if (&b.lanes[i].data == data) r.cost = b.lanes[i].cost;
+#endif
+        return r;
     }
     // Ordering-only estimate: any MPC precision, but one complete record with
     // sufficient depth. Sentinel physical extrema represent an absent bound.

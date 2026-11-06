@@ -108,7 +108,7 @@ inline void pv_stats_print() {
     std::cerr << "pv_stats end\n";
 }
 
-class Pv_stats_frame {
+class Pv_legacy_stats_frame {
     Search *search;
     Pv_stats_cell *cell = nullptr;
     int alpha, beta, depth, ordering_alpha, ordering_beta;
@@ -202,7 +202,7 @@ class Pv_stats_frame {
         }
     }
 public:
-    Pv_stats_frame(Search *s, int d, bool e, int a, int b, bool root, bool enabled = true)
+    Pv_legacy_stats_frame(Search *s, int d, bool e, int a, int b, bool root, bool enabled = true)
         : search(s), alpha(a), beta(b), depth(d), ordering_alpha(a), ordering_beta(b), end(e) {
         if (!enabled || pv_diagnostic_active || depth < 2 || beta <= alpha + 1) return;
         const int band = depth < 6 ? 0 : depth < 8 ? 1 : depth < 12 ? 2 : depth < 16 ? 3 : depth < 24 ? 4 : 5;
@@ -278,6 +278,93 @@ public:
         return value;
     }
 };
+#endif // EGAROUCID_PV_STATS
+#include "pv_feature_log.hpp"
+#if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES) || defined(EGAROUCID_PV_MO_SCORED)
+class Pv_stats_frame {
+#ifdef EGAROUCID_PV_STATS
+    Pv_legacy_stats_frame legacy;
+#endif
+#if defined(EGAROUCID_PV_FEATURES) || defined(EGAROUCID_PV_MO_SCORED)
+    Pv_feature_frame features;
+#endif
+public:
+    Pv_stats_frame(Search *s,int d,bool e,int a,int b,bool r,bool on)
+#ifdef EGAROUCID_PV_STATS
+      : legacy(s,d,e,a,b,r,on)
+#if defined(EGAROUCID_PV_FEATURES) || defined(EGAROUCID_PV_MO_SCORED)
+      , features(s,d,e,a,b,r,on)
+#endif
+#else
+      : features(s,d,e,a,b,r,on)
+#endif
+    {}
+    void prepare(const Flip_value *l,int n,const uint_fast8_t *m,Tt_move_kind k) {
+#ifdef EGAROUCID_PV_STATS
+        legacy.prepare(l,n,m,k);
+#endif
+#if defined(EGAROUCID_PV_FEATURES) || defined(EGAROUCID_PV_MO_SCORED)
+        features.prepare(l,n,m,k);
+#endif
+    }
+    void ordering_window(int a,int b) {
+#ifdef EGAROUCID_PV_STATS
+        legacy.ordering_window(a,b);
+#endif
+#if defined(EGAROUCID_PV_FEATURES) || defined(EGAROUCID_PV_MO_SCORED)
+        features.ordering_window(a,b);
+#endif
+    }
+    void before() {
+#ifdef EGAROUCID_PV_STATS
+        legacy.before();
+#endif
+#if defined(EGAROUCID_PV_FEATURES) || defined(EGAROUCID_PV_MO_SCORED)
+        features.before();
+#endif
+    }
+    void after(int c,int v,int a) {
+#ifdef EGAROUCID_PV_STATS
+        legacy.after(c,v,a);
+#endif
+#if defined(EGAROUCID_PV_FEATURES) || defined(EGAROUCID_PV_MO_SCORED)
+        features.after(c,v,a);
+#endif
+    }
+    void child(int p,int v) {
+#ifdef EGAROUCID_PV_STATS
+        legacy.child(p,v);
+#endif
+#if defined(EGAROUCID_PV_FEATURES) || defined(EGAROUCID_PV_MO_SCORED)
+        features.child(p,v);
+#endif
+    }
+    void parallel(const Pv_parallel_trace &t) {
+#ifdef EGAROUCID_PV_STATS
+        legacy.parallel(t);
+#endif
+#if defined(EGAROUCID_PV_FEATURES) || defined(EGAROUCID_PV_MO_SCORED)
+        features.parallel(t);
+#endif
+    }
+    int result(int v,int m = MOVE_UNDEFINED) {
+#ifdef EGAROUCID_PV_STATS
+        legacy.result(v,m);
+#endif
+#if defined(EGAROUCID_PV_FEATURES) || defined(EGAROUCID_PV_MO_SCORED)
+        features.result(v,m);
+#endif
+        return v;
+    }
+    void score(Flip_value *l,int n) {
+#if defined(EGAROUCID_PV_MO_SCORED)
+        features.score(l,n);
+#endif
+    }
+#ifdef EGAROUCID_PV_FEATURES
+    void kernel(const Pv_last4_trace &trace) { features.kernel(trace); }
+#endif
+};
 #define PV_STATS_FRAME(s,d,e,a,b,r,on) Pv_stats_frame pv_frame(s,d,e,a,b,r,on)
 #define PV_STATS_PREPARE(l,n,m,k) pv_frame.prepare(l,n,m,k)
 #define PV_STATS_ORDERING_WINDOW(a,b) pv_frame.ordering_window(a,b)
@@ -286,6 +373,7 @@ public:
 #define PV_STATS_CHILD(p,v) pv_frame.child(p,v)
 #define PV_STATS_RESULT(v) pv_frame.result(v)
 #define PV_STATS_FINAL(v,m) pv_frame.result(v,m)
+#define PV_STATS_SCORE(l,n) pv_frame.score(l,n)
 #define PV_STATS_PARENT_ARG , &pv_frame
 #define PV_STATS_PARENT_PARAM , Pv_stats_frame *pv_parent = nullptr
 #define PV_STATS_PARENT_FORWARD , pv_parent
@@ -298,6 +386,7 @@ public:
 #define PV_STATS_CHILD(p,v)
 #define PV_STATS_RESULT(v) (v)
 #define PV_STATS_FINAL(v,m) (v)
+#define PV_STATS_SCORE(l,n)
 #define PV_STATS_PARENT_ARG
 #define PV_STATS_PARENT_PARAM
 #define PV_STATS_PARENT_FORWARD

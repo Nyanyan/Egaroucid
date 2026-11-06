@@ -247,7 +247,7 @@ static int last3(Search *search, int alpha, int beta, uint_fast8_t p0, uint_fast
         1 - 1 - 0 - 0 > need to sort
         1 - 1 - 1 - 1
 */
-int last4(Search *search, int alpha, int beta) {
+int last4(Search *search, int alpha, int beta PV_LAST4_PARAM) {
     uint64_t empties = ~(search->board.player | search->board.opponent);
     uint_fast8_t p0, p1, p2, p3;
 
@@ -297,7 +297,9 @@ int last4(Search *search, int alpha, int beta) {
 #endif
         if ((bit_around[p0] & board4.opponent) && calc_flip(&flip, &board4, p0)) {
             board4.move_copy(&flip, &board3);
+            PV_LAST4_START();
             v = last3(search, alpha, beta, p1, p2, p3, board3);
+            PV_LAST4_CHILD(p0, v);
             if (alpha >= v) {
                 return v * pol;
             }
@@ -309,7 +311,9 @@ int last4(Search *search, int alpha, int beta) {
         int g;
         if ((bit_around[p1] & board4.opponent) && calc_flip(&flip, &board4, p1)) {
             board4.move_copy(&flip, &board3);
+            PV_LAST4_START();
             g = last3(search, alpha, beta, p0, p2, p3, board3);
+            PV_LAST4_CHILD(p1, g);
             if (alpha >= g) {
                 return g * pol;
             }
@@ -323,7 +327,9 @@ int last4(Search *search, int alpha, int beta) {
 
         if ((bit_around[p2] & board4.opponent) && calc_flip(&flip, &board4, p2)) {
             board4.move_copy(&flip, &board3);
+            PV_LAST4_START();
             g = last3(search, alpha, beta, p0, p1, p3, board3);
+            PV_LAST4_CHILD(p2, g);
             if (alpha >= g) {
                 return g * pol;
             }
@@ -337,7 +343,9 @@ int last4(Search *search, int alpha, int beta) {
 
         if ((bit_around[p3] & board4.opponent) && calc_flip(&flip, &board4, p3)) {
             board4.move_copy(&flip, &board3);
+            PV_LAST4_START();
             g = last3(search, alpha, beta, p0, p1, p2, board3);
+            PV_LAST4_CHILD(p3, g);
             if (v > g) {
                 v = g;
             }

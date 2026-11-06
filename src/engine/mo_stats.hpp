@@ -162,7 +162,7 @@ class Mo_stats_frame {
     }
 public:
     Mo_stats_frame(Search *s, int depth, int k, int beta_, bool discs = false) : search(s), kind(k), beta(beta_), undefined(discs ? SCORE_UNDEFINED : SEARCH_SCORE_UNDEFINED), depth(depth) {
-#ifdef EGAROUCID_PV_STATS
+#if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES) || defined(EGAROUCID_PV_MO_SCORED)
         if (pv_diagnostic_active) return;
 #endif
         if (depth >= 6 && kind >= 0) {

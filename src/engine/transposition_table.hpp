@@ -38,6 +38,16 @@ constexpr size_t TRANSPOSITION_TABLE_STACK_SIZE = hash_sizes[DEFAULT_HASH_LEVEL]
 #endif
 constexpr int N_TRANSPOSITION_MOVES = 2;
 enum class Tt_move_kind : uint8_t { UNVERIFIED, BEST };
+struct Tt_move_tuple {
+    uint_fast8_t moves[2] = {MOVE_UNDEFINED, MOVE_UNDEFINED};
+    Tt_move_kind kind = Tt_move_kind::UNVERIFIED;
+    int move_depth = -1, move_mpc = -1, entry_depth = -1, entry_mpc = -1;
+};
+struct Tt_feature_record {
+    bool valid = false;
+    int lower = -SEARCH_SCORE_MAX, upper = SEARCH_SCORE_MAX;
+    int depth = -1, mpc = -1, cost = 0;
+};
 constexpr double TT_REGISTER_THRESHOLD_RATE = 0.4;
 
 constexpr int TRANSPOSITION_TABLE_HAS_NODE = 100 * SEARCH_SCORE_SCALE;
@@ -71,13 +81,17 @@ class Hash_data {
         Search_score_storage lower;
         Search_score_storage upper;
         uint8_t moves[N_TRANSPOSITION_MOVES];
+        uint8_t move_depth, move_mpc; // 255 denotes unknown
 
         // importance bit 0 retains its old meaning; bit 1 describes moves[0].
         // The payload and all move readers retain their original representation.
-        inline void register_move(int alpha, int beta, int value, int policy) {
+        inline void register_move(int alpha, int beta, int value, int policy, int d, int ml) {
             if ((alpha < value || value == -SEARCH_SCORE_MAX) && is_valid_policy(policy)) {
                 const bool best = alpha < value && value < beta;
-                const bool retained = moves[0] == policy && (importance & 2);
+                // Equal evidence merges BEST. Otherwise (including incomparable
+                // deeper/selective evidence) the newest registration wins.
+                const bool retained = moves[0] == policy && move_depth == d && move_mpc == ml && (importance & 2);
+                move_depth = uint8_t(d); move_mpc = uint8_t(ml);
                 importance = uint8_t(1 | ((best || retained) ? 2 : 0));
                 if (moves[0] != policy) {
                     moves[1] = moves[0];
@@ -102,6 +116,7 @@ class Hash_data {
             mpc_level = 0;
             depth = 0;
             importance = 0;
+            move_depth = move_mpc = 255;
         }
 
         /*
@@ -113,7 +128,7 @@ class Hash_data {
             @param policy               best move
         */
         inline void reg_same_level(const int alpha, const int beta, const int value, const int policy) {
-            register_move(alpha, beta, value, policy);
+            register_move(alpha, beta, value, policy, depth, mpc_level);
             if (value < beta && value < upper) {
                 upper = static_cast<Search_score_storage>(value);
                 if (alpha < value && value < lower) {
@@ -142,7 +157,7 @@ class Hash_data {
             @param policy               best move
         */
         inline void reg_new_level(const int d, const uint_fast8_t ml, const int alpha, const int beta, const int value, const int policy) {
-            register_move(alpha, beta, value, policy);
+            register_move(alpha, beta, value, policy, d, ml);
             if (value < beta) {
                 upper = static_cast<Search_score_storage>(value);
             } else {
@@ -189,6 +204,8 @@ class Hash_data {
                 importance = 1;
             }
             moves[1] = MOVE_UNDEFINED;
+            move_depth = is_valid_policy(moves[0]) ? uint8_t(d) : 255;
+            move_mpc = is_valid_policy(moves[0]) ? uint8_t(ml) : 255;
             depth = d;
             mpc_level = ml;
         }
@@ -240,6 +257,13 @@ class Hash_data {
             res_moves[1] = moves[1];
         }
 
+        inline void get_move_tuple(Tt_move_tuple *t) const {
+            t->moves[0] = moves[0]; t->moves[1] = moves[1];
+            t->kind = get_best_move_kind();
+            t->move_depth = move_depth == 255 ? -1 : move_depth;
+            t->move_mpc = move_mpc == 255 ? -1 : move_mpc;
+            t->entry_depth = depth; t->entry_mpc = mpc_level;
+        }
         inline Tt_move_kind get_best_move_kind() const {
             return (importance & 2) ? Tt_move_kind::BEST : Tt_move_kind::UNVERIFIED;
         }
@@ -930,6 +954,30 @@ class Transposition_table {
                 }
             }
             return false;
+        }
+        bool get_move_tuple(const Board *board, uint32_t hash, Tt_move_tuple *t) {
+            *t = {};
+            for (int i = 0; i < TRANSPOSITION_TABLE_N_LOOP; ++i) {
+                auto *node = get_node(hash + i);
+                std::lock_guard lock(node->lock);
+                if (node->board.player == board->player && node->board.opponent == board->opponent) {
+                    node->data.get_move_tuple(t); return true;
+                }
+            }
+            return false;
+        }
+        Tt_feature_record get_feature_record(const Search *s, uint32_t hash) {
+            Tt_feature_record r;
+            if (!s->can_use_tt_eval_bounds()) return r;
+            for (int i = 0; i < TRANSPOSITION_TABLE_N_LOOP; ++i) {
+                auto *node = get_node(hash + i);
+                std::lock_guard lock(node->lock);
+                if (node->board.player != s->board.player || node->board.opponent != s->board.opponent) continue;
+                if (!s->can_use_tt_nonexact_bounds() && node->data.get_window_width()) continue;
+                r.valid = true; node->data.get_bounds(&r.lower, &r.upper);
+                r.depth = node->data.get_depth(); r.mpc = node->data.get_mpc_level(); return r;
+            }
+            return r;
         }
         inline bool get_ordering_bound_estimate(const Search *s, uint32_t hash, int depth, int *value, int *cost) {
             *cost = 0; // The legacy (non-clustered) table does not store cost.

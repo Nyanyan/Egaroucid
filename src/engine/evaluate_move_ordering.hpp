@@ -238,7 +238,7 @@ inline bool search_uses_separate_ordering_evaluation(const Search *search) {
 }
 
 inline int mid_evaluate_for_ordering(Search *search) {
-#if EGAROUCID_PV_MO_SHALLOW || defined(EGAROUCID_PV_STATS)
+#if EGAROUCID_PV_MO_SHALLOW || defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES) || defined(EGAROUCID_PV_MO_SCORED)
     // A PV ordering probe can run past the last empty. Pattern phases cover
     // 4..63 discs only; a full board has a terminal value, not a static value.
     if (pv_auxiliary_active && search->n_discs == HW2) return search_score_from_disc(end_evaluate(&search->board));
@@ -319,7 +319,7 @@ inline bool search_uses_separate_shallow_evaluation(const Search *search) {
 }
 
 inline int mid_evaluate_for_search(Search *search, Nnue_lazy_site site = Nnue_lazy_site::other_leaf) {
-#if EGAROUCID_PV_MO_SHALLOW || defined(EGAROUCID_PV_STATS)
+#if EGAROUCID_PV_MO_SHALLOW || defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES) || defined(EGAROUCID_PV_MO_SCORED)
     if (pv_auxiliary_active && search->n_discs == HW2) return search_score_from_disc(end_evaluate(&search->board));
 #endif
 #if USE_SEPARATE_MID_MOVE_ORDERING_EVALUATION && !defined(USE_NNUE_EVALUATION)
@@ -344,7 +344,7 @@ inline int mid_evaluate_for_search(Search *search, Nnue_lazy_site site = Nnue_la
 // than C discs from alpha, so the network runs only near the window (not exact: the network may
 // disagree with the pattern evaluation by more than C).
 inline int mid_evaluate_for_search_nws_leaf(Search *search, int alpha) {
-#if EGAROUCID_PV_MO_SHALLOW || defined(EGAROUCID_PV_STATS)
+#if EGAROUCID_PV_MO_SHALLOW || defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES) || defined(EGAROUCID_PV_MO_SCORED)
     if (pv_auxiliary_active && search->n_discs == HW2) return -search_score_from_disc(end_evaluate(&search->board));
 #endif
 #if defined(EGAROUCID_NNUE) && (defined(EGAROUCID_NNUE_LAZY) || defined(EGAROUCID_NNUE_LAZY_LEAF_ALWAYS) || defined(EGAROUCID_NNUE_LAZY_STATS))

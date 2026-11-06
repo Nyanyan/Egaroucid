@@ -721,7 +721,7 @@ void ybwc_search_young_brothers(Search *search, int *alpha, int *beta, int *v, i
     bool cutoff_found = false;
     int n_searched = 0;
     int n_moves_seen = 0;
-#ifdef EGAROUCID_PV_STATS
+#if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES)
     Pv_parallel_trace pv_trace;
     int pv_alphas[MAX_N_BRANCHES] = {};
 #endif
@@ -731,7 +731,7 @@ void ybwc_search_young_brothers(Search *search, int *alpha, int *beta, int *v, i
             bool move_done = false;
             const Nws_node_hint child_hint = child_nws_hint(move_list[move_idx], is_end_search);
             const bool use_endsearch_move = ybwc_use_endsearch_move(search, depth - 1, is_end_search);
-#ifdef EGAROUCID_PV_STATS
+#if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES)
             auto &pv_work = pv_trace.work[move_idx];
             if (pv_parent) pv_work.pos = move_list[move_idx].flip.pos;
             pv_alphas[move_idx] = *alpha;
@@ -748,7 +748,7 @@ void ybwc_search_young_brothers(Search *search, int *alpha, int *beta, int *v, i
                         g = ybwc_split_state;
                         ++search->n_nodes;
                     }
-#ifdef EGAROUCID_PV_STATS
+#if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES)
                     if (pv_parent) {
                         pv_work.value = g;
                         (g > pv_alphas[move_idx] ? pv_work.high : pv_work.low) += search->n_nodes - pv_before;
@@ -788,7 +788,7 @@ void ybwc_search_young_brothers(Search *search, int *alpha, int *beta, int *v, i
         while (running_count > 0 && ybwc_wait_task_with_help(parallel_tasks, search->thread_id, !is_end_search || YBWC_END_WAIT_HELP, &task_result)) {
             --running_count;
             search->n_nodes += task_result.n_nodes;
-#ifdef EGAROUCID_PV_STATS
+#if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES)
             if (pv_parent) {
                 auto &w = pv_trace.work[task_result.move_idx];
                 w.value = task_result.value;
@@ -818,18 +818,18 @@ void ybwc_search_young_brothers(Search *search, int *alpha, int *beta, int *v, i
         }
         // thread_pool.finish_idling();
     }
-#ifdef EGAROUCID_PV_STATS
+#if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES)
     if (pv_parent) pv_parent->parallel(pv_trace);
 #endif
     if (!cutoff_found && research_idxes.size() && *alpha < *beta && *searching) {
         for (const int &research_idx: research_idxes) {
-#ifdef EGAROUCID_PV_STATS
+#if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES)
             if (pv_parent) pv_parent->before();
 #endif
             search->move(&move_list[research_idx].flip);
                 g = -nega_scout_node(search, -(*beta), -(*alpha), depth - 1, false, move_list[research_idx].n_legal, is_end_search, search_child_node_type(node_type), searching);
             search->undo(&move_list[research_idx].flip);
-#ifdef EGAROUCID_PV_STATS
+#if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES)
             if (pv_parent) {
                 pv_parent->after(3, g, *alpha);
                 pv_parent->child(move_list[research_idx].flip.pos, g);
@@ -875,7 +875,7 @@ void ybwc_search_young_brothers(Search *search, int *alpha, int *beta, int *v, i
     bool cutoff_found = false;
     int n_searched = 0;
     int n_moves_seen = 0;
-#ifdef EGAROUCID_PV_STATS
+#if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES)
     Pv_parallel_trace pv_trace;
     int pv_alphas[MAX_N_BRANCHES] = {};
 #endif
@@ -885,7 +885,7 @@ void ybwc_search_young_brothers(Search *search, int *alpha, int *beta, int *v, i
             bool move_done = false;
             const Nws_node_hint child_hint = child_nws_hint(move_list[move_idx], is_end_search);
             const bool use_endsearch_move = ybwc_use_endsearch_move(search, depth - 1, is_end_search);
-#ifdef EGAROUCID_PV_STATS
+#if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES)
             auto &pv_work = pv_trace.work[move_idx];
             if (pv_parent) pv_work.pos = move_list[move_idx].flip.pos;
             pv_alphas[move_idx] = *alpha;
@@ -902,7 +902,7 @@ void ybwc_search_young_brothers(Search *search, int *alpha, int *beta, int *v, i
                         g = ybwc_split_state;
                         ++search->n_nodes;
                     }
-#ifdef EGAROUCID_PV_STATS
+#if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES)
                     if (pv_parent) {
                         pv_work.value = g;
                         (g > pv_alphas[move_idx] ? pv_work.high : pv_work.low) += search->n_nodes - pv_before;
@@ -942,7 +942,7 @@ void ybwc_search_young_brothers(Search *search, int *alpha, int *beta, int *v, i
         while (running_count > 0 && ybwc_wait_task_with_help(parallel_tasks, search->thread_id, !is_end_search || YBWC_END_WAIT_HELP, &task_result)) {
             --running_count;
             search->n_nodes += task_result.n_nodes;
-#ifdef EGAROUCID_PV_STATS
+#if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES)
             if (pv_parent) {
                 auto &w = pv_trace.work[task_result.move_idx];
                 w.value = task_result.value;
@@ -972,18 +972,18 @@ void ybwc_search_young_brothers(Search *search, int *alpha, int *beta, int *v, i
         }
         // thread_pool.finish_idling();
     }
-#ifdef EGAROUCID_PV_STATS
+#if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES)
     if (pv_parent) pv_parent->parallel(pv_trace);
 #endif
     if (!cutoff_found && research_idxes.size() && *alpha < *beta && is_searching(parent_cancellation)) {
         for (const int &research_idx: research_idxes) {
-#ifdef EGAROUCID_PV_STATS
+#if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES)
             if (pv_parent) pv_parent->before();
 #endif
             search->move(&move_list[research_idx].flip);
                 g = -nega_scout_node(search, -(*beta), -(*alpha), depth - 1, false, move_list[research_idx].n_legal, is_end_search, search_child_node_type(node_type), parent_cancellation);
             search->undo(&move_list[research_idx].flip);
-#ifdef EGAROUCID_PV_STATS
+#if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES)
             if (pv_parent) {
                 pv_parent->after(3, g, *alpha);
                 pv_parent->child(move_list[research_idx].flip.pos, g);

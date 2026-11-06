@@ -42,7 +42,7 @@ struct Ybwc_join_context {
     bool pv;
     Search_node_type node_type;
     const Search_cancellation_context *cancellation;
-#ifdef EGAROUCID_PV_STATS
+#if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES)
     Pv_parallel_trace *pv_trace = nullptr;
 #endif
 };
@@ -54,7 +54,7 @@ inline void ybwc_shared_worker(
     bool is_end_search, bool pv, Search_node_type node_type,
     const Search_cancellation_context &cancellation, bool helper,
     Ybwc_split_point::Work first = {}
-#ifdef EGAROUCID_PV_STATS
+#if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES)
     , Pv_parallel_trace *pv_trace = nullptr
 #endif
 ) {
@@ -65,7 +65,7 @@ inline void ybwc_shared_worker(
         const Nws_node_hint hint = child_nws_hint(move, is_end_search);
         ybwc_move_child(search, &move.flip, end_move);
         int g;
-#ifdef EGAROUCID_PV_STATS
+#if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES)
         Pv_parallel_work *pv_work = pv_trace ? &pv_trace->work[work.ordinal - 1] : nullptr;
         uint64_t pv_start = search->n_nodes;
         if (pv_work) pv_work->pos = move.flip.pos;
@@ -80,7 +80,7 @@ inline void ybwc_shared_worker(
         }
 
         auto bound = g <= work.alpha ? Ybwc_split_point::Bound::upper : Ybwc_split_point::Bound::lower;
-#ifdef EGAROUCID_PV_STATS
+#if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES)
         if (pv_work) (g > work.alpha ? pv_work->high : pv_work->low) += search->n_nodes - pv_start;
 #endif
         if (pv) {
@@ -90,13 +90,13 @@ inline void ybwc_shared_worker(
                     // A different sibling improved alpha while this one was
                     // running. Its old lower bound cannot eliminate this move.
                     work.alpha = current_alpha;
-#ifdef EGAROUCID_PV_STATS
+#if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES)
                     pv_start = search->n_nodes;
 #endif
                     g = -nega_alpha_ordering_nws(search, -work.alpha - 1, depth - 1,
                         hint, move.n_legal, is_end_search, cancellation);
                     bound = g <= work.alpha ? Ybwc_split_point::Bound::upper : Ybwc_split_point::Bound::lower;
-#ifdef EGAROUCID_PV_STATS
+#if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES)
                     if (pv_work) (g > work.alpha ? pv_work->high : pv_work->low) += search->n_nodes - pv_start;
 #endif
                 } else {
@@ -109,13 +109,13 @@ inline void ybwc_shared_worker(
                     }
                     // Pass the whole chain: the split's own flag is not
                     // cleared when an ancestor search is stopped.
-#ifdef EGAROUCID_PV_STATS
+#if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES)
                     pv_start = search->n_nodes;
 #endif
                     g = -nega_scout_node(search, -split.beta(), -g, depth - 1,
                         false, move.n_legal, is_end_search, search_child_node_type(node_type),
                         cancellation);
-#ifdef EGAROUCID_PV_STATS
+#if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES)
                     if (pv_work) { pv_work->wide += search->n_nodes - pv_start; ++pv_work->researches; }
 #endif
                     if (end_move) {
@@ -128,7 +128,7 @@ inline void ybwc_shared_worker(
             }
         }
         ybwc_undo_child(search, &move.flip, end_move);
-#ifdef EGAROUCID_PV_STATS
+#if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES)
         if (pv_work) pv_work->value = g;
 #endif
         if (!global_searching || !is_searching(cancellation)) break;
@@ -158,7 +158,7 @@ inline void ybwc_run_shared_worker(Ybwc_split_point &split, const Ybwc_join_cont
         local.n_nodes = 0;
         ybwc_shared_worker(&local, split, context.moves, context.depth, context.is_end_search,
             context.pv, context.node_type, *context.cancellation, true, {}
-#ifdef EGAROUCID_PV_STATS
+#if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES)
             , context.pv_trace
 #endif
         );
@@ -301,11 +301,11 @@ inline bool ybwc_search_shared(
     Search seed;
     ybwc_copy_search(&seed, *search);
     const Search_cancellation_context cancellation{split.cancellation_flag(), &parent};
-#ifdef EGAROUCID_PV_STATS
+#if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES)
     Pv_parallel_trace pv_trace;
 #endif
     const Ybwc_join_context join_context{&seed, moves, depth, is_end_search, pv, node_type, &cancellation
-#ifdef EGAROUCID_PV_STATS
+#if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES)
         , pv && pv_parent ? &pv_trace : nullptr
 #endif
     };
@@ -341,7 +341,7 @@ inline bool ybwc_search_shared(
     {
         const Ybwc_current_split_scope scope(&split);
         ybwc_shared_worker(search, split, moves, depth, is_end_search, pv, node_type, cancellation, false, parent_work
-#ifdef EGAROUCID_PV_STATS
+#if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES)
             , join_context.pv_trace
 #endif
         );
@@ -374,7 +374,7 @@ inline bool ybwc_search_shared(
         split.wait_retired();
     }
     search->n_nodes += split.worker_nodes();
-#ifdef EGAROUCID_PV_STATS
+#if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES)
     if (pv && pv_parent) pv_parent->parallel(pv_trace);
 #endif
     const auto result = split.result();

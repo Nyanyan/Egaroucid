@@ -22,7 +22,7 @@ inline bool pv_ordering_demote_tt(int depth, Tt_move_kind kind, bool pv = true) 
 #endif
 }
 
-#if EGAROUCID_PV_MO_SHALLOW || defined(EGAROUCID_PV_STATS)
+#if EGAROUCID_PV_MO_SHALLOW || defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES) || defined(EGAROUCID_PV_MO_SCORED)
 // Saves MPC and auxiliary-evaluation state, without reconfiguring root policy
 // or PV extension. The non-PV node type prevents extensions in this probe.
 inline int pv_shallow_value(Search *search, int alpha, int beta, int depth,

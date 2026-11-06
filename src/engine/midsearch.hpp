@@ -199,9 +199,20 @@ int nega_scout_node(Search *search, int alpha, int beta, const int depth, const 
             legal, is_end_search, cancellation
         );
     }
-    if (is_end_search && search->n_discs == HW2 - 4) {
+    if (is_end_search && search->n_discs == HW2 - 4
+#ifdef EGAROUCID_PV_MO_SCORED
+        && !(is_pv_node(node_type) && pv_scored_config(depth,true) && !pv_scored_config(depth,true)->current_order)
+#endif
+    ) {
         PV_STATS_FRAME(search, depth, true, alpha, beta, false, is_pv_node(node_type));
+#ifdef EGAROUCID_PV_FEATURES
+        Pv_last4_trace trace;
+        const int value = search_score_from_disc(-last4(search, score_floor_div(-beta), score_ceil_div(-alpha), &trace));
+        pv_frame.kernel(trace);
+        return PV_STATS_RESULT(value);
+#else
         return PV_STATS_RESULT(search_score_from_disc(-last4(search, score_floor_div(-beta), score_ceil_div(-alpha))));
+#endif
     }
     if (search->n_discs == HW2) {
         return search_score_from_disc(end_evaluate(&search->board));
@@ -271,7 +282,7 @@ int nega_scout_node(Search *search, int alpha, int beta, const int depth, const 
     uint_fast8_t moves[N_TRANSPOSITION_MOVES] = {MOVE_UNDEFINED, MOVE_UNDEFINED};
     Tt_move_kind tt_kind = Tt_move_kind::UNVERIFIED;
     if (is_pv_node(node_type)) {
-#if defined(EGAROUCID_PV_STATS) || EGAROUCID_PV_MO_TT_KIND
+#if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES) || defined(EGAROUCID_PV_MO_SCORED) || EGAROUCID_PV_MO_TT_KIND
         transposition_table.get_moves_any_level_with_kind(&search->board, hash_code, moves, &tt_kind);
 #else
         transposition_table.get_moves_any_level(&search->board, hash_code, moves);
@@ -323,7 +334,11 @@ int nega_scout_node(Search *search, int alpha, int beta, const int depth, const 
     MO_STATS_PREPARE(move_list, canput, moves);
     PV_STATS_PREPARE(move_list, canput, moves, tt_kind);
     bool serial_searched = false;
-    if (tt_moves_idx0 != -1 && move_list[tt_moves_idx0].flip.flip && !pv_ordering_demote_tt(depth, tt_kind, is_pv_node(node_type))) {
+    if (tt_moves_idx0 != -1 && move_list[tt_moves_idx0].flip.flip && !pv_ordering_demote_tt(depth, tt_kind, is_pv_node(node_type))
+#ifdef EGAROUCID_PV_MO_SCORED
+        && pv_scored_tt_first(search, depth, is_end_search, is_pv_node(node_type), moves[0])
+#endif
+    ) {
         MO_STATS_BEFORE();
         PV_STATS_BEFORE();
         search->move(&move_list[tt_moves_idx0].flip);
@@ -346,6 +361,7 @@ int nega_scout_node(Search *search, int alpha, int beta, const int depth, const 
     if (alpha < beta) {
         PV_STATS_ORDERING_WINDOW(alpha, beta);
         move_list_evaluate_pv(search, move_list, canput, moves, tt_kind, depth, alpha, beta, is_end_search, cancellation.current, is_pv_node(node_type));
+        PV_STATS_SCORE(move_list, canput);
         MO_STATS_SCORED(move_list, canput);
 #if USE_YBWC_NEGASCOUT
         if (search->use_multi_thread && ybwc_can_split_child(search->mpc_level, depth - 1, is_end_search)) {
@@ -683,7 +699,7 @@ std::pair<int, int> first_nega_scout_legal(Search *search, int alpha, int beta, 
         }
         uint_fast8_t moves[N_TRANSPOSITION_MOVES] = {MOVE_UNDEFINED, MOVE_UNDEFINED};
         Tt_move_kind tt_kind = Tt_move_kind::UNVERIFIED;
-#if defined(EGAROUCID_PV_STATS) || EGAROUCID_PV_MO_TT_KIND
+#if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES) || defined(EGAROUCID_PV_MO_SCORED) || EGAROUCID_PV_MO_TT_KIND
         transposition_table.get_moves_any_level_with_kind(&search->board, hash_code, moves, &tt_kind);
 #else
         transposition_table.get_moves_any_level(&search->board, hash_code, moves);
@@ -691,6 +707,7 @@ std::pair<int, int> first_nega_scout_legal(Search *search, int alpha, int beta, 
         PV_STATS_ORDERING_WINDOW(alpha, beta);
         PV_STATS_PREPARE(move_list, canput, moves, tt_kind);
         move_list_evaluate_pv(search, move_list, canput, moves, tt_kind, depth, alpha, beta, is_end_search, searching);
+        PV_STATS_SCORE(move_list, canput);
         apply_lazy_smp_root_order_bias(search, move_list, canput, depth, is_end_search);
 #if USE_YBWC_NEGASCOUT
         if (
