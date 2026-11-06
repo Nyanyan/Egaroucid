@@ -805,10 +805,20 @@ int nega_alpha_end_nws(Search *search, int alpha, const bool skipped, uint64_t l
                     continue;
                 }
                 flip_value->value += (MO_OFFSET_L_PM - nm) * W_END_NWS_MOBILITY;
-                flip_value->value += (MO_OFFSET_L_PM - mid_evaluate_move_ordering_end(search)) * W_END_NWS_VALUE;
+                const int end_value = mid_evaluate_move_ordering_end(search);
+                flip_value->value += (MO_OFFSET_L_PM - end_value) * W_END_NWS_VALUE;
+#ifdef EGAROUCID_MO_METADATA
+                flip_value->mo_value = end_value * SEARCH_SCORE_SCALE;
+                flip_value->mo_weight = W_END_NWS_VALUE;
+#endif
             search->undo_endsearch(&flip_value->flip);
         }
     }
+    MO_STATS_END_SCORED(move_list, canput, done);
+#if EGAROUCID_MO_END_NNUE_MIN_DEPTH > 0
+    const uint_fast8_t r5_no_tt[] = {MOVE_UNDEFINED, MOVE_UNDEFINED};
+    mo_apply_end_nnue(search, move_list, canput, r5_no_tt, HW2 - search->n_discs);
+#endif
     for (int move_idx = 0; move_idx < canput; ++move_idx) {
         swap_next_best_move(move_list, move_idx, canput);
         if ((1ULL << move_list[move_idx].flip.pos) & done) {

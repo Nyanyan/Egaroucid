@@ -487,7 +487,12 @@ inline void move_evaluate_end_nws(Search *search, Flip_value *flip_value) {
     search->move_endsearch(&flip_value->flip);
         flip_value->n_legal = search->board.get_legal();
         flip_value->value += (MO_OFFSET_L_PM - get_n_moves_cornerX2(flip_value->n_legal)) * W_END_NWS_MOBILITY;
-        flip_value->value += (MO_OFFSET_L_PM - mid_evaluate_move_ordering_end(search)) * W_END_NWS_VALUE;
+        const int end_value = mid_evaluate_move_ordering_end(search);
+        flip_value->value += (MO_OFFSET_L_PM - end_value) * W_END_NWS_VALUE;
+#ifdef EGAROUCID_MO_METADATA
+        flip_value->mo_value = end_value * SEARCH_SCORE_SCALE;
+        flip_value->mo_weight = W_END_NWS_VALUE;
+#endif
     search->undo_endsearch(&flip_value->flip);
 }
 
@@ -501,7 +506,12 @@ inline void move_evaluate_end_nws_from_sibling_base(
     search->move_endsearch_with_sibling_eval(&flip_value->flip, sibling_base);
         flip_value->n_legal = search->board.get_legal();
         flip_value->value += (MO_OFFSET_L_PM - get_n_moves_cornerX2(flip_value->n_legal)) * W_END_NWS_MOBILITY;
-        flip_value->value += (MO_OFFSET_L_PM - mid_evaluate_move_ordering_end(search)) * W_END_NWS_VALUE;
+        const int end_value = mid_evaluate_move_ordering_end(search);
+        flip_value->value += (MO_OFFSET_L_PM - end_value) * W_END_NWS_VALUE;
+#ifdef EGAROUCID_MO_METADATA
+        flip_value->mo_value = end_value * SEARCH_SCORE_SCALE;
+        flip_value->mo_weight = W_END_NWS_VALUE;
+#endif
     search->undo_endsearch(&flip_value->flip);
 }
 

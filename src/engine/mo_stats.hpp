@@ -10,7 +10,7 @@ struct Mo_stats_cell {
     uint64_t nodes = 0, fail_high = 0, child_fail_high = 0, no_child_fail_high = 0;
     uint64_t index[4] = {}, tt_index[4] = {}, preceding_nodes = 0;
     uint64_t samples = 0, nnue_calls = 0;
-    uint64_t ranks[16][MAX_N_BRANCHES] = {};
+    uint64_t ranks[40][MAX_N_BRANCHES] = {};
 };
 struct Mo_stats_thread { Mo_stats_cell cell[3][4]; };
 inline std::mutex mo_stats_mutex;
@@ -36,6 +36,11 @@ inline void mo_stats_print() {
     const char *rule[] = {"baseline", "R1", "R2_m2_d1", "R2_m2_d2", "R2_m2_d4",
         "R2_m3_d1", "R2_m3_d2", "R2_m3_d4", "R3_R1", "R3_R2_m2_d1",
         "R3_R2_m2_d2", "R3_R2_m2_d4", "R3_R2_m3_d1", "R3_R2_m3_d2", "R3_R2_m3_d4", "R4"};
+    std::string rule_names[40];
+    for (int r = 0; r < 16; ++r) rule_names[r] = rule[r];
+    for (int k = 0; k < 3; ++k) for (int m = 0; m < 2; ++m) for (int d = 0; d < 4; ++d)
+        rule_names[16 + k * 8 + m * 4 + d] = "R5_k" + std::to_string(10 + k * 2) +
+            "_K17_m" + std::to_string(2 + m) + "_d" + (d == 3 ? "inf" : std::to_string(1 << d));
     std::cerr << "mo_stats begin 1 threads " << mo_stats_threads.size() << '\n'
         << "mo_columns thread kind depth nodes fail_high child_fail_high no_child_fail_high fh1 fh2 fh3 fh4plus tt1 tt2 tt3 tt4plus preceding_child_nodes samples diagnostic_nnue_calls\n";
     for (size_t t = 0; t < mo_stats_threads.size(); ++t) for (int k = 0; k < 3; ++k) for (int b = 0; b < 4; ++b) {
@@ -45,9 +50,9 @@ inline void mo_stats_print() {
         for (auto x : c.index) std::cerr << ' ' << x;
         for (auto x : c.tt_index) std::cerr << ' ' << x;
         std::cerr << ' ' << c.preceding_nodes << ' ' << c.samples << ' ' << c.nnue_calls << '\n';
-        for (int r = 0; r < 16; ++r) for (int rank = 0; rank < MAX_N_BRANCHES; ++rank)
+        for (int r = 0; r < 40; ++r) for (int rank = 0; rank < MAX_N_BRANCHES; ++rank)
             if (c.ranks[r][rank]) std::cerr << "mo_rank " << t << ' ' << kind[k] << ' ' << band[b] << ' '
-                << rule[r] << ' ' << rank + 1 << ' ' << c.ranks[r][rank] << '\n';
+                << rule_names[r] << ' ' << rank + 1 << ' ' << c.ranks[r][rank] << '\n';
     }
     std::cerr << "mo_stats end\n";
 }
@@ -55,11 +60,42 @@ inline void mo_stats_print() {
 class Mo_stats_frame {
     Search *search;
     Mo_stats_cell *cell = nullptr;
-    int kind, beta, undefined, count = 0, n = 0;
+    int kind, beta, undefined, depth, count = 0, n = 0;
     uint_fast8_t moves[2] = {MOVE_UNDEFINED, MOVE_UNDEFINED};
     uint64_t start = 0, preceding = 0;
     bool child_failed = false, have_scores = false;
     Flip_value children[MAX_N_BRANCHES];
+    bool end_static = false;
+    int searched[MAX_N_BRANCHES], end_order[MAX_N_BRANCHES], end_n = 0;
+
+    void sample_end(int failed, const int *network) {
+        // R1-R4 do not change endgame ordering. Baseline is the actual search
+        // ordinal, including forced low-mobility children searched during scoring.
+        for (int r = 0; r < 16; ++r) ++cell->ranks[r][count - 1];
+        for (int k = 0; k < 3; ++k) for (int m = 0; m < 2; ++m) for (int d = 0; d < 4; ++d) {
+            int rank = count - 1;
+            if (end_static && depth >= 10 + k * 2 && depth <= 17) {
+                int selected[MAX_N_BRANCHES], scores[MAX_N_BRANCHES];
+                const int size = mo_end_select(children, n, moves, 2 + m, d == 3 ? -1 : 1 << d, selected, scores);
+                if (size >= 2) {
+                    bool chosen[MAX_N_BRANCHES] = {};
+                    for (int j = 0; j < size; ++j) {
+                        const int i = selected[j];
+                        chosen[i] = true;
+                        scores[i] += mo_value_term(network[i], children[i].mo_weight) -
+                            mo_value_term(children[i].mo_value, children[i].mo_weight);
+                    }
+                    mo_sort_indices(selected, size, scores);
+                    int next = 0;
+                    for (int p = 0; p < end_n; ++p) {
+                        const int i = chosen[end_order[p]] ? selected[next++] : end_order[p];
+                        if (children[i].flip.pos == failed) { rank = p; break; }
+                    }
+                }
+            }
+            ++cell->ranks[16 + k * 8 + m * 4 + d][rank];
+        }
+    }
 
     void sample(int failed) {
         ++cell->samples;
@@ -78,8 +114,14 @@ class Mo_stats_frame {
         }
         // A first TT-child cutoff precedes normal scoring: its rank is fixed
         // at one under every rule, so no speculative scoring is necessary.
-        if (kind == 2 || !have_scores) {
-            for (auto &hist : cell->ranks) ++hist[std::min(MAX_N_BRANCHES - 1, count - 1)];
+        if (kind == 2) {
+            sample_end(failed, network);
+            return;
+        }
+        // R5 never changes midgame nodes.
+        for (int r = 16; r < 40; ++r) ++cell->ranks[r][count - 1];
+        if (!have_scores) {
+            for (int r = 0; r < 16; ++r) ++cell->ranks[r][count - 1];
             return;
         }
         for (int rule = 0; rule < 16; ++rule) {
@@ -118,7 +160,7 @@ class Mo_stats_frame {
         }
     }
 public:
-    Mo_stats_frame(Search *s, int depth, int k, int beta_, bool discs = false) : search(s), kind(k), beta(beta_), undefined(discs ? SCORE_UNDEFINED : SEARCH_SCORE_UNDEFINED) {
+    Mo_stats_frame(Search *s, int depth, int k, int beta_, bool discs = false) : search(s), kind(k), beta(beta_), undefined(discs ? SCORE_UNDEFINED : SEARCH_SCORE_UNDEFINED), depth(depth) {
         if (depth >= 6 && kind >= 0) {
             const int band = depth < 8 ? 0 : depth < 12 ? 1 : depth < 16 ? 2 : 3;
             cell = &mo_stats_local().cell[kind][band];
@@ -142,9 +184,35 @@ public:
                 break;
             }
     }
+    void scored_end(const Flip_value *list, int size, uint64_t done) {
+        if (!cell) return;
+        scored(list, size);
+        // scored() gives previously searched TT moves a diagnostic priority.
+        // R5 needs the exact live scores (including removed TT slots) to match
+        // selection-sort tie displacement before it filters eligible children.
+        for (int j = 0; j < n; ++j) for (int i = 0; i < size; ++i)
+            if (children[j].flip.pos == list[i].flip.pos) { children[j].value = list[i].value; break; }
+        end_static = true;
+        // Keep children already searched during scoring (including TT1) fixed.
+        // Local-TT resolved and low-mobility children have no replaceable term.
+        for (int p = 0; p < count; ++p) for (int i = 0; i < n; ++i)
+            if (children[i].flip.pos == searched[p]) {
+                end_order[end_n++] = i;
+                children[i].flip.flip = 0;
+            }
+        int order[MAX_N_BRANCHES], scores[MAX_N_BRANCHES];
+        for (int i = 0; i < n; ++i) {
+            order[i] = i; scores[i] = children[i].value;
+            if (done & (1ULL << children[i].flip.pos)) children[i].flip.flip = 0;
+        }
+        mo_sort_indices(order, n, scores);
+        for (int p = 0; p < n; ++p)
+            if (children[order[p]].flip.flip) end_order[end_n++] = order[p];
+    }
     void before_child() { if (cell) start = search->n_nodes; }
     void after_child(int pos, int value) {
         if (!cell || value == undefined || -value == undefined) return;
+        if (count < MAX_N_BRANCHES) searched[count] = pos;
         ++count;
         if (value >= beta && !child_failed) {
             child_failed = true;
@@ -168,6 +236,7 @@ public:
 #define MO_STATS_END_FRAME(s, d, b) Mo_stats_frame mo_frame(s, d, 2, b, true)
 #define MO_STATS_PREPARE(list, n, moves) mo_frame.prepare(list, n, moves)
 #define MO_STATS_SCORED(list, n) mo_frame.scored(list, n)
+#define MO_STATS_END_SCORED(list, n, done) mo_frame.scored_end(list, n, done)
 #define MO_STATS_BEFORE() mo_frame.before_child()
 #define MO_STATS_AFTER(pos, value) mo_frame.after_child(pos, value)
 #define MO_STATS_RESULT(value) mo_frame.result(value)
@@ -176,6 +245,7 @@ public:
 #define MO_STATS_END_FRAME(s, d, b)
 #define MO_STATS_PREPARE(list, n, moves)
 #define MO_STATS_SCORED(list, n)
+#define MO_STATS_END_SCORED(list, n, done)
 #define MO_STATS_BEFORE()
 #define MO_STATS_AFTER(pos, value)
 #define MO_STATS_RESULT(value) (value)

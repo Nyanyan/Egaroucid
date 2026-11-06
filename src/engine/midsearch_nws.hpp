@@ -589,8 +589,13 @@ int nega_alpha_ordering_nws(Search *search, int alpha, const int depth, const Nw
                 move_list_evaluate_end_nws_search(search, move_list, canput, moves, depth, alpha, cancellation);
             } else
 #endif
-            move_list_evaluate_end_nws(search, move_list, canput, moves, cancellation.current);
-            MO_STATS_SCORED(move_list, canput);
+            {
+                move_list_evaluate_end_nws(search, move_list, canput, moves, cancellation.current);
+                MO_STATS_END_SCORED(move_list, canput, 0ULL);
+#if EGAROUCID_MO_END_NNUE_MIN_DEPTH > 0
+                mo_apply_end_nnue(search, move_list, canput, moves, depth);
+#endif
+            }
         } else {
             move_list_evaluate_nws(search, move_list, canput, moves, depth, alpha, false, cancellation.current);
             MO_STATS_SCORED(move_list, canput);

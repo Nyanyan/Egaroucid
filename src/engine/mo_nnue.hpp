@@ -2,6 +2,7 @@
 #pragma once
 #include <algorithm>
 #include <array>
+#include <limits>
 #include "setting.hpp"
 
 #ifdef EGAROUCID_MO_METADATA
@@ -93,4 +94,73 @@ inline void mo_apply_close(Search *search, Flip_value *list, int n, const uint_f
     for (int rank = 0; rank < n; ++rank) list[all[rank]].value = n - rank;
 #endif
 }
+
+// R5 uses the rounded end-ordering pattern value in discs (mo_value is
+// stored in search units). Only children with an actual evaluation term qualify.
+inline int mo_end_select(const Flip_value *list, int n, const uint_fast8_t *moves,
+                         int m, int delta, int *selected, int *scores) {
+    int count = 0;
+    int order[MAX_N_BRANCHES];
+    for (int i = 0; i < n; ++i) {
+        scores[i] = list[i].value;
+        order[i] = i;
+    }
+    mo_sort_indices(order, n, scores);
+    for (int rank = 0; rank < n; ++rank) {
+        const int i = order[rank];
+        if (list[i].flip.flip && list[i].flip.pos != moves[0] && list[i].flip.pos != moves[1] &&
+            list[i].mo_weight > 0)
+            selected[count++] = i;
+    }
+    if (delta < 0) return count; // inf: all eligible children, independent of m
+    if (count < m) return 0;
+    // This ordering pattern is not clamped to the physical disc-score range.
+    // Its values can also equal SEARCH_SCORE_UNDEFINED; mo_weight marks validity.
+    int lo = std::numeric_limits<int>::max(), hi = std::numeric_limits<int>::min();
+    for (int j = 0; j < m; ++j) {
+        lo = std::min(lo, list[selected[j]].mo_value);
+        hi = std::max(hi, list[selected[j]].mo_value);
+    }
+    return hi - lo <= delta * SEARCH_SCORE_SCALE ? m : 0;
+}
+
+// Shared by production R5 and sampled counterfactuals. The selected children
+// keep exactly their baseline slots; all other slots retain their original order.
+inline void mo_end_permute(const Flip_value *list, int n, int *selected, int count,
+                           const int *scores, int *order) {
+    int baseline[MAX_N_BRANCHES];
+    bool chosen[MAX_N_BRANCHES] = {};
+    for (int i = 0; i < n; ++i) { baseline[i] = list[i].value; order[i] = i; }
+    for (int j = 0; j < count; ++j) chosen[selected[j]] = true;
+    mo_sort_indices(order, n, baseline);
+    mo_sort_indices(selected, count, scores);
+    int next = 0;
+    for (int rank = 0; rank < n; ++rank)
+        if (chosen[order[rank]]) order[rank] = selected[next++];
+}
+
+#if EGAROUCID_MO_END_NNUE_MIN_DEPTH > 0
+inline void mo_apply_end_nnue(Search *search, Flip_value *list, int n,
+                               const uint_fast8_t *moves, int depth) {
+    if (depth < EGAROUCID_MO_END_NNUE_MIN_DEPTH || depth > EGAROUCID_MO_END_NNUE_MAX_DEPTH) return;
+    int selected[MAX_N_BRANCHES], scores[MAX_N_BRANCHES], order[MAX_N_BRANCHES];
+    const int count = mo_end_select(list, n, moves, EGAROUCID_MO_END_NNUE_CLOSE_M,
+        EGAROUCID_MO_END_NNUE_CLOSE_DELTA, selected, scores);
+    if (count < 2) return;
+    // Endsearch updates only its four ordering patterns. Reconstruct all NNUE
+    // features from the board, and never modify the live Search's feature stack.
+    Search shadow(&search->board, search->mpc_level, false, false);
+    for (int j = 0; j < count; ++j) {
+        const int i = selected[j];
+        shadow.move(&list[i].flip);
+        const int value = mid_evaluate_nnue<SEARCH_SCORE_SCALE>(&shadow);
+        shadow.undo(&list[i].flip);
+        scores[i] += mo_value_term(value, list[i].mo_weight) - mo_value_term(list[i].mo_value, list[i].mo_weight);
+    }
+    mo_end_permute(list, n, selected, count, scores, order);
+    // Ordinals enforce the chosen slots even when replacement scores tie.
+    // static_eval can hold a local-TT index and must not be overwritten.
+    for (int rank = 0; rank < n; ++rank) list[order[rank]].value = n - rank;
+}
+#endif
 #endif
