@@ -129,9 +129,10 @@ class Hash_data {
         */
 // Selective searches can contradict an older bound at the same depth/MPC.
 // Keep the newest bound and retire only the incompatible opposite bound.
-// Off by default so the historical search remains reproducible.
+// On by default since 2026-11-07 (replays at hash 22 and 25: no visited-node difference);
+// -DEGAROUCID_TT_REPAIR_CROSSED_BOUNDS=0 restores the older registration.
 #ifndef EGAROUCID_TT_REPAIR_CROSSED_BOUNDS
-#define EGAROUCID_TT_REPAIR_CROSSED_BOUNDS 0
+#define EGAROUCID_TT_REPAIR_CROSSED_BOUNDS 1
 #endif
         inline void reg_same_level(const int alpha, const int beta, const int value, const int policy) {
             register_move(alpha, beta, value, policy, depth, mpc_level);
