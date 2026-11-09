@@ -126,6 +126,14 @@ static_assert(EGAROUCID_MO_NNUE_CLOSE_DELTA >= 0);
 #if defined(EGAROUCID_NNUE_MPC_DUAL) && !defined(EGAROUCID_NNUE_MPC_NET)
     #define EGAROUCID_NNUE_MPC_NET
 #endif
+// EGAROUCID_NNUE_MPC_DEEP_HEADER: the group of the MPC error model for endgame shallow probes deeper than
+// EGAROUCID_NNUE_END_MPC_NET_MAX_DEPTH (multi_probcut.hpp), used up to EGAROUCID_NNUE_END_MPC_DEEP_MAX_DEPTH (default 40).
+// Default since 2026-11-09 (the user's decision after reports/20261109_1_overnight_results.md: 8 threads, 40-42 empties
+// at MPC 74%: 0.78 times the time; 36-39 empties at 93% / 98%: 0.75 / 0.64 times; no measurable accuracy loss on 198
+// test boards). EGAROUCID_NNUE_NO_MPC_DEEP_HEADER restores the pattern margins at those depths.
+#if defined(EGAROUCID_NNUE_MPC_NET) && !defined(EGAROUCID_NNUE_NO_MPC_DEEP_HEADER) && !defined(EGAROUCID_NNUE_MPC_DEEP_HEADER)
+    #define EGAROUCID_NNUE_MPC_DEEP_HEADER "nnue/nnue_mpc_deep_head_mpcdeep2.hpp"
+#endif
 #if defined(EGAROUCID_NNUE_MPC_NET) && !defined(EGAROUCID_NNUE_MPC_DUAL) && !defined(EGAROUCID_NNUE_MPC_UNCERTAINTY)
     #define EGAROUCID_NNUE_MPC_UNCERTAINTY
 #endif

@@ -1052,6 +1052,8 @@ inline int nnue_mpc_scale_error(int error, double mult) {
 // network, extrapolated, gave about twice the pattern margins at 40-44 empties. 30 since 2026-10-23: 40-42 empties
 // at 74% took 0.53 times the time (20 threads), 36-39 empties at 88% / 93% kept the accuracy against 99% results,
 // the 28-31 empty 読み切り benchmark was unchanged; 24 cost accuracy at 28-31 empties. 64 keeps the network everywhere.
+// Since 2026-11-09 depths 31-40 use their own group of the error model (EGAROUCID_NNUE_MPC_DEEP_HEADER, setting.hpp);
+// the pattern margins remain at depths above EGAROUCID_NNUE_END_MPC_DEEP_MAX_DEPTH.
 #ifndef EGAROUCID_NNUE_END_MPC_NET_MAX_DEPTH
     #define EGAROUCID_NNUE_END_MPC_NET_MAX_DEPTH 30
 #endif

@@ -1,5 +1,5 @@
 // Generated 2026-11-08 by reports/20261106_4_mpcdeep_calibrate.py.
-// Labels as of 2026-11-08 18:00: 4,398 of the 4,400 boards (2 boards with 38 empties still running); optional model, not the default.
+// Labels as of 2026-11-08 18:00: 4,398 of the 4,400 boards (2 boards with 38 empties were still running). Default since 2026-11-09 (setting.hpp).
 // Training rows by group: {"mid_static": 0, "mid_shallow": 0, "end_static": 4200, "end_shallow": 4200}
 // Calibration rows D>=31: 1800; validation rows D>=31: 386; test boards excluded.
 #pragma once
