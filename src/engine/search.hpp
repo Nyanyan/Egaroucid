@@ -22,6 +22,7 @@
 #include "evaluate_common.hpp"
 #include "evaluate.hpp"
 #include "flip.hpp"
+#include "ybwc_all_split_stats.hpp"
 
 /*
     @brief Search switch parameters
@@ -74,9 +75,25 @@ constexpr int MAX_N_BRANCHES = 35;
     as the old `bool skipped` parameter.  Construction is restricted so that
     a stale bool cannot silently become a cached static evaluation of 0.
 */
+enum class Nws_expected_node : uint8_t { unknown, all, cut };
+
+inline constexpr Nws_expected_node nws_child_prediction(Nws_expected_node parent, bool first) {
+#if EGAROUCID_YBWC_ALL_SPLIT && EGAROUCID_YBWC_ALL_SPLIT_PARENT
+    if (parent == Nws_expected_node::all) return Nws_expected_node::cut;
+    if (parent == Nws_expected_node::cut && first) return Nws_expected_node::all;
+#endif
+    return Nws_expected_node::unknown;
+}
+
 class Nws_node_hint {
     private:
+#if EGAROUCID_YBWC_ALL_SPLIT && EGAROUCID_YBWC_ALL_SPLIT_PARENT
+        // Scores and sentinels fit in 16 bits even at score scale 4.
+        int16_t value;
+        Nws_expected_node expected = Nws_expected_node::unknown;
+#else
         int value;
+#endif
 
         explicit constexpr Nws_node_hint(const int value_) : value(value_) {}
 
@@ -99,6 +116,22 @@ class Nws_node_hint {
             return Nws_node_hint(static_eval);
         }
 
+        constexpr Nws_expected_node expected_node() const {
+#if EGAROUCID_YBWC_ALL_SPLIT && EGAROUCID_YBWC_ALL_SPLIT_PARENT
+            return expected;
+#else
+            return Nws_expected_node::unknown;
+#endif
+        }
+
+        constexpr Nws_node_hint with_expected(Nws_expected_node type) const {
+            Nws_node_hint result = *this;
+#if EGAROUCID_YBWC_ALL_SPLIT && EGAROUCID_YBWC_ALL_SPLIT_PARENT
+            result.expected = type;
+#endif
+            return result;
+        }
+
         constexpr bool is_after_pass() const {
             return value == SEARCH_SCORE_INF;
         }
@@ -116,6 +149,11 @@ class Nws_node_hint {
 };
 
 static_assert(sizeof(Nws_node_hint) == sizeof(int));
+#if EGAROUCID_YBWC_ALL_SPLIT && EGAROUCID_YBWC_ALL_SPLIT_PARENT
+// Detached tasks must discard cached evaluations without discarding type.
+static_assert(Nws_node_hint::no_static_eval().with_expected(Nws_expected_node::cut).expected_node() == Nws_expected_node::cut);
+static_assert(!Nws_node_hint::no_static_eval().with_expected(Nws_expected_node::all).has_static_eval());
+#endif
 
 enum Search_node_type : uint_fast8_t {
     SEARCH_NODE_PV,
@@ -903,6 +941,9 @@ struct Clog_result {
     @param n_legal              next legal moves as a bitboard for reusing
 */
 struct Flip_value {
+#if EGAROUCID_YBWC_ALL_SPLIT && EGAROUCID_YBWC_ALL_SPLIT_PARENT
+    Nws_expected_node expected_node = Nws_expected_node::unknown;
+#endif
     Flip flip;
     int value;
     int static_eval;
@@ -926,6 +967,9 @@ struct Flip_value {
 };
 
 inline void calc_flip_value(Flip_value *flip_value, Board *board, const uint_fast8_t cell) {
+#if EGAROUCID_YBWC_ALL_SPLIT && EGAROUCID_YBWC_ALL_SPLIT_PARENT
+    flip_value->expected_node = Nws_expected_node::unknown;
+#endif
     calc_flip(&flip_value->flip, board, cell);
     flip_value->value = 0;
     flip_value->static_eval = SEARCH_SCORE_UNDEFINED;
@@ -938,13 +982,22 @@ inline void calc_flip_value(Flip_value *flip_value, Board *board, const uint_fas
 }
 
 #ifndef EGAROUCID_MO_METADATA
+#if EGAROUCID_YBWC_ALL_SPLIT && EGAROUCID_YBWC_ALL_SPLIT_PARENT
+static_assert(sizeof(Flip_value) == 40);
+#else
 static_assert(sizeof(Flip_value) == 32);
+#endif
 #endif
 
 inline Nws_node_hint child_nws_hint(const Flip_value &move, const bool is_end_search) {
-    return is_end_search
+    const auto hint = is_end_search
         ? Nws_node_hint::no_static_eval()
         : Nws_node_hint::from_optional_static_eval(move.static_eval);
+#if EGAROUCID_YBWC_ALL_SPLIT && EGAROUCID_YBWC_ALL_SPLIT_PARENT
+    return hint.with_expected(move.expected_node);
+#else
+    return hint;
+#endif
 }
 
 #if defined(USE_NNUE_EVALUATION)

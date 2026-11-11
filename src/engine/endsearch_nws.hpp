@@ -71,6 +71,7 @@ int nega_alpha_end_fast_nws(Search *search, int alpha, const bool skipped, const
         return SCORE_UNDEFINED;
     }
     ++search->n_nodes;
+    ALL_SPLIT_COUNT_NWS_VISIT();
 #if USE_SEARCH_STATISTICS
     ++search->n_nodes_discs[search->n_discs];
 #endif
@@ -414,6 +415,7 @@ int nega_alpha_end_simple_nws(Search *search, int alpha, const bool skipped, uin
     }
     MO_STATS_END_FRAME(search, HW2 - search->n_discs, alpha + 1);
     ++search->n_nodes;
+    ALL_SPLIT_COUNT_NWS_VISIT();
 #if USE_SEARCH_STATISTICS
     ++search->n_nodes_discs[search->n_discs];
 #endif
@@ -652,6 +654,7 @@ int nega_alpha_end_nws(Search *search, int alpha, const bool skipped, uint64_t l
     }
     MO_STATS_END_FRAME(search, HW2 - search->n_discs, alpha + 1);
     ++search->n_nodes;
+    ALL_SPLIT_COUNT_NWS_VISIT();
     #if USE_SEARCH_STATISTICS
         ++search->n_nodes_discs[search->n_discs];
     #endif

@@ -410,7 +410,13 @@ inline int ybwc_split_nws(Search *search, int parent_alpha, const int depth, con
         if (is_searching(cancellation)) {
             bool pushed;
             const int task_limit = is_end_search ? YBWC_END_MAX_SPLIT_TASKS : search->mid_split_task_limit;
+#if EGAROUCID_YBWC_ALL_SPLIT && EGAROUCID_YBWC_ALL_SPLIT_PARENT
+            // The reconstructed Search cannot reuse the cached evaluation,
+            // but the expected child type is independent of that cache.
+            const Nws_node_hint task_node_hint = Nws_node_hint::no_static_eval().with_expected(node_hint.expected_node());
+#else
             const Nws_node_hint task_node_hint = Nws_node_hint::no_static_eval();
+#endif
             const std::size_t task_slot = parallel_tasks.reserve_slot();
             auto search_task = std::bind(&ybwc_do_task_nws, search->board.player, search->board.opponent, search->n_discs, search->parity, search->mpc_level, search->is_presearch, search->use_dim0_mpc_eval, search->thread_id, search->mid_split_task_limit, parent_alpha, depth, task_node_hint, legal, is_end_search, policy, move_idx, cancellation, search->mpc_probe_nesting, search->in_end_mpc_probe, search->move_ordering_policy);
             auto completion_task = [search_task = std::move(search_task), completion_group = &parallel_tasks, task_slot]() noexcept {
@@ -498,6 +504,7 @@ inline void ybwc_search_young_brothers_nws(Search *search, int alpha, int *v, in
                     } else{
                         g = ybwc_split_state;
                         ++search->n_nodes;
+                        ALL_SPLIT_COUNT_NWS_VISIT();
                     }
                     if (is_searching(cancellation)) {
                         searched = true;
@@ -615,6 +622,7 @@ inline void ybwc_search_young_brothers_nws(Search *search, int alpha, int *v, in
                     } else{
                         g = ybwc_split_state;
                         ++search->n_nodes;
+                        ALL_SPLIT_COUNT_NWS_VISIT();
                     }
                     if (is_searching(cancellation)) {
                         searched = true;
@@ -729,7 +737,7 @@ void ybwc_search_young_brothers(Search *search, int *alpha, int *beta, int *v, i
         if (move_list[move_idx].flip.flip) {
             ++n_moves_seen;
             bool move_done = false;
-            const Nws_node_hint child_hint = child_nws_hint(move_list[move_idx], is_end_search);
+            const Nws_node_hint child_hint = child_nws_hint(move_list[move_idx], is_end_search).with_expected(Nws_expected_node::cut);
             const bool use_endsearch_move = ybwc_use_endsearch_move(search, depth - 1, is_end_search);
 #if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES)
             auto &pv_work = pv_trace.work[move_idx];
@@ -747,6 +755,7 @@ void ybwc_search_young_brothers(Search *search, int *alpha, int *beta, int *v, i
                     } else{
                         g = ybwc_split_state;
                         ++search->n_nodes;
+                        ALL_SPLIT_COUNT_NWS_VISIT();
                     }
 #if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES)
                     if (pv_parent) {
@@ -883,7 +892,7 @@ void ybwc_search_young_brothers(Search *search, int *alpha, int *beta, int *v, i
         if (move_list[move_idx].flip.flip) {
             ++n_moves_seen;
             bool move_done = false;
-            const Nws_node_hint child_hint = child_nws_hint(move_list[move_idx], is_end_search);
+            const Nws_node_hint child_hint = child_nws_hint(move_list[move_idx], is_end_search).with_expected(Nws_expected_node::cut);
             const bool use_endsearch_move = ybwc_use_endsearch_move(search, depth - 1, is_end_search);
 #if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES)
             auto &pv_work = pv_trace.work[move_idx];
@@ -901,6 +910,7 @@ void ybwc_search_young_brothers(Search *search, int *alpha, int *beta, int *v, i
                     } else{
                         g = ybwc_split_state;
                         ++search->n_nodes;
+                        ALL_SPLIT_COUNT_NWS_VISIT();
                     }
 #if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES)
                     if (pv_parent) {

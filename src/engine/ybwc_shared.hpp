@@ -60,9 +60,20 @@ inline void ybwc_shared_worker(
 ) {
     auto work = first ? first : split.take();
     while (work && global_searching && is_searching(cancellation)) {
+#if EGAROUCID_YBWC_ALL_SPLIT_STATS
+        struct Move_stats {
+            Search *search;
+            Ybwc_split_point &split;
+            int ordinal;
+            uint64_t before;
+            ~Move_stats() { split.record_early_nodes(ordinal, search->n_nodes - before); }
+        } move_stats{search, split, work.ordinal, search->n_nodes};
+#endif
         const Flip_value &move = moves[work.move_index];
         const bool end_move = ybwc_use_endsearch_move(search, depth - 1, is_end_search);
-        const Nws_node_hint hint = child_nws_hint(move, is_end_search);
+        const Nws_node_hint hint = pv
+            ? child_nws_hint(move, is_end_search).with_expected(Nws_expected_node::cut)
+            : child_nws_hint(move, is_end_search);
         ybwc_move_child(search, &move.flip, end_move);
         int g;
 #if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES)
@@ -71,7 +82,7 @@ inline void ybwc_shared_worker(
         if (pv_work) pv_work->pos = move.flip.pos;
 #endif
         const int reduction = !pv && (USE_MID_LMR_ALL_PATHS || !helper)
-            ? mid_nws_lmr_reduction(search, depth, work.ordinal, is_end_search) : 0;
+            ? mid_nws_lmr_reduction(search, depth, work.ordinal - (split.is_early_all() ? 1 : 0), is_end_search) : 0;
         g = -nega_alpha_ordering_nws(search, -work.alpha - 1, depth - 1 - reduction,
             hint, move.n_legal, is_end_search, cancellation);
         if (reduction && g > work.alpha && is_searching(cancellation)) {
@@ -273,6 +284,9 @@ inline bool ybwc_search_shared(
     int depth, bool is_end_search, Flip_value *moves, int count,
     Search_node_type node_type, bool pv, const Search_cancellation_context &parent
     PV_STATS_PARENT_PARAM
+#if EGAROUCID_YBWC_ALL_SPLIT
+    , bool early_all = false
+#endif
 ) {
     if (!global_searching || !is_searching(parent)) return false;
 #if USE_YBWC_HELPFUL_MASTER
@@ -286,6 +300,9 @@ inline bool ybwc_search_shared(
 #endif
     if (thread_pool.get_n_idle() <= 0 && !waiting_owner_above) return false;
     Ybwc_split_point split(*alpha, beta, *value, *best_move, pv);
+#if EGAROUCID_YBWC_ALL_SPLIT
+    split.set_early_all(early_all);
+#endif
     for (int i = 0; i < count; ++i) if (moves[i].flip.flip) split.add_move(i);
     const int child_depth = depth - 1;
     const int min_younger = is_end_search
@@ -374,6 +391,9 @@ inline bool ybwc_search_shared(
         split.wait_retired();
     }
     search->n_nodes += split.worker_nodes();
+#if EGAROUCID_YBWC_ALL_SPLIT_STATS
+    split.collect_early_stats();
+#endif
 #if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES)
     if (pv && pv_parent) pv_parent->parallel(pv_trace);
 #endif

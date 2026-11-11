@@ -324,6 +324,38 @@ static_assert(MPC_MAX_PROBE_NESTING >= 1 && MPC_MAX_PROBE_NESTING <= 2);
     #define USE_MPC_PRE_CALCULATION true
 #endif
 
+// ALL-node early splitting. 0 preserves the established YBWC search.
+// Only scheduling changes: bounds, pruning and returned values are unchanged.
+#ifndef EGAROUCID_YBWC_ALL_SPLIT
+#define EGAROUCID_YBWC_ALL_SPLIT 0
+#endif
+// In discs: MARGIN=2 means TT upper <= alpha + 2 discs (NOT alpha - 2).
+#ifndef EGAROUCID_YBWC_ALL_SPLIT_MARGIN
+#define EGAROUCID_YBWC_ALL_SPLIT_MARGIN 0
+#endif
+// Smallest CHILD depths; END also covers MPC probes from endgame nodes.
+// The ordinary split-depth gates still apply. END=99 disables both paths.
+#ifndef EGAROUCID_YBWC_ALL_SPLIT_MID_MIN_DEPTH
+#define EGAROUCID_YBWC_ALL_SPLIT_MID_MIN_DEPTH 6
+#endif
+#ifndef EGAROUCID_YBWC_ALL_SPLIT_END_MIN_DEPTH
+#define EGAROUCID_YBWC_ALL_SPLIT_END_MIN_DEPTH YBWC_END_SPLIT_MIN_DEPTH
+#endif
+// TT entry depth >= current node depth - G; negative G disables this filter.
+// MPC level is deliberately unrestricted. This lookup is only a predictor.
+#ifndef EGAROUCID_YBWC_ALL_SPLIT_TT_DEPTH_GAP
+#define EGAROUCID_YBWC_ALL_SPLIT_TT_DEPTH_GAP -1
+#endif
+// Propagate expected CUT/ALL types in Nws_node_hint, without affecting eval.
+#ifndef EGAROUCID_YBWC_ALL_SPLIT_PARENT
+#define EGAROUCID_YBWC_ALL_SPLIT_PARENT 0
+#endif
+// Diagnostics only: visits/predictions, actual early splits, fail-high splits,
+// and subtree nodes in moves ordered after the successful fail-high move.
+#ifndef EGAROUCID_YBWC_ALL_SPLIT_STATS
+#define EGAROUCID_YBWC_ALL_SPLIT_STATS 0
+#endif
+
 // YBWC
 #ifndef USE_SHARED_YBWC
 // Define it as false on the command line to compare the one-task-per-move split.

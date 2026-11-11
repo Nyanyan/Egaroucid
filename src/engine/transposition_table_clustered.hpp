@@ -228,9 +228,9 @@ public:
         if (!s->can_use_tt_eval_bounds()) return false;
         return bounds(s->board, h, d, s->mpc_level, s->can_use_tt_nonexact_bounds(), l, u);
     }
-    bool get_bounds_any_level(const Search *s, uint32_t h, int *l, int *u) {
+    bool get_bounds_any_level(const Search *s, uint32_t h, int *l, int *u, int min_depth = -1) {
         if (!s->can_use_tt_eval_bounds()) return false;
-        return bounds(s->board, h, 0, 0, s->can_use_tt_nonexact_bounds(), l, u);
+        return bounds(s->board, h, std::max(0, min_depth), 0, s->can_use_tt_nonexact_bounds(), l, u);
     }
     bool get_bounds_any_level(const Board *b, uint32_t h, int *l, int *u) { return bounds(*b, h, 0, 0, true, l, u); }
     bool get_moves_any_level(const Board *board, uint32_t h, uint_fast8_t moves[]) {

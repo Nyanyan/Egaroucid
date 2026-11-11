@@ -876,7 +876,7 @@ class Transposition_table {
             @param lower                lower bound to store
             @param upper                upper bound to store
         */
-        inline bool get_bounds_any_level(const Search *search, uint32_t hash, int *lower, int *upper) {
+        inline bool get_bounds_any_level(const Search *search, uint32_t hash, int *lower, int *upper, int min_depth = -1) {
             if (!search->can_use_tt_eval_bounds()) { return false; }
 
             Hash_node *node = get_node(hash);
@@ -884,6 +884,10 @@ class Transposition_table {
                 if (node->board.player == search->board.player && node->board.opponent == search->board.opponent) {
                     node->lock.lock();
                         if (node->board.player == search->board.player && node->board.opponent == search->board.opponent) {
+                            if (node->data.get_depth() < min_depth) {
+                                node->lock.unlock();
+                                return false;
+                            }
                             int node_lower, node_upper;
                             node->data.get_bounds(&node_lower, &node_upper);
                             if (!search->can_use_tt_nonexact_bounds() && node_lower != node_upper) {

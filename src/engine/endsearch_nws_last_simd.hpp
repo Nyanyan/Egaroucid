@@ -45,6 +45,8 @@ static inline int vectorcall last1_nws(Search *search, __m128i PO, int alpha, in
         // if both pass, score - 1 (cancel P) - 1 (empty for O) <= final score <= score (empty for P).
 
     ++search->n_nodes;
+
+    ALL_SPLIT_COUNT_NWS_VISIT();
 #if USE_SEARCH_STATISTICS
     ++search->n_nodes_discs[63];
 #endif
@@ -62,6 +64,7 @@ static inline int vectorcall last1_nws(Search *search, __m128i PO, int alpha, in
 
         if (_mm256_testz_si256(_mm256_or_si256(lmO, rmO), _mm256_set1_epi64x(bit_around[place]))) {
             ++search->n_nodes;
+            ALL_SPLIT_COUNT_NWS_VISIT();
 #if USE_SEARCH_STATISTICS
             ++search->n_nodes_discs[63];
 #endif
@@ -115,6 +118,8 @@ static inline int vectorcall last1_nws(Search *search, __m128i PO, int alpha, in
         // if both pass, score - 1 (cancel P) - 1 (empty for O) <= final score <= score (empty for P).
 
     ++search->n_nodes;
+
+    ALL_SPLIT_COUNT_NWS_VISIT();
 #if USE_SEARCH_STATISTICS
     ++search->n_nodes_discs[63];
 #endif
@@ -127,6 +132,7 @@ static inline int vectorcall last1_nws(Search *search, __m128i PO, int alpha, in
         F = _mm256_or_si256(F, _mm256_andnot_si256(_mm256_cmpeq_epi64(rmO, rM), rmO));
         if (_mm256_testz_si256(F, _mm256_broadcastq_epi64(*(__m128i *) &bit_around[place]))) {    // pass
             ++search->n_nodes;
+            ALL_SPLIT_COUNT_NWS_VISIT();
 #if USE_SEARCH_STATISTICS
             ++search->n_nodes_discs[63];
 #endif
@@ -164,6 +170,8 @@ static int vectorcall last2_nws(Search *search, __m128i OP, int alpha, uint32_t 
     uint64_t opponent = _mm_extract_epi64(OP, 1);
 
     ++search->n_nodes;
+
+    ALL_SPLIT_COUNT_NWS_VISIT();
     #if USE_SEARCH_STATISTICS
         ++search->n_nodes_discs[62];
     #endif
@@ -190,6 +198,7 @@ static int vectorcall last2_nws(Search *search, __m128i OP, int alpha, uint32_t 
  
     // pass
     ++search->n_nodes;
+    ALL_SPLIT_COUNT_NWS_VISIT();
     #if USE_SEARCH_STATISTICS
         ++search->n_nodes_discs[62];
     #endif
@@ -240,6 +249,7 @@ static int vectorcall last3_nws(Search *search, __m128i OP, int alpha, uint32_t 
     int pol = 1;
     do {
         ++search->n_nodes;
+        ALL_SPLIT_COUNT_NWS_VISIT();
         #if USE_SEARCH_STATISTICS
             ++search->n_nodes_discs[61];
         #endif
@@ -348,6 +358,7 @@ int last4_nws(Search *search, int alpha) {
     int pol = 1;
     do {
         ++search->n_nodes;
+        ALL_SPLIT_COUNT_NWS_VISIT();
         #if USE_SEARCH_STATISTICS
             ++search->n_nodes_discs[60];
         #endif

@@ -26,6 +26,7 @@
 */
 static int last2_nws(Search *search, int alpha, uint_fast8_t p0, uint_fast8_t p1, Board board) {
     ++search->n_nodes;
+    ALL_SPLIT_COUNT_NWS_VISIT();
 #if USE_SEARCH_STATISTICS
     ++search->n_nodes_discs[62];
 #endif
@@ -46,6 +47,7 @@ static int last2_nws(Search *search, int alpha, uint_fast8_t p0, uint_fast8_t p1
         v = last1(search, board.opponent ^ flip.flip, alpha, p0);
     } else { // pass
         ++search->n_nodes;
+        ALL_SPLIT_COUNT_NWS_VISIT();
 #if USE_SEARCH_STATISTICS
         ++search->n_nodes_discs[62];
 #endif
@@ -107,6 +109,7 @@ static int last3_nws(Search *search, int alpha, uint_fast8_t p0, uint_fast8_t p1
     int pol = 1;
     do {
         ++search->n_nodes;
+        ALL_SPLIT_COUNT_NWS_VISIT();
 #if USE_SEARCH_STATISTICS
         ++search->n_nodes_discs[61];
 #endif
@@ -217,6 +220,7 @@ int last4_nws(Search *search, int alpha) {
     int pol = 1;
     do {
         ++search->n_nodes;
+        ALL_SPLIT_COUNT_NWS_VISIT();
 #if USE_SEARCH_STATISTICS
         ++search->n_nodes_discs[60];
 #endif

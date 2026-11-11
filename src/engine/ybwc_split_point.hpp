@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <mutex>
 #include <thread>
+#include "ybwc_all_split_stats.hpp"
 
 // Synchronization is needed only when taking or completing a whole subtree.
 // No lock is held while searching it (including any nested split points).
@@ -78,6 +79,13 @@ public:
 
 private:
     std::mutex mutex_;
+#if EGAROUCID_YBWC_ALL_SPLIT
+    bool early_all_ = false;
+#endif
+#if EGAROUCID_YBWC_ALL_SPLIT_STATS
+    std::array<uint64_t, 64> early_move_nodes_{};
+    int early_cut_ordinal_ = 0;
+#endif
     std::array<int, 64> moves_{};
     int count_ = 0;
     int next_ = 0;
@@ -136,6 +144,37 @@ public:
         moves_[count_++] = index;
     }
     int move_count() const { return count_; }
+    void set_early_all(bool early) {
+#if EGAROUCID_YBWC_ALL_SPLIT
+        early_all_ = early;
+#endif
+    }
+    bool is_early_all() const {
+#if EGAROUCID_YBWC_ALL_SPLIT
+        return early_all_;
+#else
+        return false;
+#endif
+    }
+#if EGAROUCID_YBWC_ALL_SPLIT_STATS
+    // A move is claimed once: only its worker writes this array element.
+    // Read these elements only after ALL helpers and joiners have retired.
+    void record_early_nodes(int ordinal, uint64_t nodes) {
+        if (is_early_all()) early_move_nodes_[ordinal - 1] = nodes;
+    }
+    void collect_early_stats() const {
+        if (!is_early_all()) return;
+        all_split_count.fetch_add(1, std::memory_order_relaxed);
+        if (early_cut_ordinal_) {
+            all_split_fail_high.fetch_add(1, std::memory_order_relaxed);
+            (early_cut_ordinal_ == 1 ? all_split_first_fail_high : all_split_later_fail_high)
+                .fetch_add(1, std::memory_order_relaxed);
+            uint64_t nodes = 0;
+            for (int i = early_cut_ordinal_; i < count_; ++i) nodes += early_move_nodes_[i];
+            all_split_after_cut_nodes.fetch_add(nodes, std::memory_order_relaxed);
+        }
+    }
+#endif
     bool *cancellation_flag() { return &searching_; }
     bool searching() const {
         return std::atomic_ref<bool>(const_cast<bool&>(searching_)).load(std::memory_order_relaxed);
@@ -175,7 +214,12 @@ public:
             if (pv_ && bound != Bound::upper && value > alpha()) {
                 alpha_.store(value, std::memory_order_relaxed);
             }
-            if (bound != Bound::upper && value >= beta_) cancel();
+            if (bound != Bound::upper && value >= beta_) {
+#if EGAROUCID_YBWC_ALL_SPLIT_STATS
+                early_cut_ordinal_ = work.ordinal;
+#endif
+                cancel();
+            }
         }
         // The caller still works for this split, so it is linked if its
         // owner linked it, and every ancestor is alive.

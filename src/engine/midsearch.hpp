@@ -405,7 +405,7 @@ int nega_scout_node(Search *search, int alpha, int beta, const int depth, const 
                         g = -nega_scout_node(search, -beta, -alpha, depth - 1, false, move_list[move_idx].n_legal, is_end_search, search_child_node_type(node_type), cancellation);
                         PV_STATS_AFTER(0, g, alpha);
                     } else{
-                        g = -nega_alpha_ordering_nws(search, -alpha - 1, depth - 1, child_nws_hint(move_list[move_idx], is_end_search), move_list[move_idx].n_legal, is_end_search, cancellation);
+                        g = -nega_alpha_ordering_nws(search, -alpha - 1, depth - 1, child_nws_hint(move_list[move_idx], is_end_search).with_expected(Nws_expected_node::cut), move_list[move_idx].n_legal, is_end_search, cancellation);
                         PV_STATS_AFTER(1, g, alpha);
                         if (alpha < g && g < beta) {
                             PV_STATS_BEFORE();
@@ -745,7 +745,7 @@ std::pair<int, int> first_nega_scout_legal(Search *search, int alpha, int beta, 
                         g = -nega_scout_node(search, -beta, -alpha, depth - 1, false, move_list[move_idx].n_legal, is_end_search, SEARCH_NODE_PV, searching);
                         PV_STATS_AFTER(0, g, alpha);
                     } else{
-                        g = -nega_alpha_ordering_nws(search, -alpha - 1, depth - 1, child_nws_hint(move_list[move_idx], is_end_search), move_list[move_idx].n_legal, is_end_search, searching);
+                        g = -nega_alpha_ordering_nws(search, -alpha - 1, depth - 1, child_nws_hint(move_list[move_idx], is_end_search).with_expected(Nws_expected_node::cut), move_list[move_idx].n_legal, is_end_search, searching);
                         PV_STATS_AFTER(1, g, alpha);
                         if (alpha < g && g < beta) {
                             PV_STATS_BEFORE();
@@ -914,7 +914,7 @@ Analyze_result first_nega_scout_analyze(Search *search, int alpha, int beta, con
                         if (res.alt_score == -SEARCH_SCORE_INF) {
                             g = -nega_scout_node(search, -beta, -alpha, depth - 1, false, move_list[move_idx].n_legal, is_end_search, SEARCH_NODE_PV, searching);
                         } else{
-                            g = -nega_alpha_ordering_nws(search, -alpha - 1, depth - 1, child_nws_hint(move_list[move_idx], is_end_search), move_list[move_idx].n_legal, is_end_search, searching);
+                            g = -nega_alpha_ordering_nws(search, -alpha - 1, depth - 1, child_nws_hint(move_list[move_idx], is_end_search).with_expected(Nws_expected_node::cut), move_list[move_idx].n_legal, is_end_search, searching);
                             if (alpha < g && g < beta) {
                                 g = -nega_scout_node(search, -beta, -g, depth - 1, false, move_list[move_idx].n_legal, is_end_search, SEARCH_NODE_PV, searching);
                             }
