@@ -43,6 +43,7 @@ struct Ybwc_join_context {
     bool pv;
     Search_node_type node_type;
     const Search_cancellation_context *cancellation;
+    int move_offset = 0;
 #if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES)
     Pv_parallel_trace *pv_trace = nullptr;
 #endif
@@ -58,10 +59,12 @@ inline void ybwc_shared_worker(
 #if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES)
     , Pv_parallel_trace *pv_trace = nullptr
 #endif
+    , int move_offset = 0, const Ybwc_split_point *waiting = nullptr
 ) {
-    auto work = first ? first : split.take();
+    auto work = waiting && !waiting->has_running_workers() ? Ybwc_split_point::Work{} : (first ? first : split.take());
     while (work && global_searching && is_searching(cancellation)) {
 #if EGAROUCID_YBWC_ALL_SPLIT_STATS
+        const auto elsewhere_start = waiting ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
         struct Move_stats {
             Search *search;
             Ybwc_split_point &split;
@@ -85,7 +88,7 @@ inline void ybwc_shared_worker(
         if (pv_work) pv_work->pos = move.flip.pos;
 #endif
         const int reduction = !pv && (USE_MID_LMR_ALL_PATHS || !helper)
-            ? mid_nws_lmr_reduction(search, depth, work.ordinal - (split.is_early_all() ? 1 : 0), is_end_search) : 0;
+            ? mid_nws_lmr_reduction(search, depth, move_offset + work.ordinal - (split.is_early_all() ? 1 : 0), is_end_search) : 0;
         g = -nega_alpha_ordering_nws(search, -work.alpha - 1, depth - 1 - reduction,
             hint, move.n_legal, is_end_search, cancellation);
         if (reduction && g > work.alpha && is_searching(cancellation)) {
@@ -142,6 +145,13 @@ inline void ybwc_shared_worker(
             }
         }
         ybwc_undo_child(search, &move.flip, end_move);
+#if EGAROUCID_YBWC_ALL_SPLIT_STATS
+        if (waiting) {
+            const uint64_t ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - elsewhere_start).count();
+            auto old = ybwc_stats_elsewhere_move_max_ns.load(std::memory_order_relaxed);
+            while (old < ns && !ybwc_stats_elsewhere_move_max_ns.compare_exchange_weak(old, ns, std::memory_order_relaxed)) {}
+        }
+#endif
 #if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES)
         if (pv_work) pv_work->value = g;
 #endif
@@ -157,19 +167,24 @@ inline void ybwc_shared_worker(
             // Every fail-high below beta must have been fully re-searched.
             std::terminate();
         }
+        if (waiting && !waiting->has_running_workers()) break;
         work = split.take();
     }
 }
 
 // Searches moves of split on a copy of its seed until none are left, then
 // retires from the split. Used for helpers and joiners alike.
-inline void ybwc_run_shared_worker(Ybwc_split_point &split, const Ybwc_join_context &context) {
+inline void ybwc_run_shared_worker(Ybwc_split_point &split, const Ybwc_join_context &context,
+    const Ybwc_split_point *waiting = nullptr) {
     uint64_t nodes;
     {
         const Ybwc_current_split_scope scope(&split);
         Search local;
         ybwc_copy_search(&local, *context.seed);
         local.n_nodes = 0;
+        // An unrelated helper must never wait on nested parallel work: that
+        // could create a cycle between two owners helping each other.
+        if (waiting) local.use_multi_thread = false;
 #if EGAROUCID_YBWC_ALL_SPLIT_STATS
         local.n_ybwc_wasted = 0;
 #endif
@@ -178,6 +193,7 @@ inline void ybwc_run_shared_worker(Ybwc_split_point &split, const Ybwc_join_cont
 #if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES)
             , context.pv_trace
 #endif
+            , context.move_offset, waiting
         );
         nodes = local.n_nodes;
     }
@@ -236,10 +252,53 @@ inline bool ybwc_help_descendant(Ybwc_split_point &split) {
     return true;
 }
 
+#if EGAROUCID_YBWC_OWNER_ELSEWHERE_DEPTH > 0
+inline bool ybwc_help_elsewhere(Ybwc_split_point &waiting) {
+    Ybwc_split_point *target = nullptr;
+    auto visit = [&](Ybwc_split_point &s) {
+        const auto *c = static_cast<const Ybwc_join_context *>(s.join_context());
+        if (!c || c->depth - 1 > EGAROUCID_YBWC_OWNER_ELSEWHERE_DEPTH || !waiting.has_running_workers()) return false;
+        return s.try_admit_joiner_locked(ybwc_join_max_workers(s));
+    };
+    {
+        std::lock_guard registry_lock(ybwc_root_registry.mutex());
+        for (int i = 0; i < ybwc_root_registry.size_locked() && !target; ++i) {
+            auto *root = ybwc_root_registry.at_locked(i);
+            std::lock_guard lock(root->mutex());
+            if (visit(*root)) target = root;
+            else target = ybwc_visit_descendants_locked(*root, YBWC_JOIN_MAX_LEVELS, visit);
+        }
+    }
+    if (!target) return false;
+#if EGAROUCID_YBWC_ALL_SPLIT_STATS
+    ybwc_stats_owner_elsewhere.fetch_add(1, std::memory_order_relaxed);
+#endif
+    ybwc_run_shared_worker(*target, *static_cast<const Ybwc_join_context *>(target->join_context()), &waiting);
+    return true;
+}
+#endif
+
 #if USE_YBWC_IDLE_JOIN
 inline int ybwc_split_task_limit(const Ybwc_join_context &context) {
     return context.is_end_search ? YBWC_END_MAX_SPLIT_TASKS : context.seed->mid_split_task_limit;
 }
+
+#if EGAROUCID_YBWC_ALL_SPLIT_STATS
+// Called with the registry lock. Traverse the full tree for pending work;
+// only the first 16 levels count as reachable for the actual idle joiner.
+inline void ybwc_sample_split_locked(Ybwc_split_point &s, int level, bool &pending, bool &joinable) {
+    if (s.has_unstarted_locked()) {
+        pending = true;
+        const auto *c = static_cast<const Ybwc_join_context *>(s.join_context());
+        if (level <= YBWC_JOIN_MAX_LEVELS && s.can_admit_joiner_locked(ybwc_join_max_workers(s)) &&
+            thread_pool.can_claim_idle_worker(c->seed->thread_id, ybwc_split_task_limit(*c))) joinable = true;
+    }
+    for (auto *child = s.first_child_locked(); child; child = child->next_sibling_locked()) {
+        std::lock_guard lock(child->mutex());
+        ybwc_sample_split_locked(*child, level + 1, pending, joinable);
+    }
+}
+#endif
 
 // Run by an idle pool worker before it sleeps: joins a split anywhere in the
 // registered trees, like a helper pushed there late. Without it, a split
@@ -256,6 +315,17 @@ inline bool ybwc_idle_join() noexcept {
     Ybwc_split_point *target = nullptr;
     {
         std::lock_guard registry_lock(ybwc_root_registry.mutex());
+#if EGAROUCID_YBWC_ALL_SPLIT_STATS
+        bool pending = false, joinable = false;
+        for (int i = 0; i < ybwc_root_registry.size_locked(); ++i) {
+            auto *root = ybwc_root_registry.at_locked(i);
+            std::lock_guard lock(root->mutex());
+            ybwc_sample_split_locked(*root, 0, pending, joinable);
+        }
+        const int category = pending ? (joinable ? 2 : 3) :
+            (ybwc_stats_unshared_pending.load(std::memory_order_relaxed) > 0 ? 1 : 0);
+        ybwc_stats_idle_samples[category].fetch_add(1, std::memory_order_relaxed);
+#endif
 #if EGAROUCID_YBWC_JOIN_PRIORITY
         auto scan = [&](auto &visit) -> Ybwc_split_point * {
             for (int i = 0; i < ybwc_root_registry.size_locked(); ++i) {
@@ -281,6 +351,24 @@ inline bool ybwc_idle_join() noexcept {
             } else {
                 target = ybwc_find_joinable_locked(*root, YBWC_JOIN_MAX_LEVELS, claim);
             }
+        }
+#endif
+#if EGAROUCID_YBWC_ADAPTIVE_CAP > 0
+        if (target == nullptr && thread_pool.get_n_idle() > 0) {
+            auto visit = [&](Ybwc_split_point &s) {
+                const auto *c = static_cast<const Ybwc_join_context *>(s.join_context());
+                const int cap = c && !c->is_end_search ? 2 * EGAROUCID_YBWC_ADAPTIVE_CAP : EGAROUCID_YBWC_ADAPTIVE_CAP;
+                return s.try_admit_joiner_locked(std::max(cap, ybwc_join_max_workers(s)), claim);
+            };
+            for (int i = 0; i < ybwc_root_registry.size_locked() && !target; ++i) {
+                auto *root = ybwc_root_registry.at_locked(i);
+                std::lock_guard lock(root->mutex());
+                if (visit(*root)) target = root;
+                else target = ybwc_visit_descendants_locked(*root, YBWC_JOIN_MAX_LEVELS, visit);
+            }
+#if EGAROUCID_YBWC_ALL_SPLIT_STATS
+            if (target) ybwc_stats_cap_joins.fetch_add(1, std::memory_order_relaxed);
+#endif
         }
 #endif
     }
@@ -321,6 +409,7 @@ inline bool ybwc_search_shared(
 #if EGAROUCID_YBWC_JOIN_PRIORITY
     , bool predicted_all = false
 #endif
+    , int late_min = 0, int move_offset = 0
 ) {
     if (!global_searching || !is_searching(parent)) return false;
 #if USE_YBWC_HELPFUL_MASTER
@@ -348,7 +437,7 @@ inline bool ybwc_search_shared(
                 ? YBWC_END_LOW_DEPTH_N_YOUNGER_CHILD : YBWC_END_N_YOUNGER_CHILD))
         : (child_depth <= YBWC_MID_LOW_DEPTH_N_YOUNGER_CHILD_MAX_DEPTH
             ? YBWC_MID_LOW_DEPTH_N_YOUNGER_CHILD : YBWC_MID_N_YOUNGER_CHILD);
-    if (split.move_count() <= min_younger) return false;
+    if (late_min ? split.move_count() < late_min : split.move_count() <= min_younger) return false;
 
     // Reserve work for the parent before helpers can claim the remaining moves.
     const auto parent_work = split.take();
@@ -361,7 +450,7 @@ inline bool ybwc_search_shared(
 #if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES)
     Pv_parallel_trace pv_trace;
 #endif
-    const Ybwc_join_context join_context{&seed, moves, depth, is_end_search, pv, node_type, &cancellation
+    const Ybwc_join_context join_context{&seed, moves, depth, is_end_search, pv, node_type, &cancellation, move_offset
 #if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES)
         , pv && pv_parent ? &pv_trace : nullptr
 #endif
@@ -401,6 +490,7 @@ inline bool ybwc_search_shared(
 #if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES)
             , join_context.pv_trace
 #endif
+            , move_offset
         );
         // Every move has been handed out; only helpers and joiners remain.
 #if USE_YBWC_HELPFUL_MASTER
@@ -415,6 +505,9 @@ inline bool ybwc_search_shared(
             {
                 YBWC_IDLE_SCOPE(YBWC_IDLE_OWNER_HELP);
                 if (ybwc_help_descendant(split)) continue;
+#if EGAROUCID_YBWC_OWNER_ELSEWHERE_DEPTH > 0
+                if (ybwc_help_elsewhere(split)) continue;
+#endif
             }
 #endif
             YBWC_IDLE_SCOPE(YBWC_IDLE_OWNER_SLEEP);

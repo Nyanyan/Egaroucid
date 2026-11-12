@@ -486,10 +486,16 @@ inline void ybwc_search_young_brothers_nws(Search *search, int alpha, int *v, in
     bool searched;
     int n_searched = 0;
     int n_moves_seen = 0;
+#if EGAROUCID_YBWC_ALL_SPLIT_STATS
+    Ybwc_unshared_stats unshared_stats;
+#endif
     for (int move_idx = 0; move_idx < canput && is_searching(cancellation); ++move_idx) {
         //swap_next_best_move(move_list, move_idx, canput);
         if (move_list[move_idx].flip.flip) {
-#if USE_SHARED_YBWC && YBWC_RETRY_SHARED_SPLIT
+#if EGAROUCID_YBWC_ALL_SPLIT_STATS
+            unshared_stats.set_remaining(0);
+#endif
+#if USE_SHARED_YBWC && (YBWC_RETRY_SHARED_SPLIT || EGAROUCID_YBWC_LATE_MIN_MOVES > 0)
             // The shared split was declined because every thread was busy. If
             // one has become free, share the moves still left instead of
             // handing it single moves. Searched moves are cleared already.
@@ -506,10 +512,29 @@ inline void ybwc_search_young_brothers_nws(Search *search, int alpha, int *v, in
 #endif
     , predicted_all
 #endif
+#if EGAROUCID_YBWC_LATE_MIN_MOVES > 0
+#if !EGAROUCID_YBWC_JOIN_PRIORITY
+#if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES)
+    , nullptr
+#endif
+#if EGAROUCID_YBWC_ALL_SPLIT
+    , false
+#endif
+#endif
+    , EGAROUCID_YBWC_LATE_MIN_MOVES, n_moves_seen
+#endif
     )
             ) {
+#if EGAROUCID_YBWC_ALL_SPLIT_STATS
+                ybwc_stats_late_splits.fetch_add(1, std::memory_order_relaxed);
+#endif
                 return;
             }
+#endif
+#if EGAROUCID_YBWC_ALL_SPLIT_STATS
+            int future_moves = -1;
+            for (int i = move_idx; i < canput; ++i) future_moves += bool(move_list[i].flip.flip);
+            unshared_stats.set_remaining(future_moves);
 #endif
             ++n_moves_seen;
             searched = false;
@@ -641,10 +666,16 @@ inline void ybwc_search_young_brothers_nws(Search *search, int alpha, int *v, in
     bool searched;
     int n_searched = 0;
     int n_moves_seen = 0;
+#if EGAROUCID_YBWC_ALL_SPLIT_STATS
+    Ybwc_unshared_stats unshared_stats;
+#endif
     for (int move_idx = 0; move_idx < canput && is_searching(cancellation); ++move_idx) {
         //swap_next_best_move(move_list, move_idx, canput);
         if (move_list[move_idx].flip.flip) {
-#if USE_SHARED_YBWC && YBWC_RETRY_SHARED_SPLIT
+#if EGAROUCID_YBWC_ALL_SPLIT_STATS
+            unshared_stats.set_remaining(0);
+#endif
+#if USE_SHARED_YBWC && (YBWC_RETRY_SHARED_SPLIT || EGAROUCID_YBWC_LATE_MIN_MOVES > 0)
             // The shared split was declined because every thread was busy. If
             // one has become free, share the moves still left instead of
             // handing it single moves. Searched moves are cleared already.
@@ -661,10 +692,29 @@ inline void ybwc_search_young_brothers_nws(Search *search, int alpha, int *v, in
 #endif
     , predicted_all
 #endif
+#if EGAROUCID_YBWC_LATE_MIN_MOVES > 0
+#if !EGAROUCID_YBWC_JOIN_PRIORITY
+#if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES)
+    , nullptr
+#endif
+#if EGAROUCID_YBWC_ALL_SPLIT
+    , false
+#endif
+#endif
+    , EGAROUCID_YBWC_LATE_MIN_MOVES, n_moves_seen
+#endif
     )
             ) {
+#if EGAROUCID_YBWC_ALL_SPLIT_STATS
+                ybwc_stats_late_splits.fetch_add(1, std::memory_order_relaxed);
+#endif
                 return;
             }
+#endif
+#if EGAROUCID_YBWC_ALL_SPLIT_STATS
+            int future_moves = -1;
+            for (int i = move_idx; i < canput; ++i) future_moves += bool(move_list[i].flip.flip);
+            unshared_stats.set_remaining(future_moves);
 #endif
             ++n_moves_seen;
             searched = false;
@@ -808,12 +858,40 @@ void ybwc_search_young_brothers(Search *search, int *alpha, int *beta, int *v, i
     bool cutoff_found = false;
     int n_searched = 0;
     int n_moves_seen = 0;
+#if EGAROUCID_YBWC_ALL_SPLIT_STATS
+    Ybwc_unshared_stats unshared_stats;
+#endif
 #if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES)
     Pv_parallel_trace pv_trace;
     int pv_alphas[MAX_N_BRANCHES] = {};
 #endif
     for (int move_idx = 0; move_idx < canput && search_cancellation_load(searching) && search_cancellation_load(&n_searching); ++move_idx) {
         if (move_list[move_idx].flip.flip) {
+#if EGAROUCID_YBWC_ALL_SPLIT_STATS
+            unshared_stats.set_remaining(0);
+#endif
+#if USE_SHARED_YBWC && EGAROUCID_YBWC_LATE_MIN_MOVES > 0
+            if (n_moves_seen > 0 && running_count == 0 &&
+                ybwc_search_shared(search, alpha, *beta, v, best_move, depth, is_end_search,
+                    move_list.data(), canput, node_type, true, shared_parent PV_STATS_PARENT_FORWARD
+#if EGAROUCID_YBWC_ALL_SPLIT
+                    , false
+#endif
+#if EGAROUCID_YBWC_JOIN_PRIORITY
+                    , false
+#endif
+                    , EGAROUCID_YBWC_LATE_MIN_MOVES, n_moves_seen)) {
+#if EGAROUCID_YBWC_ALL_SPLIT_STATS
+                ybwc_stats_late_splits.fetch_add(1, std::memory_order_relaxed);
+#endif
+                return;
+            }
+#endif
+#if EGAROUCID_YBWC_ALL_SPLIT_STATS
+            int future_moves = -1;
+            for (int i = move_idx; i < canput; ++i) future_moves += bool(move_list[i].flip.flip);
+            unshared_stats.set_remaining(future_moves);
+#endif
             ++n_moves_seen;
             bool move_done = false;
             const Nws_node_hint child_hint = child_nws_hint(move_list[move_idx], is_end_search).with_expected(Nws_expected_node::cut);
@@ -966,12 +1044,40 @@ void ybwc_search_young_brothers(Search *search, int *alpha, int *beta, int *v, i
     bool cutoff_found = false;
     int n_searched = 0;
     int n_moves_seen = 0;
+#if EGAROUCID_YBWC_ALL_SPLIT_STATS
+    Ybwc_unshared_stats unshared_stats;
+#endif
 #if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES)
     Pv_parallel_trace pv_trace;
     int pv_alphas[MAX_N_BRANCHES] = {};
 #endif
     for (int move_idx = 0; move_idx < canput && is_searching(parent_cancellation) && search_cancellation_load(&n_searching); ++move_idx) {
         if (move_list[move_idx].flip.flip) {
+#if EGAROUCID_YBWC_ALL_SPLIT_STATS
+            unshared_stats.set_remaining(0);
+#endif
+#if USE_SHARED_YBWC && EGAROUCID_YBWC_LATE_MIN_MOVES > 0
+            if (n_moves_seen > 0 && running_count == 0 &&
+                ybwc_search_shared(search, alpha, *beta, v, best_move, depth, is_end_search,
+                    move_list, canput, node_type, true, parent_cancellation PV_STATS_PARENT_FORWARD
+#if EGAROUCID_YBWC_ALL_SPLIT
+                    , false
+#endif
+#if EGAROUCID_YBWC_JOIN_PRIORITY
+                    , false
+#endif
+                    , EGAROUCID_YBWC_LATE_MIN_MOVES, n_moves_seen)) {
+#if EGAROUCID_YBWC_ALL_SPLIT_STATS
+                ybwc_stats_late_splits.fetch_add(1, std::memory_order_relaxed);
+#endif
+                return;
+            }
+#endif
+#if EGAROUCID_YBWC_ALL_SPLIT_STATS
+            int future_moves = -1;
+            for (int i = move_idx; i < canput; ++i) future_moves += bool(move_list[i].flip.flip);
+            unshared_stats.set_remaining(future_moves);
+#endif
             ++n_moves_seen;
             bool move_done = false;
             const Nws_node_hint child_hint = child_nws_hint(move_list[move_idx], is_end_search).with_expected(Nws_expected_node::cut);

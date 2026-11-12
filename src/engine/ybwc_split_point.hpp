@@ -368,6 +368,9 @@ public:
         if (1 + running_.load(std::memory_order_relaxed) >= max_workers) return false;
         return true;
     }
+#if EGAROUCID_YBWC_ALL_SPLIT_STATS
+    bool has_unstarted_locked() const { return join_context_ && searching() && next_ < count_; }
+#endif
 };
 
 // The split whose move the current thread is searching. A split created on

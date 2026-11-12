@@ -2,7 +2,6 @@
 #pragma once
 #include "ybwc_split_point.hpp"
 
-#if EGAROUCID_YBWC_JOIN_PRIORITY
 // The caller holds node's mutex. Never retain a pointer after releasing its
 // parent lock unless a worker has actually been admitted to that split.
 template <typename Visit>
@@ -23,6 +22,7 @@ inline Ybwc_split_point *ybwc_visit_descendants_locked(Ybwc_split_point &node, i
 // scan rechecks eligibility under the same parent-before-child locks and
 // admits a worker before returning a pointer. If the best rank disappeared,
 // try the lower ranks; equal ranks retain the established traversal order.
+#if EGAROUCID_YBWC_JOIN_PRIORITY
 template <typename Scan, typename Limit, typename Eligible, typename Claim>
 inline Ybwc_split_point *ybwc_choose_priority(Scan &scan, Limit &limit, Eligible &eligible, Claim &claim) {
     int best = -1;

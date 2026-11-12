@@ -368,6 +368,24 @@ static_assert(MPC_MAX_PROBE_NESTING >= 1 && MPC_MAX_PROBE_NESTING <= 2);
 #ifndef EGAROUCID_YBWC_JOIN_PRIORITY
 #define EGAROUCID_YBWC_JOIN_PRIORITY 0
 #endif
+// W5 experiments. 0 preserves 726e67041. Late hand-out changes only a
+// retried split's minimum count of unstarted moves (owner move included).
+#ifndef EGAROUCID_YBWC_LATE_MIN_MOVES
+#define EGAROUCID_YBWC_LATE_MIN_MOVES 0
+#endif
+// A waiting owner may help elsewhere at child depth <= this value, without
+// nested parallelism, checking its own completion between moves. 0 disables.
+#ifndef EGAROUCID_YBWC_OWNER_ELSEWHERE_DEPTH
+#define EGAROUCID_YBWC_OWNER_ELSEWHERE_DEPTH 0
+#endif
+// Idle pool workers first try the normal caps everywhere. Only if that
+// fails, allow this many workers (owner included) on an endgame split and
+// twice this many on a midgame split. 0 disables the second pass.
+#ifndef EGAROUCID_YBWC_ADAPTIVE_CAP
+#define EGAROUCID_YBWC_ADAPTIVE_CAP 0
+#endif
+static_assert(EGAROUCID_YBWC_LATE_MIN_MOVES == 0 || EGAROUCID_YBWC_LATE_MIN_MOVES >= 2);
+static_assert(EGAROUCID_YBWC_OWNER_ELSEWHERE_DEPTH >= 0 && EGAROUCID_YBWC_ADAPTIVE_CAP >= 0);
 #define EGAROUCID_YBWC_PREDICT (EGAROUCID_YBWC_ALL_SPLIT || EGAROUCID_YBWC_CUT_DELAY > 0 || EGAROUCID_YBWC_JOIN_PRIORITY)
 static_assert(EGAROUCID_YBWC_CUT_DELAY >= 0, "CUT delay must be nonnegative");
 
