@@ -364,7 +364,7 @@ int nega_scout_node(Search *search, int alpha, int beta, const int depth, const 
         PV_STATS_SCORE(move_list, canput);
         MO_STATS_SCORED(move_list, canput);
 #if USE_YBWC_NEGASCOUT
-        if (search->use_multi_thread && ybwc_can_split_child(search->mpc_level, depth - 1, is_end_search)) {
+        if (search->use_multi_thread && ybwc_can_split_child(search->mpc_level, depth - 1, is_end_search, thread_pool.size() > 0)) {
             move_list_sort(move_list, canput);
             if (move_list[0].flip.flip) {
                 if (!serial_searched) {
@@ -712,7 +712,7 @@ std::pair<int, int> first_nega_scout_legal(Search *search, int alpha, int beta, 
 #if USE_YBWC_NEGASCOUT
         if (
             search->use_multi_thread && 
-            ybwc_can_split_child(search->mpc_level, depth - 1, is_end_search) //&&
+            ybwc_can_split_child(search->mpc_level, depth - 1, is_end_search, thread_pool.size() > 0) //&&
             //((!is_end_search && depth - 1 <= YBWC_MID_SPLIT_MAX_DEPTH) || (is_end_search && depth - 1 <= YBWC_END_SPLIT_MAX_DEPTH))
         ) {
             move_list_sort(move_list, canput);
@@ -873,7 +873,7 @@ Analyze_result first_nega_scout_analyze(Search *search, int alpha, int beta, con
         transposition_table.get_moves_any_level(&search->board, hash_code, moves);
         move_list_evaluate(search, move_list, canput, moves, depth, alpha, beta, is_end_search, searching);
 #if USE_YBWC_NEGASCOUT_ANALYZE
-        if (search->use_multi_thread && depth - 1 >= YBWC_MID_SPLIT_MIN_DEPTH) {
+        if (search->use_multi_thread && depth - 1 >= ybwc_mid_ordering_min_depth(thread_pool.size() > 0)) {
             move_list_sort(move_list);
             bool book_used = false;
             search->move(&move_list[0].flip);

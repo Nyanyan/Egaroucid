@@ -545,7 +545,7 @@ int nega_alpha_ordering_nws(Search *search, int alpha, const int depth, const Nw
 #if EGAROUCID_YBWC_PREDICT
     Nws_expected_node expected = node_hint.expected_node();
     const bool can_split_early = EGAROUCID_YBWC_ALL_SPLIT && search->use_multi_thread &&
-        ybwc_can_split_child(search->mpc_level, depth - 1, is_end_search) &&
+        ybwc_can_split_child(search->mpc_level, depth - 1, is_end_search, thread_pool.size() > 0) &&
         // Endgame MPC probes use midgame search with is_end_search=false.
         // Keep their early splits under the endgame switch as well.
         depth - 1 >= ((is_end_search || search->in_end_mpc_probe)
@@ -558,7 +558,7 @@ int nega_alpha_ordering_nws(Search *search, int alpha, const int depth, const Nw
     if (can_split_early || (search->use_multi_thread &&
         (EGAROUCID_YBWC_ALL_SPLIT_PARENT ||
             ((EGAROUCID_YBWC_CUT_DELAY > 0 || EGAROUCID_YBWC_JOIN_PRIORITY) &&
-                ybwc_can_split_child(search->mpc_level, depth - 1, is_end_search) &&
+                ybwc_can_split_child(search->mpc_level, depth - 1, is_end_search, thread_pool.size() > 0) &&
                 (!search->in_end_mpc_probe || depth - 1 >= YBWC_END_PROBE_SPLIT_MIN_DEPTH))))) {
         int lower = -SEARCH_SCORE_MAX, upper = SEARCH_SCORE_MAX;
         const int min_depth = EGAROUCID_YBWC_ALL_SPLIT_TT_DEPTH_GAP < 0 ? -1
@@ -718,7 +718,7 @@ int nega_alpha_ordering_nws(Search *search, int alpha, const int depth, const Nw
 #if USE_YBWC_NWS
         if (
             search->use_multi_thread && 
-            ybwc_can_split_child(search->mpc_level, depth - 1, is_end_search) &&
+            ybwc_can_split_child(search->mpc_level, depth - 1, is_end_search, thread_pool.size() > 0) &&
             (!search->in_end_mpc_probe || depth - 1 >= YBWC_END_PROBE_SPLIT_MIN_DEPTH) //&&
             //((!is_end_search && depth - 1 <= YBWC_MID_SPLIT_MAX_DEPTH) || (is_end_search && depth - 1 <= YBWC_END_SPLIT_MAX_DEPTH))
         ) {

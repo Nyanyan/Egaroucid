@@ -281,6 +281,31 @@ inline void copy_eval_search_live(Eval_search *dst, const Eval_search &src) {
 #endif
 }
 
+// A detached helper cannot undo below its starting slot. Keep the current
+// pattern features and the last materialized NNUE lanes plus pending moves.
+// Do not materialize lanes in src: it is an immutable seed shared by helpers.
+inline void copy_eval_search_compact(Eval_search *dst, const Eval_search &src) {
+#if USE_SIMD && defined(EGAROUCID_NNUE_OWN_LANES) && !defined(USE_NNUE_EVALUATION)
+    const size_t i = src.feature_idx;
+    dst->features[i] = src.features[i];
+    size_t anchor = i;
+    while (anchor && !src.nnue_valid[anchor]) --anchor;
+    dst->nnue_lanes[anchor] = src.nnue_lanes[anchor];
+    dst->nnue_occ[anchor] = src.nnue_occ[anchor];
+    std::memset(dst->nnue_valid, 0, i + 1);
+    dst->nnue_valid[anchor] = 1;
+    for (size_t j = anchor + 1; j <= i; ++j) {
+        dst->nnue_flip[j] = src.nnue_flip[j];
+        dst->nnue_pos[j] = src.nnue_pos[j];
+        dst->nnue_mover_other[j] = src.nnue_mover_other[j];
+    }
+    dst->nnue_pass_parity = src.nnue_pass_parity;
+    dst->feature_idx = src.feature_idx;
+#else
+    copy_eval_search_live(dst, src);
+#endif
+}
+
 /*
     @brief constants of 3 ^ N
 */

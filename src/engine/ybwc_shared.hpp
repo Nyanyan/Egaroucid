@@ -11,10 +11,10 @@
 #include "ybwc_split_point.hpp"
 #include "ybwc_join_priority.hpp"
 
-// Copy of a Search for a split's seed or worker. With YBWC_LIVE_SEARCH_COPY only the evaluation slots up to
-// the current ply are copied (copy_eval_search_live); the search is the same.
+// Immutable seed / private helper copy. The compact option keeps the current
+// pattern slot and NNUE anchor/chain; the live option keeps slots 0..current.
 inline void ybwc_copy_search(Search *dst, const Search &src) {
-#if YBWC_LIVE_SEARCH_COPY
+#if YBWC_LIVE_SEARCH_COPY || EGAROUCID_YBWC_COMPACT_SEARCH_COPY
     static_assert(std::is_trivially_copyable_v<Search> && std::is_standard_layout_v<Search>, "a split copies Search byte by byte");
 #if defined(__clang__)
     #pragma clang diagnostic push
@@ -27,7 +27,11 @@ inline void ybwc_copy_search(Search *dst, const Search &src) {
     constexpr std::size_t eval_end = eval_begin + sizeof(Eval_search);
     std::memcpy(static_cast<void *>(dst), static_cast<const void *>(&src), eval_begin);
     std::memcpy(reinterpret_cast<char *>(dst) + eval_end, reinterpret_cast<const char *>(&src) + eval_end, sizeof(Search) - eval_end);
+#if EGAROUCID_YBWC_COMPACT_SEARCH_COPY
+    copy_eval_search_compact(&dst->eval, src.eval);
+#else
     copy_eval_search_live(&dst->eval, src.eval);
+#endif
 #else
     *dst = src;
 #endif
@@ -60,8 +64,20 @@ inline void ybwc_shared_worker(
     , Pv_parallel_trace *pv_trace = nullptr
 #endif
     , int move_offset = 0, const Ybwc_split_point *waiting = nullptr
+#if EGAROUCID_YBWC_COST_STATS
+    , uint64_t dispatched = 0, uint64_t dispatch_copy_ns = 0
+#endif
 ) {
     auto work = waiting && !waiting->has_running_workers() ? Ybwc_split_point::Work{} : (first ? first : split.take());
+#if EGAROUCID_YBWC_COST_STATS
+    if (dispatched && work && global_searching && is_searching(cancellation)) {
+        ybwc_cost_dispatch(dispatched);
+        ybwc_cost_add(YBWC_COST_DISPATCH_COPY, dispatch_copy_ns);
+    } else if (dispatched) {
+        ybwc_cost_add(YBWC_COST_DISPATCH_EMPTY, 0);
+        ybwc_cost_slept = false; ybwc_cost_spun = false;
+    }
+#endif
     while (work && global_searching && is_searching(cancellation)) {
 #if EGAROUCID_YBWC_ALL_SPLIT_STATS
         const auto elsewhere_start = waiting ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
@@ -175,12 +191,25 @@ inline void ybwc_shared_worker(
 // Searches moves of split on a copy of its seed until none are left, then
 // retires from the split. Used for helpers and joiners alike.
 inline void ybwc_run_shared_worker(Ybwc_split_point &split, const Ybwc_join_context &context,
-    const Ybwc_split_point *waiting = nullptr) {
+    const Ybwc_split_point *waiting = nullptr
+#if EGAROUCID_YBWC_COST_STATS
+    , uint64_t dispatched = 0
+#endif
+) {
     uint64_t nodes;
     {
         const Ybwc_current_split_scope scope(&split);
         Search local;
+#if EGAROUCID_YBWC_COST_STATS
+        const uint64_t copy_start = ybwc_cost_now();
+#endif
         ybwc_copy_search(&local, *context.seed);
+#if EGAROUCID_YBWC_COST_STATS
+        const auto copy_ns = ybwc_cost_now() - copy_start;
+        ybwc_cost_add(YBWC_COST_HELPER_COPY, copy_ns);
+        ybwc_cost_search_bytes.store(sizeof(Search), std::memory_order_relaxed);
+        if (!dispatched) { ybwc_cost_slept = false; ybwc_cost_spun = false; }
+#endif
         local.n_nodes = 0;
         // An unrelated helper must never wait on nested parallel work: that
         // could create a cycle between two owners helping each other.
@@ -194,6 +223,9 @@ inline void ybwc_run_shared_worker(Ybwc_split_point &split, const Ybwc_join_cont
             , context.pv_trace
 #endif
             , context.move_offset, waiting
+#if EGAROUCID_YBWC_COST_STATS
+            , dispatched, copy_ns
+#endif
         );
         nodes = local.n_nodes;
     }
@@ -233,6 +265,9 @@ inline Ybwc_split_point *ybwc_find_joinable_locked(Ybwc_split_point &node, int l
 // left for it. Every result the owner waits for depends on that subtree,
 // so helping never delays the owner beyond its own completion.
 inline bool ybwc_help_descendant(Ybwc_split_point &split) {
+#if EGAROUCID_YBWC_COST_STATS
+    Ybwc_cost_timer scan_timer(YBWC_COST_SCAN);
+#endif
     Ybwc_split_point *target;
     auto no_claim = [](const void *) { return true; };
     {
@@ -247,6 +282,9 @@ inline bool ybwc_help_descendant(Ybwc_split_point &split) {
 #endif
     }
     if (target == nullptr) return false;
+#if EGAROUCID_YBWC_COST_STATS
+    scan_timer.stop();
+#endif
     YBWC_IDLE_COUNT(ybwc_shared_joins);
     ybwc_run_shared_worker(*target, *static_cast<const Ybwc_join_context *>(target->join_context()));
     return true;
@@ -305,6 +343,9 @@ inline void ybwc_sample_split_locked(Ybwc_split_point &s, int level, bool &pendi
 // created while every thread was busy keeps its unclaimed moves for its own
 // few workers even after other threads become free.
 inline bool ybwc_idle_join() noexcept {
+#if EGAROUCID_YBWC_COST_STATS
+    Ybwc_cost_timer scan_timer(YBWC_COST_SCAN);
+#endif
     const Ybwc_join_context *context = nullptr;
     auto claim = [&context](const void *join_context) {
         const auto *c = static_cast<const Ybwc_join_context *>(join_context);
@@ -373,6 +414,9 @@ inline bool ybwc_idle_join() noexcept {
 #endif
     }
     if (target == nullptr) return false;
+#if EGAROUCID_YBWC_COST_STATS
+    scan_timer.stop();
+#endif
     YBWC_IDLE_COUNT(ybwc_idle_joins);
     // A notification wakes one idle thread. Wake the next one in case more
     // work is left for it.
@@ -422,6 +466,10 @@ inline bool ybwc_search_shared(
     constexpr bool waiting_owner_above = false;
 #endif
     if (thread_pool.get_n_idle() <= 0 && !waiting_owner_above) return false;
+#if EGAROUCID_YBWC_COST_STATS
+    Ybwc_cost_timer create_timer(YBWC_COST_CREATE);
+    const uint64_t nodes_before = search->n_nodes;
+#endif
     Ybwc_split_point split(*alpha, beta, *value, *best_move, pv);
 #if EGAROUCID_YBWC_JOIN_PRIORITY
     split.set_join_priority(depth, predicted_all);
@@ -445,7 +493,13 @@ inline bool ybwc_search_shared(
     const uint64_t wasted_before = search->n_ybwc_wasted;
 #endif
     Search seed;
+#if EGAROUCID_YBWC_COST_STATS
+    const uint64_t seed_copy_start = ybwc_cost_now();
+#endif
     ybwc_copy_search(&seed, *search);
+#if EGAROUCID_YBWC_COST_STATS
+    ybwc_cost_add(YBWC_COST_SEED_COPY, ybwc_cost_now() - seed_copy_start);
+#endif
     const Search_cancellation_context cancellation{split.cancellation_flag(), &parent};
 #if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES)
     Pv_parallel_trace pv_trace;
@@ -459,14 +513,28 @@ inline bool ybwc_search_shared(
     const int task_limit = is_end_search ? YBWC_END_MAX_SPLIT_TASKS : search->mid_split_task_limit;
     const int helper_limit = std::min(3, split.move_count() - 1);
     int submitted = 0;
+#if EGAROUCID_YBWC_COST_STATS
+    uint64_t dispatch_time[3]{};
+#endif
     for (int i = 0; i < helper_limit && split.searching(); ++i) {
         bool pushed = false;
-        auto task = [&]() noexcept {
+        auto task = [&
+#if EGAROUCID_YBWC_COST_STATS
+            , i
+#endif
+        ]() noexcept {
             try {
-                ybwc_run_shared_worker(split, join_context);
+                ybwc_run_shared_worker(split, join_context, nullptr
+#if EGAROUCID_YBWC_COST_STATS
+                    , dispatch_time[i]
+#endif
+                );
             } catch (...) { std::terminate(); }
         };
         split.register_worker();
+#if EGAROUCID_YBWC_COST_STATS
+        dispatch_time[i] = ybwc_cost_now();
+#endif
         if (task_limit == THREAD_SIZE_INF) {
             auto ignored = thread_pool.push(search->thread_id, &pushed, task);
         } else {
@@ -484,6 +552,10 @@ inline bool ybwc_search_shared(
     ybwc_shared_helpers.fetch_add(submitted, std::memory_order_relaxed);
 #endif
     split.link_to(ybwc_current_split);
+#if EGAROUCID_YBWC_COST_STATS
+    ybwc_cost_splits.fetch_add(1, std::memory_order_relaxed);
+    create_timer.stop();
+#endif
     {
         const Ybwc_current_split_scope scope(&split);
         ybwc_shared_worker(search, split, moves, depth, is_end_search, pv, node_type, cancellation, false, parent_work
@@ -524,6 +596,9 @@ inline bool ybwc_search_shared(
         split.wait_retired();
     }
     search->n_nodes += split.worker_nodes();
+#if EGAROUCID_YBWC_COST_STATS
+    ybwc_cost_subtree(is_end_search, child_depth, search->n_nodes - nodes_before);
+#endif
 #if EGAROUCID_YBWC_ALL_SPLIT_STATS
     search->n_ybwc_wasted = wasted_before + split.collect_early_stats();
 #endif

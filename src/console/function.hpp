@@ -59,6 +59,10 @@ void solve_problems(std::vector<std::string> arg, Options *options, State *state
     Search_result total;
     total.nodes = 0;
     total.time = 0;
+#if EGAROUCID_YBWC_COST_STATS
+    ybwc_cost_reset();
+    const uint64_t cost_profile_start = ybwc_cost_now();
+#endif
     #if EGAROUCID_YBWC_ALL_SPLIT_STATS
         all_split_reset_stats();
     #endif
@@ -99,6 +103,9 @@ void solve_problems(std::vector<std::string> arg, Options *options, State *state
     all_split_print_stats();
 #endif
     std::cout << "total " << total.nodes << " nodes in " << ((double)total.time / 1000) << "s NPS " << calc_nps(total.nodes, total.time) << std::endl;
+#if EGAROUCID_YBWC_COST_STATS
+    ybwc_cost_print((ybwc_cost_now() - cost_profile_start) / 1e9, thread_pool.size() + 1);
+#endif
     #ifdef EGAROUCID_MO_STATS
         mo_stats_print();
     #endif

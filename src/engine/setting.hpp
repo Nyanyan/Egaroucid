@@ -335,8 +335,11 @@ static_assert(MPC_MAX_PROBE_NESTING >= 1 && MPC_MAX_PROBE_NESTING <= 2);
 #endif
 // Smallest CHILD depths; END also covers MPC probes from endgame nodes.
 // The ordinary split-depth gates still apply. END=99 disables both paths.
+#ifndef YBWC_MID_SPLIT_MIN_DEPTH
+#define YBWC_MID_SPLIT_MIN_DEPTH 6
+#endif
 #ifndef EGAROUCID_YBWC_ALL_SPLIT_MID_MIN_DEPTH
-#define EGAROUCID_YBWC_ALL_SPLIT_MID_MIN_DEPTH 6
+#define EGAROUCID_YBWC_ALL_SPLIT_MID_MIN_DEPTH YBWC_MID_SPLIT_MIN_DEPTH
 #endif
 #ifndef EGAROUCID_YBWC_ALL_SPLIT_END_MIN_DEPTH
 #define EGAROUCID_YBWC_ALL_SPLIT_END_MIN_DEPTH YBWC_END_SPLIT_MIN_DEPTH
@@ -455,6 +458,22 @@ static_assert(EGAROUCID_YBWC_CUT_DELAY >= 0, "CUT delay must be nonnegative");
 #ifndef YBWC_LIVE_SEARCH_COPY
 #define YBWC_LIVE_SEARCH_COPY false
 #endif
+// W6 split-cost diagnostics: steady_clock (QPC on Windows), compiled out at 0.
+#ifndef EGAROUCID_YBWC_COST_STATS
+#define EGAROUCID_YBWC_COST_STATS 0
+#endif
+// Copy the current pattern slot and the NNUE anchor/pending move chain only.
+// Helpers never undo below the split ply. Other evaluation layouts use the
+// existing live-prefix copy. Independent of YBWC_LIVE_SEARCH_COPY, off by default.
+#ifndef EGAROUCID_YBWC_COMPACT_SEARCH_COPY
+#define EGAROUCID_YBWC_COMPACT_SEARCH_COPY 0
+#endif
+// Idle pool workers retry briefly before sleeping; microseconds, 0 = baseline.
+// A bounded pause loop checks the notification epoch without scanning repeatedly.
+#ifndef EGAROUCID_YBWC_SPIN_US
+#define EGAROUCID_YBWC_SPIN_US 0
+#endif
+static_assert(EGAROUCID_YBWC_SPIN_US >= 0);
 // Inside MPC probes started from endgame nodes (midgame searches), split only children at least this deep.
 // In September most of the extra nodes of parallel endgame searches with MPC were inside such probes,
 // which split from child depth 6 like the midgame. 0 keeps the midgame rule.

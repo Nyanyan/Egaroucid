@@ -18,6 +18,13 @@
 #include <functional>
 #include <unordered_map>
 #include "ybwc_idle_profile.hpp"
+#include "ybwc_cost.hpp"
+#if EGAROUCID_YBWC_SPIN_US > 0
+#include <chrono>
+#if defined(__i386__) || defined(__x86_64__) || defined(_M_X64) || defined(_M_IX86)
+#include <immintrin.h>
+#endif
+#endif
 
 #define THREAD_ID_SIZE 100
 #define THREAD_ID_NONE 99 // reserved
@@ -336,6 +343,9 @@ class Thread_pool {
                     if (n_idle.load(std::memory_order_relaxed) > 0 && n_using_thread[id] < max_thread_size[id]) {
                         pushed = true;
                         tasks.emplace_back(id, std::function<void()>(task));
+#if EGAROUCID_YBWC_SPIN_US > 0
+                        idle_work_epoch.fetch_add(1, std::memory_order_release);
+#endif
                         n_idle.fetch_sub(1, std::memory_order_relaxed);
                         condition.notify_one();
                         if (id != THREAD_ID_NONE) {
@@ -366,6 +376,9 @@ class Thread_pool {
                 ) {
                     pushed = true;
                     tasks.emplace_back(id, std::function<void()>(task));
+#if EGAROUCID_YBWC_SPIN_US > 0
+                    idle_work_epoch.fetch_add(1, std::memory_order_release);
+#endif
                     n_idle.fetch_sub(1, std::memory_order_relaxed);
                     if (id != THREAD_ID_NONE) {
                         n_using_thread[id].fetch_add(1, std::memory_order_relaxed);
@@ -384,6 +397,9 @@ class Thread_pool {
                 {
                     std::unique_lock<std::mutex> lock(mtx);
                     n_idle.fetch_add(1, std::memory_order_relaxed);
+#if EGAROUCID_YBWC_SPIN_US > 0
+                    auto spin_until = std::chrono::steady_clock::now() + std::chrono::microseconds(EGAROUCID_YBWC_SPIN_US);
+#endif
                     while (tasks.empty() && running) {
                         bool (*work)() = idle_work.load(std::memory_order_acquire);
                         const uint32_t epoch = idle_work_epoch.load(std::memory_order_acquire);
@@ -394,13 +410,56 @@ class Thread_pool {
                             if (worked) {
                                 // claim_idle_worker took this worker out of n_idle.
                                 n_idle.fetch_add(1, std::memory_order_relaxed);
+#if EGAROUCID_YBWC_SPIN_US > 0
+                                spin_until = std::chrono::steady_clock::now() + std::chrono::microseconds(EGAROUCID_YBWC_SPIN_US);
+#endif
                                 continue;
                             }
                         }
+#if EGAROUCID_YBWC_SPIN_US > 0
+                        if (std::chrono::steady_clock::now() < spin_until) {
+#if EGAROUCID_YBWC_COST_STATS
+                            Ybwc_cost_timer spin_timer(YBWC_COST_SPIN);
+#endif
+                            lock.unlock();
+                            while (idle_work_epoch.load(std::memory_order_acquire) == epoch &&
+                                std::chrono::steady_clock::now() < spin_until) {
+#if defined(__i386__) || defined(__x86_64__) || defined(_M_X64) || defined(_M_IX86)
+                                _mm_pause();
+#else
+                                std::this_thread::yield();
+#endif
+                            }
+                            lock.lock();
+                            if (!tasks.empty() || !running || idle_work_epoch.load(std::memory_order_acquire) != epoch) {
+#if EGAROUCID_YBWC_COST_STATS
+                                ybwc_cost_slept = false;
+                                ybwc_cost_spun = true;
+#endif
+                                continue;
+                            }
+                        }
+#endif
                         YBWC_IDLE_SCOPE(YBWC_IDLE_POOL);
+#if EGAROUCID_YBWC_COST_STATS
+                        bool entered_wait = false;
+                        condition.wait(lock, [&] {
+                            const bool ready = !tasks.empty() || !running ||
+                                idle_work_epoch.load(std::memory_order_acquire) != epoch;
+                            // A false predicate enters condition_variable::wait.
+                            // A ready first check must preserve the prior mode.
+                            entered_wait = entered_wait || !ready;
+                            return ready;
+                        });
+                        if (entered_wait) {
+                            ybwc_cost_slept = true;
+                            ybwc_cost_spun = false;
+                        }
+#else
                         condition.wait(lock, [&] {
                             return !tasks.empty() || !running || idle_work_epoch.load(std::memory_order_acquire) != epoch;
                         });
+#endif
                     }
                     if (!running && tasks.empty()) {
                         return;
