@@ -542,9 +542,9 @@ int nega_alpha_ordering_nws(Search *search, int alpha, const int depth, const Nw
     }
 #endif
     MO_STATS_PREPARE(move_list, canput, moves);
-#if EGAROUCID_YBWC_ALL_SPLIT
+#if EGAROUCID_YBWC_PREDICT
     Nws_expected_node expected = node_hint.expected_node();
-    const bool can_split_early = search->use_multi_thread &&
+    const bool can_split_early = EGAROUCID_YBWC_ALL_SPLIT && search->use_multi_thread &&
         ybwc_can_split_child(search->mpc_level, depth - 1, is_end_search) &&
         // Endgame MPC probes use midgame search with is_end_search=false.
         // Keep their early splits under the endgame switch as well.
@@ -552,7 +552,14 @@ int nega_alpha_ordering_nws(Search *search, int alpha, const int depth, const Nw
             ? EGAROUCID_YBWC_ALL_SPLIT_END_MIN_DEPTH : EGAROUCID_YBWC_ALL_SPLIT_MID_MIN_DEPTH) &&
         (!search->in_end_mpc_probe || depth - 1 >= YBWC_END_PROBE_SPLIT_MIN_DEPTH) &&
         thread_pool.get_n_idle() > 0;
-    if (can_split_early || (EGAROUCID_YBWC_ALL_SPLIT_PARENT && search->use_multi_thread)) {
+#if EGAROUCID_YBWC_CUT_DELAY > 0
+    bool cut_delay_predicted = node_hint.expected_node() == Nws_expected_node::cut;
+#endif
+    if (can_split_early || (search->use_multi_thread &&
+        (EGAROUCID_YBWC_ALL_SPLIT_PARENT ||
+            ((EGAROUCID_YBWC_CUT_DELAY > 0 || EGAROUCID_YBWC_JOIN_PRIORITY) &&
+                ybwc_can_split_child(search->mpc_level, depth - 1, is_end_search) &&
+                (!search->in_end_mpc_probe || depth - 1 >= YBWC_END_PROBE_SPLIT_MIN_DEPTH))))) {
         int lower = -SEARCH_SCORE_MAX, upper = SEARCH_SCORE_MAX;
         const int min_depth = EGAROUCID_YBWC_ALL_SPLIT_TT_DEPTH_GAP < 0 ? -1
             : depth - EGAROUCID_YBWC_ALL_SPLIT_TT_DEPTH_GAP;
@@ -561,6 +568,12 @@ int nega_alpha_ordering_nws(Search *search, int alpha, const int depth, const Nw
                 expected = Nws_expected_node::all;
             else if (lower > alpha) expected = Nws_expected_node::cut;
         }
+#if EGAROUCID_YBWC_CUT_DELAY > 0
+        // CUT evidence is unrestricted even if the ALL predictor filters TT depth.
+        if (min_depth >= 0)
+            transposition_table.get_bounds_any_level(search, hash_code, &lower, &upper, -1);
+        cut_delay_predicted = cut_delay_predicted || lower > alpha;
+#endif
     }
 #if EGAROUCID_YBWC_ALL_SPLIT_STATS
     if (expected != Nws_expected_node::unknown)
@@ -576,8 +589,12 @@ int nega_alpha_ordering_nws(Search *search, int alpha, const int depth, const Nw
         }
 #endif
     };
-#if USE_SHARED_YBWC && USE_YBWC_NWS
-    if (expected == Nws_expected_node::all && can_split_early) {
+#if EGAROUCID_YBWC_ALL_SPLIT && USE_SHARED_YBWC && USE_YBWC_NWS
+    if (expected == Nws_expected_node::all && can_split_early
+#if EGAROUCID_YBWC_CUT_DELAY > 0
+        && !cut_delay_predicted
+#endif
+    ) {
         if (is_end_search) {
 #if USE_END_NWS_SEARCH_ORDERING
             if (use_end_nws_search_ordering(search, depth))
@@ -604,7 +621,11 @@ int nega_alpha_ordering_nws(Search *search, int alpha, const int depth, const Nw
 #if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES)
             , nullptr
 #endif
-            , true);
+            , true
+#if EGAROUCID_YBWC_JOIN_PRIORITY
+            , true
+#endif
+            );
         // Sorting above can move the TT move, including on failed admission.
         tt_moves_idx0 = -1;
         for (int i = 0; i < canput; ++i)
@@ -620,7 +641,7 @@ int nega_alpha_ordering_nws(Search *search, int alpha, const int depth, const Nw
         search->move(&move_list[tt_moves_idx0].flip);
             g = -nega_alpha_ordering_nws(search, -alpha - 1, depth - 1, Nws_node_hint::no_static_eval().with_expected(
                 nws_child_prediction(
-#if EGAROUCID_YBWC_ALL_SPLIT
+#if EGAROUCID_YBWC_PREDICT
                     expected,
 #else
                     Nws_expected_node::unknown,
@@ -651,7 +672,7 @@ int nega_alpha_ordering_nws(Search *search, int alpha, const int depth, const Nw
                 if (move_list[i].flip.flip) {
                     MO_STATS_BEFORE();
                     search->move(&move_list[i].flip);
-#if EGAROUCID_YBWC_ALL_SPLIT && EGAROUCID_YBWC_ALL_SPLIT_PARENT
+#if EGAROUCID_YBWC_PREDICT && EGAROUCID_YBWC_ALL_SPLIT_PARENT
                     const auto tt2_hint = Nws_node_hint::no_static_eval().with_expected(nws_child_prediction(expected, false));
 #else
                     const auto tt2_hint = Nws_node_hint::no_static_eval();
@@ -702,7 +723,7 @@ int nega_alpha_ordering_nws(Search *search, int alpha, const int depth, const Nw
             //((!is_end_search && depth - 1 <= YBWC_MID_SPLIT_MAX_DEPTH) || (is_end_search && depth - 1 <= YBWC_END_SPLIT_MAX_DEPTH))
         ) {
             move_list_sort(move_list, canput);
-#if EGAROUCID_YBWC_ALL_SPLIT
+#if EGAROUCID_YBWC_PREDICT
             predict_children(!serial_searched);
 #endif
             //swap_next_best_move(move_list, 0, canput);
@@ -719,8 +740,38 @@ int nega_alpha_ordering_nws(Search *search, int alpha, const int depth, const Nw
                         best_move = move_list[0].flip.pos;
                     }
                 }
+#if EGAROUCID_YBWC_CUT_DELAY > 0
+                if (v <= alpha && cut_delay_predicted) {
+                    for (int i = 0; i < canput && n_serial_extra < EGAROUCID_YBWC_CUT_DELAY; ++i) {
+                        if (!move_list[i].flip.flip) continue;
+                        if (!global_searching || !is_searching(cancellation))
+                            return MO_STATS_RESULT(SEARCH_SCORE_UNDEFINED);
+                        MO_STATS_BEFORE();
+                        search->move(&move_list[i].flip);
+                        g = -nega_alpha_ordering_nws(search, -alpha - 1, depth - 1,
+                            child_nws_hint(move_list[i], is_end_search), move_list[i].n_legal, is_end_search, cancellation);
+                        search->undo(&move_list[i].flip);
+                        MO_STATS_AFTER(move_list[i].flip.pos, g);
+                        if (!global_searching || !is_searching(cancellation))
+                            return MO_STATS_RESULT(SEARCH_SCORE_UNDEFINED);
+                        if (v < g) { v = g; best_move = move_list[i].flip.pos; }
+                        move_list[i].flip.flip = 0;
+                        move_list[i].value = -INF;
+                        ++n_serial_extra;
+#if EGAROUCID_YBWC_ALL_SPLIT_STATS
+                        ybwc_stats_cut_delay_moves.fetch_add(1, std::memory_order_relaxed);
+                        if (v > alpha) ybwc_stats_cut_delay_high.fetch_add(1, std::memory_order_relaxed);
+#endif
+                        if (v > alpha) break;
+                    }
+                }
+#endif
                 if (v <= alpha) {
-                    ybwc_search_young_brothers_nws(search, alpha, &v, &best_move, canput - n_etc_done - 1 - n_serial_extra, hash_code, depth, is_end_search, move_list, canput, cancellation);
+                    ybwc_search_young_brothers_nws(search, alpha, &v, &best_move, canput - n_etc_done - 1 - n_serial_extra, hash_code, depth, is_end_search, move_list, canput, cancellation
+#if EGAROUCID_YBWC_JOIN_PRIORITY
+                        , expected == Nws_expected_node::all
+#endif
+                        );
                 }
             }
         } else{
@@ -732,7 +783,7 @@ int nega_alpha_ordering_nws(Search *search, int alpha, const int depth, const Nw
                     break;
                 }
 #endif
-#if EGAROUCID_YBWC_ALL_SPLIT && EGAROUCID_YBWC_ALL_SPLIT_PARENT
+#if EGAROUCID_YBWC_PREDICT && EGAROUCID_YBWC_ALL_SPLIT_PARENT
                 move_list[move_idx].expected_node = nws_child_prediction(expected,
                     move_idx == 0 && !serial_searched && n_serial_extra == 0);
 #endif

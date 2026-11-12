@@ -78,7 +78,7 @@ constexpr int MAX_N_BRANCHES = 35;
 enum class Nws_expected_node : uint8_t { unknown, all, cut };
 
 inline constexpr Nws_expected_node nws_child_prediction(Nws_expected_node parent, bool first) {
-#if EGAROUCID_YBWC_ALL_SPLIT && EGAROUCID_YBWC_ALL_SPLIT_PARENT
+#if EGAROUCID_YBWC_PREDICT && EGAROUCID_YBWC_ALL_SPLIT_PARENT
     if (parent == Nws_expected_node::all) return Nws_expected_node::cut;
     if (parent == Nws_expected_node::cut && first) return Nws_expected_node::all;
 #endif
@@ -87,7 +87,7 @@ inline constexpr Nws_expected_node nws_child_prediction(Nws_expected_node parent
 
 class Nws_node_hint {
     private:
-#if EGAROUCID_YBWC_ALL_SPLIT && EGAROUCID_YBWC_ALL_SPLIT_PARENT
+#if EGAROUCID_YBWC_PREDICT && EGAROUCID_YBWC_ALL_SPLIT_PARENT
         // Scores and sentinels fit in 16 bits even at score scale 4.
         int16_t value;
         Nws_expected_node expected = Nws_expected_node::unknown;
@@ -117,7 +117,7 @@ class Nws_node_hint {
         }
 
         constexpr Nws_expected_node expected_node() const {
-#if EGAROUCID_YBWC_ALL_SPLIT && EGAROUCID_YBWC_ALL_SPLIT_PARENT
+#if EGAROUCID_YBWC_PREDICT && EGAROUCID_YBWC_ALL_SPLIT_PARENT
             return expected;
 #else
             return Nws_expected_node::unknown;
@@ -126,7 +126,7 @@ class Nws_node_hint {
 
         constexpr Nws_node_hint with_expected(Nws_expected_node type) const {
             Nws_node_hint result = *this;
-#if EGAROUCID_YBWC_ALL_SPLIT && EGAROUCID_YBWC_ALL_SPLIT_PARENT
+#if EGAROUCID_YBWC_PREDICT && EGAROUCID_YBWC_ALL_SPLIT_PARENT
             result.expected = type;
 #endif
             return result;
@@ -149,7 +149,7 @@ class Nws_node_hint {
 };
 
 static_assert(sizeof(Nws_node_hint) == sizeof(int));
-#if EGAROUCID_YBWC_ALL_SPLIT && EGAROUCID_YBWC_ALL_SPLIT_PARENT
+#if EGAROUCID_YBWC_PREDICT && EGAROUCID_YBWC_ALL_SPLIT_PARENT
 // Detached tasks must discard cached evaluations without discarding type.
 static_assert(Nws_node_hint::no_static_eval().with_expected(Nws_expected_node::cut).expected_node() == Nws_expected_node::cut);
 static_assert(!Nws_node_hint::no_static_eval().with_expected(Nws_expected_node::all).has_static_eval());
@@ -449,6 +449,9 @@ class Search {
         uint8_t mpc_probe_nesting = 0;
         bool in_end_mpc_probe = false;  // inside an MPC probe started from an endgame node
         uint64_t n_nodes;
+#if EGAROUCID_YBWC_ALL_SPLIT_STATS
+        uint64_t n_ybwc_wasted = 0; // union of wasted subtrees, never nested double counts
+#endif
         Eval_search eval;
         bool use_multi_thread;
         thread_id_t thread_id;
@@ -941,7 +944,7 @@ struct Clog_result {
     @param n_legal              next legal moves as a bitboard for reusing
 */
 struct Flip_value {
-#if EGAROUCID_YBWC_ALL_SPLIT && EGAROUCID_YBWC_ALL_SPLIT_PARENT
+#if EGAROUCID_YBWC_PREDICT && EGAROUCID_YBWC_ALL_SPLIT_PARENT
     Nws_expected_node expected_node = Nws_expected_node::unknown;
 #endif
     Flip flip;
@@ -967,7 +970,7 @@ struct Flip_value {
 };
 
 inline void calc_flip_value(Flip_value *flip_value, Board *board, const uint_fast8_t cell) {
-#if EGAROUCID_YBWC_ALL_SPLIT && EGAROUCID_YBWC_ALL_SPLIT_PARENT
+#if EGAROUCID_YBWC_PREDICT && EGAROUCID_YBWC_ALL_SPLIT_PARENT
     flip_value->expected_node = Nws_expected_node::unknown;
 #endif
     calc_flip(&flip_value->flip, board, cell);
@@ -982,7 +985,7 @@ inline void calc_flip_value(Flip_value *flip_value, Board *board, const uint_fas
 }
 
 #ifndef EGAROUCID_MO_METADATA
-#if EGAROUCID_YBWC_ALL_SPLIT && EGAROUCID_YBWC_ALL_SPLIT_PARENT
+#if EGAROUCID_YBWC_PREDICT && EGAROUCID_YBWC_ALL_SPLIT_PARENT
 static_assert(sizeof(Flip_value) == 40);
 #else
 static_assert(sizeof(Flip_value) == 32);
@@ -993,7 +996,7 @@ inline Nws_node_hint child_nws_hint(const Flip_value &move, const bool is_end_se
     const auto hint = is_end_search
         ? Nws_node_hint::no_static_eval()
         : Nws_node_hint::from_optional_static_eval(move.static_eval);
-#if EGAROUCID_YBWC_ALL_SPLIT && EGAROUCID_YBWC_ALL_SPLIT_PARENT
+#if EGAROUCID_YBWC_PREDICT && EGAROUCID_YBWC_ALL_SPLIT_PARENT
     return hint.with_expected(move.expected_node);
 #else
     return hint;

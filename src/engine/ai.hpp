@@ -985,6 +985,10 @@ inline Lazy_smp_worker_result lazy_smp_worker(
         int aspiration_researches = 0;
         std::pair<int, int> id_result = first_nega_scout_legal_aspiration(&main_search, alpha, beta, aspiration_predicted, worker_depth, worker_is_end_search, clogs, use_legal, strt, searching, &aspiration_researches);
         result->nodes += main_search.n_nodes;
+#if EGAROUCID_YBWC_ALL_SPLIT_STATS
+        ybwc_stats_root_nodes.fetch_add(main_search.n_nodes, std::memory_order_relaxed);
+        ybwc_stats_wasted_nodes.fetch_add(main_search.n_ybwc_wasted, std::memory_order_relaxed);
+#endif
 
         if (*searching) {
             aspiration_predicted = id_result.first;
@@ -1466,6 +1470,10 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
             }
         }
         result->nodes += main_search.n_nodes;
+#if EGAROUCID_YBWC_ALL_SPLIT_STATS
+        ybwc_stats_root_nodes.fetch_add(main_search.n_nodes, std::memory_order_relaxed);
+        ybwc_stats_wasted_nodes.fetch_add(main_search.n_ybwc_wasted, std::memory_order_relaxed);
+#endif
         result->time = tim() - strt;
         result->nps = calc_nps(result->nodes, result->time);
 #if USE_YBWC_SPLIT_STATISTICS

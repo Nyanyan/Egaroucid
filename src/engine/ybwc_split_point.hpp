@@ -6,6 +6,7 @@
 #pragma once
 
 #include <array>
+#include <algorithm>
 #include <atomic>
 #include <cassert>
 #include <cstdint>
@@ -79,11 +80,15 @@ public:
 
 private:
     std::mutex mutex_;
+#if EGAROUCID_YBWC_JOIN_PRIORITY
+    int join_rank_ = 0; // immutable after publication: 2 * node depth + ALL
+#endif
 #if EGAROUCID_YBWC_ALL_SPLIT
     bool early_all_ = false;
 #endif
 #if EGAROUCID_YBWC_ALL_SPLIT_STATS
     std::array<uint64_t, 64> early_move_nodes_{};
+    std::array<uint64_t, 64> nested_wasted_nodes_{};
     int early_cut_ordinal_ = 0;
 #endif
     std::array<int, 64> moves_{};
@@ -159,20 +164,34 @@ public:
 #if EGAROUCID_YBWC_ALL_SPLIT_STATS
     // A move is claimed once: only its worker writes this array element.
     // Read these elements only after ALL helpers and joiners have retired.
-    void record_early_nodes(int ordinal, uint64_t nodes) {
-        if (is_early_all()) early_move_nodes_[ordinal - 1] = nodes;
+    void record_early_nodes(int ordinal, uint64_t nodes, uint64_t nested_wasted = 0) {
+        early_move_nodes_[ordinal - 1] = nodes;
+        nested_wasted_nodes_[ordinal - 1] = nested_wasted;
     }
-    void collect_early_stats() const {
-        if (!is_early_all()) return;
+    uint64_t collect_early_stats() const {
+        uint64_t after_cut = 0, wasted = 0;
+        for (int i = 0; i < count_; ++i) {
+            if (early_cut_ordinal_ && i >= early_cut_ordinal_) {
+                after_cut += early_move_nodes_[i];
+                wasted += early_move_nodes_[i];
+            } else {
+                wasted += nested_wasted_nodes_[i];
+            }
+        }
+        ybwc_all_splits.fetch_add(1, std::memory_order_relaxed);
+        if (early_cut_ordinal_) {
+            ybwc_all_fail_high.fetch_add(1, std::memory_order_relaxed);
+            ybwc_all_after_cut_split_sum.fetch_add(after_cut, std::memory_order_relaxed);
+        }
+        if (!is_early_all()) return wasted;
         all_split_count.fetch_add(1, std::memory_order_relaxed);
         if (early_cut_ordinal_) {
             all_split_fail_high.fetch_add(1, std::memory_order_relaxed);
             (early_cut_ordinal_ == 1 ? all_split_first_fail_high : all_split_later_fail_high)
                 .fetch_add(1, std::memory_order_relaxed);
-            uint64_t nodes = 0;
-            for (int i = early_cut_ordinal_; i < count_; ++i) nodes += early_move_nodes_[i];
-            all_split_after_cut_nodes.fetch_add(nodes, std::memory_order_relaxed);
+            all_split_after_cut_nodes.fetch_add(after_cut, std::memory_order_relaxed);
         }
+        return wasted;
     }
 #endif
     bool *cancellation_flag() { return &searching_; }
@@ -282,6 +301,10 @@ public:
     }
     const void *join_context() const { return join_context_; }
     std::mutex &mutex() { return mutex_; }
+#if EGAROUCID_YBWC_JOIN_PRIORITY
+    void set_join_priority(int depth, bool all) { join_rank_ = 2 * depth + int(all); }
+    int join_rank() const { return join_rank_; }
+#endif
 
     void link_to(Ybwc_split_point *parent) {
         if (parent == nullptr) {
@@ -334,11 +357,15 @@ public:
     // out of the pool's idle count for this split's search.
     template <typename Claim>
     bool try_admit_joiner_locked(int max_workers, Claim &&claim) {
+        if (!can_admit_joiner_locked(max_workers)) return false;
+        if (!claim(join_context_)) return false;
+        register_worker();
+        return true;
+    }
+    bool can_admit_joiner_locked(int max_workers) const {
         if (join_context_ == nullptr || !searching() || next_ == count_) return false;
         if (n_fail_low_ < join_min_fail_low_) return false;
         if (1 + running_.load(std::memory_order_relaxed) >= max_workers) return false;
-        if (!claim(join_context_)) return false;
-        register_worker();
         return true;
     }
 };

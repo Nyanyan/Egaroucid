@@ -149,6 +149,11 @@ class Thread_pool {
         // Called from an idle worker's idle_work: counts the caller as a task
         // of id, as if it had been pushed with task_limit. The worker counts
         // itself as idle again once idle_work returns.
+        bool can_claim_idle_worker(thread_id_t id, int task_limit) const {
+            return n_idle.load(std::memory_order_relaxed) > 0 &&
+                n_using_thread[id] < max_thread_size[id] &&
+                (task_limit == THREAD_SIZE_INF || n_using_limited_thread[id] < task_limit);
+        }
         bool claim_idle_worker(thread_id_t id, int task_limit) {
             int idle = n_idle.load(std::memory_order_relaxed);
             do {

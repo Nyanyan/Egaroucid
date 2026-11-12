@@ -327,11 +327,11 @@ static_assert(MPC_MAX_PROBE_NESTING >= 1 && MPC_MAX_PROBE_NESTING <= 2);
 // ALL-node early splitting. 0 preserves the established YBWC search.
 // Only scheduling changes: bounds, pruning and returned values are unchanged.
 #ifndef EGAROUCID_YBWC_ALL_SPLIT
-#define EGAROUCID_YBWC_ALL_SPLIT 0
+#define EGAROUCID_YBWC_ALL_SPLIT 1
 #endif
 // In discs: MARGIN=2 means TT upper <= alpha + 2 discs (NOT alpha - 2).
 #ifndef EGAROUCID_YBWC_ALL_SPLIT_MARGIN
-#define EGAROUCID_YBWC_ALL_SPLIT_MARGIN 0
+#define EGAROUCID_YBWC_ALL_SPLIT_MARGIN 4
 #endif
 // Smallest CHILD depths; END also covers MPC probes from endgame nodes.
 // The ordinary split-depth gates still apply. END=99 disables both paths.
@@ -348,13 +348,28 @@ static_assert(MPC_MAX_PROBE_NESTING >= 1 && MPC_MAX_PROBE_NESTING <= 2);
 #endif
 // Propagate expected CUT/ALL types in Nws_node_hint, without affecting eval.
 #ifndef EGAROUCID_YBWC_ALL_SPLIT_PARENT
-#define EGAROUCID_YBWC_ALL_SPLIT_PARENT 0
+#define EGAROUCID_YBWC_ALL_SPLIT_PARENT 1
 #endif
 // Diagnostics only: visits/predictions, actual early splits, fail-high splits,
 // and subtree nodes in moves ordered after the successful fail-high move.
 #ifndef EGAROUCID_YBWC_ALL_SPLIT_STATS
 #define EGAROUCID_YBWC_ALL_SPLIT_STATS 0
 #endif
+
+// Predicted CUT nodes: after the eldest fails low, search K more moves on
+// the owner before publishing the remaining siblings. 0 disables the delay.
+// CUT prediction uses a TT lower bound > alpha at any depth/MPC level, or
+// the parent hint when ALL_SPLIT_PARENT=1. It never supplies a search bound.
+#ifndef EGAROUCID_YBWC_CUT_DELAY
+#define EGAROUCID_YBWC_CUT_DELAY 0
+#endif
+// Idle workers (and waiting owners within their existing descendant scope)
+// prefer the joinable split with greatest depth, then an ALL prediction.
+#ifndef EGAROUCID_YBWC_JOIN_PRIORITY
+#define EGAROUCID_YBWC_JOIN_PRIORITY 0
+#endif
+#define EGAROUCID_YBWC_PREDICT (EGAROUCID_YBWC_ALL_SPLIT || EGAROUCID_YBWC_CUT_DELAY > 0 || EGAROUCID_YBWC_JOIN_PRIORITY)
+static_assert(EGAROUCID_YBWC_CUT_DELAY >= 0, "CUT delay must be nonnegative");
 
 // YBWC
 #ifndef USE_SHARED_YBWC
