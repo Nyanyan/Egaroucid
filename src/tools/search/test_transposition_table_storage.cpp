@@ -3,12 +3,12 @@
 
     Build and run both storage modes:
         clang++ -O2 -mtune=native -march=native -pthread -std=c++20 \
-            -DIS_GGS_TOURNAMENT -DTT_USE_STACK=1 \
+            -DIS_GGS_TOURNAMENT -DUSE_CLUSTERED_TT=0 -DTT_USE_STACK=1 \
             -DEGAROUCID_TEST_TRANSPOSITION_TABLE_STACK_LEVEL=8 \
             ../src/tools/search/test_transposition_table_storage.cpp \
             -o test_transposition_table_storage_stack.exe
         clang++ -O2 -mtune=native -march=native -pthread -std=c++20 \
-            -DIS_GGS_TOURNAMENT -DTT_USE_STACK=0 \
+            -DIS_GGS_TOURNAMENT -DUSE_CLUSTERED_TT=0 -DTT_USE_STACK=0 \
             ../src/tools/search/test_transposition_table_storage.cpp \
             -o test_transposition_table_storage_heap.exe
 */

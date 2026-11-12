@@ -31,7 +31,9 @@
 std::string get_command_line() {
     std::cerr << "> ";
     std::string cmd_line;
-    std::getline(std::cin, cmd_line);
+    if (!std::getline(std::cin, cmd_line)) { // end of input (pipe closed etc.): exit instead of looping forever
+        return "exit";
+    }
     return cmd_line;
 }
 
@@ -157,16 +159,19 @@ void play(Board_info *board, Options *options, std::string transcript) {
             *board = board_bak;
             return;
         }
-        calc_flip(&flip, &board->board, y * HW + x);
-        if (flip.flip == 0ULL) {
+        if ((board->board.get_legal() & (1ULL << (y * HW + x))) == 0ULL) { // occupied cells are also rejected
             std::cerr << "[ERROR] invalid move " << transcript[i] << transcript[i + 1] << std::endl;
             *board = board_bak;
             return;
         }
+        calc_flip(&flip, &board->board, y * HW + x);
         board->board.move_board(&flip);
         board->player ^= 1;
         if (board->board.is_end() && i < (int)transcript.length() - 2) {
             std::cerr << "[ERROR] game over found before checking all transcript. remaining codes ignored." << std::endl;
+            board->boards.emplace_back(board->board);
+            board->players.emplace_back(board->player);
+            ++board->ply_vec;
             return;
         }
         if (!options->noautopass) {
@@ -289,6 +294,10 @@ Search_result go_noprint(Board_info *board, Options *options, State *state) {
     double local_strategy[HW2];
     calc_local_strategy(board->board, 10, local_strategy, true);
     */
+    if (!is_valid_policy(result.policy) || (board->board.get_legal() & (1ULL << result.policy)) == 0ULL) { // search stopped etc.
+        std::cerr << "[ERROR] no move found" << std::endl;
+        return result;
+    }
     Flip flip;
     calc_flip(&flip, &board->board, result.policy);
     board->board.move_board(&flip);
@@ -451,6 +460,71 @@ void setboard(Board_info *board, Options *options, State *state, std::string boa
     load_contest_book_for_board(board, options, state);
 }
 
+void randboard(Board_info *board, Options *options, State *state, std::string arg) {
+    std::vector<std::string> args = split_by_space(arg);
+    if (args.size() < 3) {
+        std::cerr << "[ERROR] please input <black_score_min> <black_score_max> <n_moves>" << std::endl;
+        return;
+    }
+    int score_min, score_max, n_moves;
+    try {
+        score_min = std::stoi(args[0]);
+        score_max = std::stoi(args[1]);
+        n_moves = std::stoi(args[2]);
+    } catch (const std::invalid_argument& e) {
+        std::cerr << "[ERROR] invalid argument" << std::endl;
+        return;
+    } catch (const std::out_of_range& e) {
+        std::cerr << "[ERROR] out of range" << std::endl;
+        return;
+    }
+    if (score_min < -HW2 || score_max > HW2 || score_min > score_max) {
+        std::cerr << "[ERROR] invalid score range" << std::endl;
+        return;
+    }
+    if (n_moves < 0 || n_moves > HW2 - 4) {
+        std::cerr << "[ERROR] n_moves out of range" << std::endl;
+        return;
+    }
+    constexpr int LIGHT_LEVEL = 1;
+    constexpr int MID_LEVEL = 15;
+    const int adjustment_level = options->level;
+    bool searching = true;
+    std::vector<int> random_moves = random_board_generator(score_min, score_max, n_moves, LIGHT_LEVEL, MID_LEVEL, adjustment_level, &searching);
+    if ((int)random_moves.size() != n_moves) {
+        std::cerr << "[ERROR] random board generation failed" << std::endl;
+        return;
+    }
+    board->reset();
+    Flip flip;
+    for (int policy : random_moves) {
+        calc_flip(&flip, &board->board, policy);
+        if (flip.flip == 0ULL) {
+            if (board->board.get_legal() == 0ULL && !board->board.is_end()) {
+                board->board.pass();
+                board->player ^= 1;
+                calc_flip(&flip, &board->board, policy);
+            }
+        }
+        if (flip.flip == 0ULL) {
+            std::cerr << "[ERROR] random board application failed" << std::endl;
+            board->reset();
+            allocate_time(options, state);
+            return;
+        }
+        board->board.move_board(&flip);
+        board->player ^= 1;
+        if (board->board.get_legal() == 0ULL && !board->board.is_end()) {
+            board->board.pass();
+            board->player ^= 1;
+        }
+        board->boards.emplace_back(board->board);
+        board->players.emplace_back(board->player);
+        ++board->ply_vec;
+    }
+    allocate_time(options, state);
+}
+
 void set_level(Options *options, std::string level_str) {
     try {
         int level = std::stoi(level_str);
@@ -480,6 +554,24 @@ void set_mode(Options *options, std::string mode_str) {
         std::cerr << "[ERROR] invalid mode" << std::endl;
     } catch (const std::out_of_range& e) {
         std::cerr << "[ERROR] mode invalid argument" << std::endl;
+    }
+}
+
+void set_threads(Options *options, const std::string& thread_str) {
+    std::istringstream input(thread_str);
+    int n_threads;
+    std::string extra;
+    if (!(input >> n_threads) || n_threads < 1 || (input >> extra)) {
+        std::cerr << "[ERROR] thread count must be a positive integer" << std::endl;
+        return;
+    }
+    // check_command() has already stopped and joined any ponder search.
+    if (thread_pool.size() != n_threads - 1) {
+        thread_pool.resize(n_threads - 1);
+    }
+    options->n_threads = n_threads;
+    if (options->show_log) {
+        std::cerr << "thread size = " << options->n_threads << std::endl;
     }
 }
 
@@ -757,6 +849,9 @@ void check_command(Board_info *board, State *state, Options *options) {
         case CMD_ID_MODE:
             set_mode(options, arg);
             break;
+        case CMD_ID_THREAD:
+            set_threads(options, arg);
+            break;
         case CMD_ID_HINT:
             hint(board, options, state, arg);
             break;
@@ -783,6 +878,9 @@ void check_command(Board_info *board, State *state, Options *options) {
             break;
         case CMD_ID_SETTIMEMS:
             settimems(state, options, arg);
+            break;
+        case CMD_ID_RANDBOARD:
+            randboard(board, options, state, arg);
             break;
         default:
             break;

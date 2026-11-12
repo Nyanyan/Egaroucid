@@ -1155,7 +1155,6 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
     if (show_log) {
         std::cerr << "thread pool size " << thread_pool.size() << " n_idle " << thread_pool.get_n_idle() << std::endl;
     }
-    int before_raw_value = -100;
     int aspiration_predicted = SCORE_UNDEFINED; // raw value of the previous completed main iteration
     int aspiration_researches = 0;
     bool policy_changed_before = true;
@@ -1898,7 +1897,6 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
                 }
             }
             */
-            before_raw_value = id_result.first;
             policy_changed_before = policy_changed;
         }
         //if (main_depth > 10 && pop_count_ull(board.get_legal()) == 1) { // not use_legal
@@ -2185,12 +2183,13 @@ Search_result ai_common(Board board, int alpha, int beta, int level, bool use_bo
                     res.time = additional_res.time;
                     res.nps = additional_res.nps;
                     res.is_end_search = false;
-                    res.probability = 100;
+                    res.probability = additional_res.probability;
                 } else {
                     if (show_log) {
                         std::cerr << "there are better move out of book" << std::endl;
                     }
                     res = tree_search_legal(board, n_alpha, beta, depth, mpc_level, show_log, use_legal, use_multi_thread, time_limit, thread_id, searching, diagnostics);
+                    res.level = level;
                     res.time += additional_res.time;
                     res.nodes += additional_res.nodes;
                     res.clog_nodes += additional_res.clog_nodes;
@@ -2400,7 +2399,10 @@ struct AI_TL_Array {
     }
 };
 
-AI_TL_Array ai_tl_array;
+// This array is used only by the time-limit search which is commented out below.
+// As a global variable it took about 390 MB (1,000,000 elements * 384 bytes) in every process,
+// and all elements were initialized at startup. Define it again when that search is enabled.
+// AI_TL_Array ai_tl_array;
 
 
 // Search_result ai_time_limit(Board board, bool use_book, int book_acc_level, bool use_multi_thread, bool show_log, uint64_t remaining_time_msec, thread_id_t thread_id, bool *searching) {
@@ -4422,12 +4424,9 @@ Analyze_result ai_analyze_depth(Board board, int depth, uint_fast8_t mpc_level, 
     bool searching = true;
     std::vector<Clog_result> clogs;
     uint64_t clog_nodes = 0;
-    uint64_t clog_time = 0;
     int clog_depth = std::min(depth, CLOG_SEARCH_MAX_DEPTH);
     if (mpc_level != MPC_100_LEVEL) {
-        uint64_t clog_strt = tim();
         clogs = first_clog_search(board, &clog_nodes, clog_depth, board.get_legal(), &searching);
-        clog_time = tim() - clog_strt;
     }
     Search search(&board, mpc_level, use_multi_thread, false);
     uint64_t strt = tim();
@@ -4539,7 +4538,7 @@ void ai_hint(Board board, int level, bool use_book, int book_acc_level, bool use
         uint64_t search_legal = legal;
         for (int i = 0; i < n_display && search_legal && global_searching; ++i) {
             Search_result elem = ai_legal(board, search_level, use_book, book_acc_level, use_multi_thread, false, search_legal);
-            if (global_searching && (search_legal & (1ULL << elem.policy))) {
+            if (global_searching && is_valid_policy(elem.policy) && (search_legal & (1ULL << elem.policy))) {
                 search_legal ^= 1ULL << elem.policy;
                 values[elem.policy] = elem.value;
                 if (elem.is_end_search) {
@@ -4823,7 +4822,6 @@ Search_result ai_ponder_main_schedule_search(Board board, const AI_Ponder_Iterat
 }
 
 std::vector<Ponder_elem> ai_ponder(Board board, bool show_log, thread_id_t thread_id, bool *searching) {
-    uint64_t strt = tim();
     uint64_t legal = board.get_legal();
     if (legal == 0) {
         board.pass();
@@ -4935,7 +4933,6 @@ std::vector<Ponder_elem> ai_ponder(Board board, bool show_log, thread_id_t threa
         }
         Board n_board = board.copy();
         n_board.move_board(&move_list[selected_idx].flip);
-        int max_depth = HW2 - n_board.n_discs();
         int level = move_list[selected_idx].level + 1;
         // A child on the main schedule has run count iterations of it.
         const bool use_main_schedule =
@@ -5376,7 +5373,6 @@ std::vector<Ponder_elem> ai_align_move_levels(Board board, bool show_log, std::v
     if (show_log) {
         std::cerr << "align levels tl " << time_limit << " n_good_moves " << n_good_moves << " out of " << move_list.size() << std::endl;
     }
-    const int max_depth = HW2 - board.n_discs() - 1;
     while (tim() - strt < time_limit) {
         int min_depth = 100;
         for (int i = 0; i < n_good_moves; ++i) {
@@ -5529,14 +5525,7 @@ std::vector<Ponder_elem> ai_additional_selfplay(Board board, bool show_log, std:
     for (int i = 0; i < n_good_moves; ++i) {
         levels.emplace_back(initial_level * n_same_level);
     }
-    std::vector<bool> is_first_searches;
-    for (int i = 0; i < n_good_moves; ++i) {
-        is_first_searches.emplace_back(true);
-    }
     // selfplay & analyze
-    std::vector<Clog_result> clogs;
-    std::vector<Board> n_boards;
-    Flip flip;
     while (tim() - strt < time_limit) {
 #if IS_GGS_TOURNAMENT
         const AI_TL_GGS_Selfplay_Order_Status order_status =
@@ -5642,7 +5631,6 @@ std::vector<Ponder_elem> ai_additional_selfplay(Board board, bool show_log, std:
                 ++move_list[selected_idx].count;
                 ++move_list[selected_idx].selfplay_count;
                 std::cerr << " value " << move_list[selected_idx].value << " depth " << depth << "@" << SELECTIVITY_PERCENTAGE[mpc_level] << "% " << tim() - strt << " ms" << std::endl;
-                is_first_searches[selected_idx] = false;
                 ++levels[selected_idx];
             }
         } else {
@@ -5687,13 +5675,19 @@ Search_result ai_range(Board board, int level, int score_min, int score_max, boo
                 board.pass();
                 passed = true;
             }
-            int alpha = passed ? score_min : -score_max;
-            int beta = passed ? score_max : -score_min;
-            alpha = std::min(-SCORE_MAX, alpha - 1);
-            beta = std::max(SCORE_MAX, beta + 1);
+            // [score_min, score_max] is the range of the value of the board after the move, seen from the player to move there.
+            // After a pass, the searched board is seen from the other player: the range and the value are negated.
+            // (v7.8.3 negated the window in the opposite cases and compared the value without negation after a pass;
+            //  the window was always [-64, 64] because std::min / std::max were swapped, so only the comparison was wrong.)
+            int alpha = passed ? -score_max : score_min;
+            int beta = passed ? -score_min : score_max;
+            alpha = std::max(-SCORE_MAX, alpha - 1); // values just outside the range are also told apart
+            beta = std::min(SCORE_MAX, beta + 1);
             Search_result res = ai_window_legal_searching(board, alpha, beta, level, true, 0, true, false, board.get_legal(), searching);
-            if (res.value >= score_min && res.value <= score_max) {
+            int value = passed ? -res.value : res.value;
+            if (*searching && res.value != SCORE_UNDEFINED && value >= score_min && value <= score_max) {
                 Search_result move_res = res;
+                move_res.value = value;
                 move_res.policy = cell;
                 moves_in_range.push_back(move_res);
             }

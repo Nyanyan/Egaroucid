@@ -209,7 +209,10 @@ class Hash_data {
             } else {
                 lower = -SEARCH_SCORE_MAX;
             }
-            if ((alpha < value || value == -SEARCH_SCORE_MAX) && moves[0] != policy) {
+            // This entry had another board: moves[0] is the move of that board and must not be compared.
+            // (With "moves[0] != policy", the best move was dropped when it happened to be the same cell
+            // as the best move of the replaced board.)
+            if ((alpha < value || value == -SEARCH_SCORE_MAX) && is_valid_policy(policy)) {
                 moves[0] = policy;
                 importance = uint8_t(1 | ((is_valid_policy(policy) && alpha < value && value < beta) ? 2 : 0));
             } else {
@@ -761,7 +764,6 @@ class Transposition_table {
             const bool track_registrations = transposition_table_auto_reset_importance;
             Hash_node *node = get_node(hash);
             //const uint32_t level = get_level_common(depth, search->mpc_level);
-            uint32_t node_level;
 #if TT_REGISTER_MIN_LEVEL
             Hash_node *min_level_node = nullptr;
             uint32_t min_level = 0x4fffffff;
@@ -1040,7 +1042,6 @@ class Transposition_table {
 
         inline void del(const Board *board, uint32_t hash) {
             Hash_node *node = get_node(hash);
-            uint32_t node_level;
             for (uint_fast8_t i = 0; i < TRANSPOSITION_TABLE_N_LOOP; ++i) {
                 node->lock.lock();
                     if (node->board.player == board->player && node->board.opponent == board->opponent) {

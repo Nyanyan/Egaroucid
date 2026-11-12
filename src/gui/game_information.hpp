@@ -24,6 +24,7 @@ private:
 
 public:
     Game_information_scene(const InitData& init) : IScene{ init } {
+        set_scene_ime_enabled(false);
         back_button.init(GO_BACK_BUTTON_BACK_SX, GO_BACK_BUTTON_SY, GO_BACK_BUTTON_WIDTH, GO_BACK_BUTTON_HEIGHT, GO_BACK_BUTTON_RADIUS, language.get("common", "back"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
         edit_button.init(GO_BACK_BUTTON_GO_SX, GO_BACK_BUTTON_SY, GO_BACK_BUTTON_WIDTH, GO_BACK_BUTTON_HEIGHT, GO_BACK_BUTTON_RADIUS, language.get("common", "edit"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
         scroll_manager_black.init(X_CENTER - 300, 80 + 15 * 2, 300 - 10, 10, 20, getData().game_information.black_player_name.size(), 1, X_CENTER - 300, 80, 300 - 10, 15 * 2 + 10);
@@ -49,7 +50,6 @@ public:
             // date
             getData().fonts.font(language.get("in_out", "date") + U": " + getData().game_information.date).draw(15, Arg::bottomRight(X_CENTER + 300, 45), getData().colors.white);
         }
-        int sy = 78;
         getData().fonts.font(language.get("in_out", "player_name")).draw(15, Arg::topCenter(X_CENTER, 57), getData().colors.white);
         Circle(X_CENTER - 300 - 15 - 20, 80 + 15, 15).draw(getData().colors.black);
         Circle(X_CENTER + 300 + 15 + 20, 80 + 15, 15).draw(getData().colors.white);
@@ -86,7 +86,7 @@ public:
             getData().game_editor_info.return_scene = U"Game_information_scene";
             getData().game_editor_info.is_editing_mode = getData().game_information.is_game_loaded;
             // Keep game_date and subfolder if a game is loaded (for editing saved game)
-            // They are already set in Import_game::import_game()
+            // They are already set in Game_library::import_game()
             if (!getData().game_information.is_game_loaded) {
                 getData().game_editor_info.game_date.clear();
                 getData().game_editor_info.subfolder.clear();

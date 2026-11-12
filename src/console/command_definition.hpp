@@ -13,7 +13,7 @@
 #include <vector>
 #include "console_common.hpp"
 
-#define N_COMMANDS 22
+#define N_COMMANDS 24
 
 #define CMD_ID_NONE -1
 #define CMD_ID_HELP 0
@@ -38,6 +38,8 @@
 #define CMD_ID_ADVISE 19
 #define CMD_ID_SETTIMEMS 20
 #define CMD_ID_ANALYZE_FAST 21
+#define CMD_ID_RANDBOARD 22
+#define CMD_ID_THREAD 23
 
 #define COMMAND_NOT_FOUND -1
 
@@ -71,4 +73,6 @@ const Command_info command_data[N_COMMANDS] = {
     {CMD_ID_SETTIME,    {"settime"},                                        "<color> <time>",           "Set <color> (X / B / O / W) player's remaining time to <time> (seconds)"},
     {CMD_ID_ADVISE,     {"advise", "advice"},                               "",                         "Output information for advising"},
     {CMD_ID_SETTIMEMS,  {"settimems"},                                      "<color> <milliseconds>",   "Set <color> (X / B / O / W) player's remaining time to an exact nonnegative millisecond count"},
+    {CMD_ID_RANDBOARD,  {"randboard", "genrandboard"},                      "<black_score_min> <black_score_max> <n_moves>", "Generate random board by score range and set current position"},
+    {CMD_ID_THREAD,     {"chthread"},                                       "<n_threads>",              "Set number of threads (positive integer, including the main thread)"},
 };

@@ -24,8 +24,12 @@ String get_shortcut_key_info(String key) {
     return U" (" + res + U")";
 }
 
-constexpr int AI_MAX_LOSS_INF = 129;
-constexpr int AI_LOSS_PERCENTAGE_INF = 100;
+String format_timer_time_limit_min(int value) {
+    if (value <= TIMER_TIME_LIMIT_NONE) {
+        return language.get("display", "info", "timer_time_limit_none");
+    }
+    return Format(value);
+}
 
 Menu create_menu(Menu_elements* menu_elements, Resources *resources, Font font, std::string lang_name) {
     Menu menu;
@@ -58,9 +62,7 @@ Menu create_menu(Menu_elements* menu_elements, Resources *resources, Font font, 
         //menu_e.init_bar(language.get("ai_settings", "book_accuracy_level"), &menu_elements->book_acc_level, menu_elements->book_acc_level, 0, BOOK_ACCURACY_LEVEL_INF);
         //title.push(menu_e);
         menu_e.init_check(language.get("ai_settings", "accept_ai_loss") + get_shortcut_key_info(U"accept_ai_loss"), &menu_elements->accept_ai_loss, menu_elements->accept_ai_loss);
-            side_menu.init_bar(language.get("ai_settings", "max_loss"), &menu_elements->max_loss, menu_elements->max_loss, 1, AI_MAX_LOSS_INF);
-            menu_e.push(side_menu);
-            side_menu.init_bar(language.get("ai_settings", "loss_percentage"), &menu_elements->loss_percentage, menu_elements->loss_percentage, 1, AI_LOSS_PERCENTAGE_INF);
+            side_menu.init_button(language.get("settings", "settings"), &menu_elements->ai_loss_graph_setting);
             menu_e.push(side_menu);
         title.push(menu_e);
         menu_e.init_bar(language.get("ai_settings", "level"), &menu_elements->level, menu_elements->level, 1, 60);
@@ -77,11 +79,25 @@ Menu create_menu(Menu_elements* menu_elements, Resources *resources, Font font, 
         title.push(menu_e);
         menu_e.init_check(language.get("settings", "play", "pause_when_pass") + get_shortcut_key_info(U"pause_when_pass"), &menu_elements->pause_when_pass, menu_elements->pause_when_pass);
         title.push(menu_e);
+        menu_e.init_button(language.get("settings", "profile", "profile") + get_shortcut_key_info(U"ai_profile_load"), &menu_elements->ai_profile_load);
+        title.push(menu_e);
+        menu_e.init_button(language.get("settings", "profile", "auto_save"), &menu_elements->dummy);
+            side_menu.init_radio(language.get("settings", "profile", "overwrite"), &menu_elements->auto_save_ai_profile_overwrite, menu_elements->auto_save_ai_profile_overwrite);
+            menu_e.push(side_menu);
+            side_menu.init_radio(language.get("settings", "profile", "new_save"), &menu_elements->auto_save_ai_profile_new, menu_elements->auto_save_ai_profile_new);
+            menu_e.push(side_menu);
+        title.push(menu_e);
+        menu_e.init_separator();
+        title.push(menu_e);
         menu_e.init_check(language.get("settings", "play", "force_specified_openings") + get_shortcut_key_info(U"force_specified_openings"), &menu_elements->force_specified_openings, menu_elements->force_specified_openings);
             side_menu.init_button(language.get("settings", "play", "opening_setting") + get_shortcut_key_info(U"opening_setting"), &menu_elements->opening_setting);
             menu_e.push(side_menu);
         title.push(menu_e);
         menu_e.init_button(language.get("settings", "shortcut_keys", "settings") + get_shortcut_key_info(U"shortcut_key_setting"), &menu_elements->shortcut_key_setting);
+        title.push(menu_e);
+        menu_e.init_button(language.get("settings", "shortcut_buttons", "settings") + get_shortcut_key_info(U"shortcut_button_setting"), &menu_elements->shortcut_button_setting);
+        title.push(menu_e);
+        menu_e.init_button(language.get("settings", "mouse_additional_buttons", "settings") + get_shortcut_key_info(U"mouse_additional_button_setting"), &menu_elements->mouse_additional_button_setting);
         title.push(menu_e);
     menu.push(title);
 
@@ -107,6 +123,12 @@ Menu create_menu(Menu_elements* menu_elements, Resources *resources, Font font, 
             side_menu.init_check(language.get("display", "cell", "umigame_value") + get_shortcut_key_info(U"show_umigame_value"), &menu_elements->use_umigame_value, menu_elements->use_umigame_value);
             side_side_menu.init_bar(language.get("display", "cell", "depth"), &menu_elements->umigame_value_depth, menu_elements->umigame_value_depth, 1, 60);
             side_menu.push(side_side_menu);
+            side_side_menu.init_bar(language.get("display", "cell", "integration_error"), &menu_elements->umigame_value_integration_error, menu_elements->umigame_value_integration_error, UMIGAME_VALUE_INTEGRATION_ERROR_MIN, UMIGAME_VALUE_INTEGRATION_ERROR_MAX);
+            side_side_menu.set_bar_display_mapper(umigame_integration_error_slider_to_error);
+            side_menu.push(side_side_menu);
+            side_side_menu.init_2bars(language.get("operation", "generate_random_board", "score_range"), &menu_elements->umigame_value_score_min, &menu_elements->umigame_value_score_max, menu_elements->umigame_value_score_min, menu_elements->umigame_value_score_max, UMIGAME_VALUE_SCORE_MIN, UMIGAME_VALUE_SCORE_MAX, UMIGAME_VALUE_SCORE_MIN_GAP, resources->arrow_left);
+            side_side_menu.set_bar_display_mapper(umigame_score_slider_to_score);
+            side_menu.push(side_side_menu);
             menu_e.push(side_menu);
             side_menu.init_check(language.get("display", "cell", "opening") + get_shortcut_key_info(U"show_opening_on_cell"), &menu_elements->show_opening_on_cell, menu_elements->show_opening_on_cell);
             menu_e.push(side_menu);
@@ -117,6 +139,10 @@ Menu create_menu(Menu_elements* menu_elements, Resources *resources, Font font, 
         title.push(menu_e);
         menu_e.init_button(language.get("display", "disc", "display_on_disc"), &menu_elements->dummy);
             side_menu.init_check(language.get("display", "disc", "last_move") + get_shortcut_key_info(U"show_last_move"), &menu_elements->show_last_move, menu_elements->show_last_move);
+            menu_e.push(side_menu);
+            side_menu.init_check(language.get("display", "disc", "last_flipped_discs"), &menu_elements->show_last_flipped_discs, menu_elements->show_last_flipped_discs);
+            menu_e.push(side_menu);
+            side_menu.init_check(language.get("display", "disc", "to_be_flipped_discs"), &menu_elements->show_to_be_flipped_discs, menu_elements->show_to_be_flipped_discs);
             menu_e.push(side_menu);
             side_menu.init_check(language.get("display", "disc", "stable") + get_shortcut_key_info(U"show_stable_discs"), &menu_elements->show_stable_discs, menu_elements->show_stable_discs);
             menu_e.push(side_menu);
@@ -130,6 +156,9 @@ Menu create_menu(Menu_elements* menu_elements, Resources *resources, Font font, 
         menu_e.init_button(language.get("display", "info", "display_on_info_area"), &menu_elements->dummy);
             side_menu.init_check(language.get("display", "info", "opening_name") + get_shortcut_key_info(U"show_opening_name"), &menu_elements->show_opening_name, menu_elements->show_opening_name);
             menu_e.push(side_menu);
+            side_menu.init_bar_check(language.get("display", "info", "timer") + get_shortcut_key_info(U"show_timer"), &menu_elements->timer_time_limit_min, menu_elements->timer_time_limit_min, TIMER_TIME_LIMIT_MIN, TIMER_TIME_LIMIT_MAX, &menu_elements->show_timer, menu_elements->show_timer, U"×");
+            side_menu.set_bar_display_formatter(format_timer_time_limit_min);
+            menu_e.push(side_menu);
             side_menu.init_bar_check(language.get("display", "info", "principal_variation") + get_shortcut_key_info(U"show_principal_variation"), &menu_elements->pv_length, menu_elements->pv_length, PV_LENGTH_SETTING_MIN, PV_LENGTH_SETTING_MAX, &menu_elements->show_principal_variation, menu_elements->show_principal_variation, U"-");
             menu_e.push(side_menu);
         title.push(menu_e);
@@ -139,8 +168,14 @@ Menu create_menu(Menu_elements* menu_elements, Resources *resources, Font font, 
                 side_menu.push(side_side_menu);
                 side_side_menu.init_radio(language.get("display", "graph", "sum_of_loss") + get_shortcut_key_info(U"show_graph_sum_of_loss"), &menu_elements->show_graph_sum_of_loss, menu_elements->show_graph_sum_of_loss);
                 side_menu.push(side_side_menu);
+                side_side_menu.init_check(language.get("display", "graph", "show_random_board_graph") + get_shortcut_key_info(U"show_random_board_graph"), &menu_elements->show_random_board_graph, menu_elements->show_random_board_graph);
+                side_menu.push(side_side_menu);
             menu_e.push(side_menu);
             side_menu.init_check(language.get("display", "graph", "endgame_error") + get_shortcut_key_info(U"show_endgame_error"), &menu_elements->show_endgame_error, menu_elements->show_endgame_error);
+                side_side_menu.init_radio(language.get("display", "graph", "endgame_error_40_to_60"), &menu_elements->show_endgame_error_40_to_60, menu_elements->show_endgame_error_40_to_60);
+                side_menu.push(side_side_menu);
+                side_side_menu.init_radio(language.get("display", "graph", "endgame_error_41_to_60"), &menu_elements->show_endgame_error_41_to_60, menu_elements->show_endgame_error_41_to_60);
+                side_menu.push(side_side_menu);
             menu_e.push(side_menu);
         title.push(menu_e);
         menu_e.init_check(language.get("display", "ai_focus") + get_shortcut_key_info(U"show_ai_focus"), &menu_elements->show_ai_focus, menu_elements->show_ai_focus);
@@ -150,6 +185,14 @@ Menu create_menu(Menu_elements* menu_elements, Resources *resources, Font font, 
         menu_e.init_check(language.get("display", "log") + get_shortcut_key_info(U"show_log"), &menu_elements->show_log, menu_elements->show_log);
         title.push(menu_e);
         menu_e.init_check(language.get("display", "change_color_type") + get_shortcut_key_info(U"change_color_type"), &menu_elements->change_color_type, menu_elements->change_color_type);
+        title.push(menu_e);
+        menu_e.init_button(language.get("display", "profile", "profile") + get_shortcut_key_info(U"display_profile_load"), &menu_elements->display_profile_load);
+        title.push(menu_e);
+        menu_e.init_button(language.get("display", "profile", "auto_save"), &menu_elements->dummy);
+            side_menu.init_radio(language.get("settings", "profile", "overwrite"), &menu_elements->auto_save_display_profile_overwrite, menu_elements->auto_save_display_profile_overwrite);
+            menu_e.push(side_menu);
+            side_menu.init_radio(language.get("settings", "profile", "new_save"), &menu_elements->auto_save_display_profile_new, menu_elements->auto_save_display_profile_new);
+            menu_e.push(side_menu);
         title.push(menu_e);
     menu.push(title);
 
@@ -165,7 +208,15 @@ Menu create_menu(Menu_elements* menu_elements, Resources *resources, Font font, 
         title.push(menu_e);
         menu_e.init_button(language.get("operation", "undo") + get_shortcut_key_info(U"undo"), &menu_elements->undo);
         title.push(menu_e);
+        menu_e.init_button(language.get("operation", "go_to_first_position") + get_shortcut_key_info(U"go_to_first_position"), &menu_elements->go_to_first_position);
+        title.push(menu_e);
+        menu_e.init_button(language.get("operation", "go_to_last_position") + get_shortcut_key_info(U"go_to_last_position"), &menu_elements->go_to_last_position);
+        title.push(menu_e);
+        menu_e.init_button(language.get("operation", "go_to_random_generated_position") + get_shortcut_key_info(U"go_to_random_generated_position"), &menu_elements->go_to_random_generated_position);
+        title.push(menu_e);
         menu_e.init_button(language.get("operation", "save_this_branch") + get_shortcut_key_info(U"save_this_branch"), &menu_elements->save_this_branch);
+        title.push(menu_e);
+        menu_e.init_button(language.get("operation", "generate_xot_board") + get_shortcut_key_info(U"generate_xot_board"), &menu_elements->generate_xot_board);
         title.push(menu_e);
         menu_e.init_button(language.get("operation", "generate_random_board", "generate_random_board"), &menu_elements->dummy);
             side_menu.init_button(language.get("operation", "generate_random_board", "generate") + get_shortcut_key_info(U"generate_random_board"), &menu_elements->generate_random_board);
@@ -194,6 +245,8 @@ Menu create_menu(Menu_elements* menu_elements, Resources *resources, Font font, 
         menu_e.init_button(language.get("operation", "ai_operation", "ai_operation"), &menu_elements->dummy);
             side_menu.init_button(language.get("operation", "ai_operation", "stop_calculating") + get_shortcut_key_info(U"stop_calculating"), &menu_elements->stop_calculating);
             menu_e.push(side_menu);
+            side_menu.init_button(language.get("operation", "ai_operation", "resume_calculating") + get_shortcut_key_info(U"resume_calculating"), &menu_elements->resume_calculating);
+            menu_e.push(side_menu);
             side_menu.init_button(language.get("operation", "ai_operation", "cache_clear") + get_shortcut_key_info(U"cache_clear"), &menu_elements->cache_clear);
             menu_e.push(side_menu);
         title.push(menu_e);
@@ -202,14 +255,16 @@ Menu create_menu(Menu_elements* menu_elements, Resources *resources, Font font, 
 
 
     title.init(language.get("in_out", "in_out"));
+        menu_e.init_button(language.get("in_out", "game_library") + get_shortcut_key_info(U"game_library"), &menu_elements->game_library);
+        title.push(menu_e);
         menu_e.init_button(language.get("in_out", "in"), &menu_elements->dummy);
             side_menu.init_button(language.get("in_out", "input_from_clipboard") + get_shortcut_key_info(U"input_from_clipboard"), &menu_elements->input_from_clipboard);
             menu_e.push(side_menu);
             side_menu.init_button(language.get("in_out", "input_text") + get_shortcut_key_info(U"input_text"), &menu_elements->input_text);
             menu_e.push(side_menu);
-            side_menu.init_button(language.get("in_out", "edit_board") + get_shortcut_key_info(U"edit_board"), &menu_elements->edit_board);
+            side_menu.init_button(language.get("in_out", "input_othello_quest") + get_shortcut_key_info(U"input_othello_quest"), &menu_elements->input_othello_quest);
             menu_e.push(side_menu);
-            side_menu.init_button(language.get("in_out", "input_game") + get_shortcut_key_info(U"input_game"), &menu_elements->input_game);
+            side_menu.init_button(language.get("in_out", "edit_board") + get_shortcut_key_info(U"edit_board"), &menu_elements->edit_board);
             menu_e.push(side_menu);
             side_menu.init_button(language.get("in_out", "input_bitboard") + get_shortcut_key_info(U"input_bitboard"), &menu_elements->input_bitboard);
             menu_e.push(side_menu);
@@ -261,6 +316,8 @@ Menu create_menu(Menu_elements* menu_elements, Resources *resources, Font font, 
             menu_e.push(side_menu);
             side_menu.init_button(language.get("book", "book_fix") + get_shortcut_key_info(U"book_start_fix"), &menu_elements->book_start_fix);
             menu_e.push(side_menu);
+            side_menu.init_button(language.get("book", "book_fix_edax") + get_shortcut_key_info(U"book_start_fix_edax"), &menu_elements->book_start_fix_edax);
+            menu_e.push(side_menu);
             side_menu.init_button(language.get("book", "book_reduce") + get_shortcut_key_info(U"book_start_reducing"), &menu_elements->book_start_reducing);
             menu_e.push(side_menu);
             side_menu.init_button(language.get("book", "book_recalculate_leaf") + get_shortcut_key_info(U"book_start_recalculate_leaf"), &menu_elements->book_start_recalculate_leaf);
@@ -299,6 +356,12 @@ Menu create_menu(Menu_elements* menu_elements, Resources *resources, Font font, 
         menu_e.init_check(language.get("help", "auto_update_check") + get_shortcut_key_info(U"auto_update_check"), &menu_elements->auto_update_check, menu_elements->auto_update_check);
         title.push(menu_e);
         menu_e.init_button(language.get("help", "license") + get_shortcut_key_info(U"license"), &menu_elements->license);
+        title.push(menu_e);
+        menu_e.init_button(language.get("data_migration", "data_migration"), &menu_elements->dummy);
+            side_menu.init_button(language.get("data_migration", "export") + get_shortcut_key_info(U"export_settings_data"), &menu_elements->export_settings_data);
+            menu_e.push(side_menu);
+            side_menu.init_button(language.get("data_migration", "import") + get_shortcut_key_info(U"import_settings_data"), &menu_elements->import_settings_data);
+            menu_e.push(side_menu);
         title.push(menu_e);
     menu.push(title);
 

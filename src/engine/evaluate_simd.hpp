@@ -1,4 +1,4 @@
-/*
+﻿/*
     Egaroucid Project
 
     @file evaluate_generic.hpp
@@ -346,6 +346,45 @@ int16_t pattern_move_ordering_end_arr[N_PATTERN_PARAMS_MO_END];
 #include "evaluate_fm.hpp"
 #endif
 
+
+#ifndef EGAROUCID_EVAL_NNUE_PATTERNS
+__m256i eval_index_complement[N_EVAL_VECTORS];
+__m256i eval_index_complement_with_move[HW2][N_EVAL_VECTORS];
+__m256i eval_move_flipped_16bit[N_16BIT][N_SIMD_EVAL_FEATURE_GROUP][N_EVAL_VECTORS];
+#endif
+
+inline bool eval_use_ternary_complement() {
+#ifdef EGAROUCID_EVAL_NNUE_PATTERNS
+    return false;
+#elif USE_DIM0_ONLY_EVALUATION
+    return true;
+#else
+    return !eval_fm_enabled;
+#endif
+}
+
+// Serialized ordinary patterns use player=0, opponent=1, empty=2. SIMD
+// complements use player=0, opponent=2, empty=1. Permute on every load so
+// reinitialization and separately loaded move-ordering tables remain valid.
+inline void permute_eval_table(int16_t *table, bool mo_end = false) {
+#ifndef EGAROUCID_EVAL_NNUE_PATTERNS
+    if (!eval_use_ternary_complement()) return;
+    uint16_t swapped[P310];
+    swapped[0] = 0;
+    constexpr int digit[3] = {0, 2, 1};
+    for (int i = 1; i < P310; ++i) swapped[i] = 3 * swapped[i / 3] + digit[i % 3];
+    int offset = 1;
+    for (int pattern = 0; pattern < N_PATTERNS; ++pattern) {
+        const int size = pow3[feature_to_coord[4 * pattern].n_cells];
+        if (!mo_end || (offset > SHIFT_EVAL_MO_END && offset + size <= SHIFT_EVAL_MO_END + N_PATTERN_PARAMS_MO_END)) {
+            int16_t *rows = table + offset - (mo_end ? SHIFT_EVAL_MO_END : 0);
+            for (int i = 0; i < size; ++i) if (i < swapped[i]) std::swap(rows[i], rows[swapped[i]]);
+        }
+        offset += size;
+    }
+#endif
+}
+
 inline bool load_eval_file(const char* file, bool show_log) {
     if (show_log) {
         std::cerr << "evaluation file " << file << std::endl;
@@ -385,6 +424,11 @@ inline bool load_eval_file(const char* file, bool show_log) {
             large_page_alloc(sizeof(int16_t) * N_PHASES * N_PATTERN_PARAMS, "evaluation table"));
     }
 #endif
+    const size_t n_params_expected = (size_t)N_PHASES * (N_PATTERN_PARAMS_RAW + MAX_STONE_NUM);
+    if (unzipped_params.size() < n_params_expected) {
+        std::cerr << "[ERROR] [FATAL] evaluation file broken. " << unzipped_params.size() << " elems found, " << n_params_expected << " elems expected" << std::endl;
+        return false;
+    }
     size_t param_idx = 0;
     for (int phase_idx = 0; phase_idx < N_PHASES; ++phase_idx) {
         pattern_arr[phase_idx][0] = 0; // memory bound
@@ -407,6 +451,7 @@ inline bool load_eval_file(const char* file, bool show_log) {
             pattern_arr[phase_idx][i] += SIMD_EVAL_MAX_VALUE;
         }
     }
+    for (int phase = 0; phase < N_PHASES; ++phase) permute_eval_table(pattern_arr[phase]);
     return true;
 }
 
@@ -445,6 +490,7 @@ inline bool load_eval_move_ordering_end_file(const char* file, bool show_log) {
         }
         pattern_move_ordering_end_arr[i] += SIMD_EVAL_MAX_VALUE_MO_END;
     }
+    permute_eval_table(pattern_move_ordering_end_arr, true);
     return true;
 }
 
@@ -456,6 +502,11 @@ inline bool load_eval_move_ordering_mid_dim0_file(const char* file, bool show_lo
     bool failed = false;
     std::vector<int16_t> unzipped_params = load_unzip_egev2(file, show_log, &failed);
     if (failed) {
+        return false;
+    }
+    const size_t n_params_expected = (size_t)N_PHASES * (N_PATTERN_PARAMS_RAW + MAX_STONE_NUM);
+    if (unzipped_params.size() < n_params_expected) {
+        std::cerr << "[ERROR] [FATAL] evaluation file broken. " << unzipped_params.size() << " elems found, " << n_params_expected << " elems expected" << std::endl;
         return false;
     }
     size_t param_idx = 0;
@@ -477,6 +528,7 @@ inline bool load_eval_move_ordering_mid_dim0_file(const char* file, bool show_lo
             pattern_move_ordering_mid_dim0_arr[phase_idx][i] += SIMD_EVAL_MAX_VALUE;
         }
     }
+    for (int phase = 0; phase < N_PHASES; ++phase) permute_eval_table(pattern_move_ordering_mid_dim0_arr[phase]);
     return true;
 }
 #endif
@@ -668,27 +720,24 @@ inline void pre_calculate_eval_constant() {
                 );
             }
         }
-        for (int bits = 0; bits < N_16BIT; ++bits) { // 1: unflipped discs, 0: others
-            for (int group = 0; group < N_SIMD_EVAL_FEATURE_GROUP; ++group) { // a1-h2, a3-h4, ..., a7-h8
-                for (int i = 0; i < CEIL_N_PATTERN_FEATURES; ++i) {
-                    c2f[i] = 0;
-                }
+        // As in main's ternary update tables: build each mask from its lowest
+        // bit and an already completed mask, rather than scanning all 16 bits.
+        for (int group = 0; group < N_SIMD_EVAL_FEATURE_GROUP; ++group) {
+            for (int v = 0; v < N_EVAL_VECTORS; ++v) {
+                eval_move_unflipped_16bit[0][group][v] = _mm256_setzero_si256();
                 for (int cell = 0; cell < N_SIMD_EVAL_FEATURE_CELLS; ++cell) {
-                    if (1 & (bits >> cell)) {
-                        int global_cell = group * N_SIMD_EVAL_FEATURE_CELLS + cell;
-                        for (int i = 0; i < coord_to_feature[global_cell].n_features; ++i) {
-                            c2f[coord_to_feature[global_cell].features[i].feature] += coord_to_feature[global_cell].features[i].x;
-                        }
-                    }
+                    eval_move_unflipped_16bit[1 << cell][group][v] = coord_to_feature_simd[group * N_SIMD_EVAL_FEATURE_CELLS + cell][v];
                 }
-                for (int simd_feature_idx = 0; simd_feature_idx < N_EVAL_VECTORS; ++simd_feature_idx) {
-                    int idx = simd_feature_idx * 16;
-                    eval_move_unflipped_16bit[bits][group][simd_feature_idx] = _mm256_set_epi16(
-                        c2f[idx], c2f[idx + 1], c2f[idx + 2], c2f[idx + 3], 
-                        c2f[idx + 4], c2f[idx + 5], c2f[idx + 6], c2f[idx + 7], 
-                        c2f[idx + 8], c2f[idx + 9], c2f[idx + 10], c2f[idx + 11], 
-                        c2f[idx + 12], c2f[idx + 13], c2f[idx + 14], c2f[idx + 15]
-                    );
+            }
+        }
+        for (int bits = 1; bits < N_16BIT; ++bits) {
+            const int lowest = bits & -bits;
+            if (lowest == bits) continue;
+            for (int group = 0; group < N_SIMD_EVAL_FEATURE_GROUP; ++group) {
+                for (int v = 0; v < N_EVAL_VECTORS; ++v) {
+                    eval_move_unflipped_16bit[bits][group][v] = _mm256_add_epi16(
+                        eval_move_unflipped_16bit[bits ^ lowest][group][v],
+                        eval_move_unflipped_16bit[lowest][group][v]);
                 }
             }
         }
@@ -738,6 +787,30 @@ inline std::string get_eval_move_ordering_mid_dim0_file(const char* mo_end_nws_f
 }
 #endif
 
+#ifndef EGAROUCID_EVAL_NNUE_PATTERNS
+inline void pre_calculate_ternary_constant() {
+    // The empty legacy feature is 3^n-1 plus its table offset. A side
+    // complement needs 3^n-1 plus twice that offset.
+    for (int v = 0; v < N_EVAL_VECTORS; ++v) {
+        eval_index_complement[v] = eval_empty_features.f256[v];
+        if (v < N_EVAL_VECTORS_SIMPLE) {
+            eval_index_complement[v] = _mm256_add_epi16(eval_index_complement[v], eval_simd_offsets_simple[v]);
+        }
+        for (int cell = 0; cell < HW2; ++cell) {
+            eval_index_complement_with_move[cell][v] = _mm256_add_epi16(eval_index_complement[v], coord_to_feature_simd[cell][v]);
+        }
+    }
+    for (int bits = 0; bits < N_16BIT; ++bits) {
+        for (int group = 0; group < N_SIMD_EVAL_FEATURE_GROUP; ++group) {
+            for (int v = 0; v < N_EVAL_VECTORS; ++v) {
+                const __m256i weight = eval_move_unflipped_16bit[bits][group][v];
+                eval_move_flipped_16bit[bits][group][v] = _mm256_add_epi16(weight, weight);
+            }
+        }
+    }
+}
+#endif
+
 inline bool evaluate_init(const char* file, const char* mo_end_nws_file, bool show_log) {
     bool eval_loaded = load_eval_file(file, show_log);
     if (!eval_loaded) {
@@ -764,6 +837,9 @@ inline bool evaluate_init(const char* file, const char* mo_end_nws_file, bool sh
     }
 #endif
     pre_calculate_eval_constant();
+#ifndef EGAROUCID_EVAL_NNUE_PATTERNS
+    pre_calculate_ternary_constant();
+#endif
 #ifdef EGAROUCID_NNUE
     if (!nnue::init(nnue::default_path(file), show_log)) return false;
 #ifdef EGAROUCID_EVAL_NNUE_PATTERNS
@@ -1262,25 +1338,33 @@ inline void calc_eval_features(Board *board, Eval_search *eval) {
 }
 #else
 inline void calc_eval_features(Board *board, Eval_search *eval) {
-    // With ternary digits player=0, opponent=1, empty=2, every feature is
+    // With legacy ternary digits player=0, opponent=1, empty=2, every feature is
     // empty_feature - T[player] - T[player | opponent].
     const uint64_t player = board->player;
     const uint64_t occupied = player | board->opponent;
+    const bool complement = eval_use_ternary_complement();
     __m256i f0 = eval_empty_features.f256[0];
     __m256i f1 = eval_empty_features.f256[1];
     __m256i f2 = eval_empty_features.f256[2];
     __m256i f3 = eval_empty_features.f256[3];
+    if (complement) {
+        // Half the legacy empty index, while preserving the simple table offsets.
+        f0 = _mm256_add_epi16(_mm256_srli_epi16(_mm256_sub_epi16(f0, eval_simd_offsets_simple[0]), 1), eval_simd_offsets_simple[0]);
+        f1 = _mm256_add_epi16(_mm256_srli_epi16(_mm256_sub_epi16(f1, eval_simd_offsets_simple[1]), 1), eval_simd_offsets_simple[1]);
+        f2 = _mm256_srli_epi16(f2, 1);
+        f3 = _mm256_srli_epi16(f3, 1);
+    }
     for (int group = 0; group < N_SIMD_EVAL_FEATURE_GROUP; ++group) {
         const uint16_t player_group = static_cast<uint16_t>(player >> (group * N_SIMD_EVAL_FEATURE_CELLS));
-        const uint16_t occupied_group = static_cast<uint16_t>(occupied >> (group * N_SIMD_EVAL_FEATURE_CELLS));
+        const uint16_t occupied_group = static_cast<uint16_t>((complement ? board->opponent : occupied) >> (group * N_SIMD_EVAL_FEATURE_CELLS));
         f0 = _mm256_sub_epi16(f0, eval_move_unflipped_16bit[player_group][group][0]);
-        f0 = _mm256_sub_epi16(f0, eval_move_unflipped_16bit[occupied_group][group][0]);
+        f0 = complement ? _mm256_add_epi16(f0, eval_move_unflipped_16bit[occupied_group][group][0]) : _mm256_sub_epi16(f0, eval_move_unflipped_16bit[occupied_group][group][0]);
         f1 = _mm256_sub_epi16(f1, eval_move_unflipped_16bit[player_group][group][1]);
-        f1 = _mm256_sub_epi16(f1, eval_move_unflipped_16bit[occupied_group][group][1]);
+        f1 = complement ? _mm256_add_epi16(f1, eval_move_unflipped_16bit[occupied_group][group][1]) : _mm256_sub_epi16(f1, eval_move_unflipped_16bit[occupied_group][group][1]);
         f2 = _mm256_sub_epi16(f2, eval_move_unflipped_16bit[player_group][group][2]);
-        f2 = _mm256_sub_epi16(f2, eval_move_unflipped_16bit[occupied_group][group][2]);
+        f2 = complement ? _mm256_add_epi16(f2, eval_move_unflipped_16bit[occupied_group][group][2]) : _mm256_sub_epi16(f2, eval_move_unflipped_16bit[occupied_group][group][2]);
         f3 = _mm256_sub_epi16(f3, eval_move_unflipped_16bit[player_group][group][3]);
-        f3 = _mm256_sub_epi16(f3, eval_move_unflipped_16bit[occupied_group][group][3]);
+        f3 = complement ? _mm256_add_epi16(f3, eval_move_unflipped_16bit[occupied_group][group][3]) : _mm256_sub_epi16(f3, eval_move_unflipped_16bit[occupied_group][group][3]);
     }
     eval->features[0].f256[0] = f0;
     eval->features[0].f256[1] = f1;
@@ -1315,6 +1399,13 @@ inline void eval_prepare_move_sibling_base(
     const Board *board,
     Eval_features *sibling_base
 ) {
+#ifndef EGAROUCID_EVAL_NNUE_PATTERNS
+    if (eval_use_ternary_complement()) {
+        for (int i = 0; i < N_EVAL_VECTORS; ++i) sibling_base->f256[i] = _mm256_sub_epi16(eval_index_complement[i], eval->features[eval->feature_idx].f256[i]);
+        return;
+    }
+#endif
+
     const Bit_groups16 player_group(board->player);
     const Bit_groups16 opponent_group(board->opponent);
     __m256i f0 = eval->features[eval->feature_idx].f256[0];
@@ -1348,6 +1439,19 @@ inline void eval_move_from_sibling_base(
     const Flip *flip,
     const Eval_features *sibling_base
 ) {
+#ifndef EGAROUCID_EVAL_NNUE_PATTERNS
+    if (eval_use_ternary_complement()) {
+        ++eval->feature_idx;
+        for (int v = 0; v < N_EVAL_VECTORS; ++v) {
+            __m256i f = _mm256_add_epi16(sibling_base->f256[v], coord_to_feature_simd[flip->pos][v]);
+            uint64_t flipped = flip->flip;
+            for (int group = 0; group < N_SIMD_EVAL_FEATURE_GROUP; ++group, flipped >>= 16) f = _mm256_add_epi16(f, eval_move_flipped_16bit[static_cast<uint16_t>(flipped)][group][v]);
+            eval->features[eval->feature_idx].f256[v] = f;
+        }
+        return;
+    }
+#endif
+
     const Bit_groups16 flipped_group(flip->flip);
     __m256i f0 = _mm256_sub_epi16(sibling_base->f256[0], coord_to_feature_simd[flip->pos][0]);
     __m256i f1 = _mm256_sub_epi16(sibling_base->f256[1], coord_to_feature_simd[flip->pos][1]);
@@ -1380,6 +1484,39 @@ inline void eval_move_from_sibling_base(
     @param flip                 flip information
 */
 inline void eval_move(Eval_search *eval, const Flip *flip, const Board *board) {
+#ifndef EGAROUCID_EVAL_NNUE_PATTERNS
+    if (eval_use_ternary_complement()) {
+    // side switch and put cell 1 -> 2
+    __m256i f0 = _mm256_sub_epi16(eval_index_complement_with_move[flip->pos][0], eval->features[eval->feature_idx].f256[0]);
+    __m256i f1 = _mm256_sub_epi16(eval_index_complement_with_move[flip->pos][1], eval->features[eval->feature_idx].f256[1]);
+    __m256i f2 = _mm256_sub_epi16(eval_index_complement_with_move[flip->pos][2], eval->features[eval->feature_idx].f256[2]);
+    __m256i f3 = _mm256_sub_epi16(eval_index_complement_with_move[flip->pos][3], eval->features[eval->feature_idx].f256[3]);
+    uint64_t flipped = flip->flip;
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC unroll 4
+#endif
+    for (int i = 0; i < N_SIMD_EVAL_FEATURE_GROUP; ++i) { // 64 bit / 16 bit = 4
+        // flipped discs 0 -> 2 after the side switch
+        const uint16_t mask = static_cast<uint16_t>(flipped);
+        flipped >>= 16;
+        f0 = _mm256_add_epi16(f0, eval_move_flipped_16bit[mask][i][0]);
+        f1 = _mm256_add_epi16(f1, eval_move_flipped_16bit[mask][i][1]);
+        f2 = _mm256_add_epi16(f2, eval_move_flipped_16bit[mask][i][2]);
+        f3 = _mm256_add_epi16(f3, eval_move_flipped_16bit[mask][i][3]);
+    }
+    ++eval->feature_idx;
+    eval->features[eval->feature_idx].f256[0] = f0;
+    eval->features[eval->feature_idx].f256[1] = f1;
+    eval->features[eval->feature_idx].f256[2] = f2;
+    eval->features[eval->feature_idx].f256[3] = f3;
+
+#ifdef EGAROUCID_NNUE_OWN_LANES
+        nnue_lanes_move(eval, flip);
+#endif
+        return;
+    }
+#endif
+
     const Bit_groups16 flipped_group(flip->flip);
     const Bit_groups16 player_group(board->player);
     const Bit_groups16 opponent_group(board->opponent);
@@ -1433,6 +1570,20 @@ inline void eval_undo(Eval_search *eval) {
     @param eval                 evaluation features
 */
 inline void eval_pass(Eval_search *eval, const Board *board) {
+#ifndef EGAROUCID_EVAL_NNUE_PATTERNS
+    if (eval_use_ternary_complement()) {
+    for (int i = 0; i < N_EVAL_VECTORS; ++i) {
+        eval->features[eval->feature_idx].f256[i] =
+            _mm256_sub_epi16(eval_index_complement[i], eval->features[eval->feature_idx].f256[i]);
+    }
+
+#ifdef EGAROUCID_NNUE_OWN_LANES
+        eval->nnue_pass_parity ^= 1;
+#endif
+        return;
+    }
+#endif
+
     const Bit_groups16 player_group(board->player);
     const Bit_groups16 opponent_group(board->opponent);
     __m256i f0, f1, f2, f3;
@@ -1469,6 +1620,13 @@ inline void eval_prepare_move_endsearch_sibling_base(
     const Board *board,
     __m256i *sibling_base
 ) {
+#ifndef EGAROUCID_EVAL_NNUE_PATTERNS
+    if (eval_use_ternary_complement()) {
+        *sibling_base = _mm256_sub_epi16(eval_index_complement[2], eval->features[eval->feature_idx].f256[2]);
+        return;
+    }
+#endif
+
     const Bit_groups16 player_group(board->player);
     const Bit_groups16 opponent_group(board->opponent);
     __m256i f2 = eval->features[eval->feature_idx].f256[2];
@@ -1484,6 +1642,16 @@ inline void eval_move_endsearch_from_sibling_base(
     const Flip *flip,
     const __m256i *sibling_base
 ) {
+#ifndef EGAROUCID_EVAL_NNUE_PATTERNS
+    if (eval_use_ternary_complement()) {
+        __m256i f = _mm256_add_epi16(*sibling_base, coord_to_feature_simd[flip->pos][2]);
+        uint64_t flipped = flip->flip;
+        for (int group = 0; group < N_SIMD_EVAL_FEATURE_GROUP; ++group, flipped >>= 16) f = _mm256_add_epi16(f, eval_move_flipped_16bit[static_cast<uint16_t>(flipped)][group][2]);
+        eval->features[++eval->feature_idx].f256[2] = f;
+        return;
+    }
+#endif
+
     const Bit_groups16 flipped_group(flip->flip);
     __m256i f2 = _mm256_sub_epi16(*sibling_base, coord_to_feature_simd[flip->pos][2]);
     for (int i = 0; i < N_SIMD_EVAL_FEATURE_GROUP; ++i) {
@@ -1494,6 +1662,25 @@ inline void eval_move_endsearch_from_sibling_base(
 }
 
 inline void eval_move_endsearch(Eval_search *eval, const Flip *flip, const Board *board) {
+#ifndef EGAROUCID_EVAL_NNUE_PATTERNS
+    if (eval_use_ternary_complement()) {
+    // side switch and put cell 1 -> 2
+    __m256i f2 = _mm256_sub_epi16(eval_index_complement_with_move[flip->pos][2], eval->features[eval->feature_idx].f256[2]);
+    uint64_t flipped = flip->flip;
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC unroll 4
+#endif
+    for (int i = 0; i < N_SIMD_EVAL_FEATURE_GROUP; ++i) {
+        // flipped discs 0 -> 2 after the side switch
+        f2 = _mm256_add_epi16(f2, eval_move_flipped_16bit[static_cast<uint16_t>(flipped)][i][2]);
+        flipped >>= 16;
+    }
+    ++eval->feature_idx;
+    eval->features[eval->feature_idx].f256[2] = f2;
+        return;
+    }
+#endif
+
     const Bit_groups16 flipped_group(flip->flip);
     const Bit_groups16 player_group(board->player);
     const Bit_groups16 opponent_group(board->opponent);
@@ -1514,6 +1701,14 @@ inline void eval_undo_endsearch(Eval_search *eval) {
 }
 
 inline void eval_pass_endsearch(Eval_search *eval, const Board *board) {
+#ifndef EGAROUCID_EVAL_NNUE_PATTERNS
+    if (eval_use_ternary_complement()) {
+    eval->features[eval->feature_idx].f256[2] =
+        _mm256_sub_epi16(eval_index_complement[2], eval->features[eval->feature_idx].f256[2]);
+        return;
+    }
+#endif
+
     const Bit_groups16 player_group(board->player);
     const Bit_groups16 opponent_group(board->opponent);
     __m256i f2 = eval->features[eval->feature_idx].f256[2];

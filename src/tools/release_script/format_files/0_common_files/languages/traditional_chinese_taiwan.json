@@ -10,7 +10,9 @@
         "level": "等級",
         "othello_ai": "AI",
         "characters": "個字元",
-        "edit": "編輯"
+        "edit": "編輯",
+        "search": "搜尋",
+        "no_match": "沒有符合項目"
     },
     "loading": {
         "loading": "載入中...",
@@ -55,6 +57,35 @@
             "special_key_error_message": "無法單獨指派 Ctrl/Shift/Alt 鍵",
             "multi_input_error_message_mac": "僅支援 Ctrl/Shift/Alt/Command 同時輸入",
             "special_key_error_message_mac": "無法單獨指派 Ctrl/Shift/Alt/Command 鍵"
+        },
+        "shortcut_buttons": {
+            "settings": "快捷按鈕設定",
+            "button": "按鈕",
+            "choose_function_message": "請選擇要指派的功能 (Esc 返回)",
+            "changing_message": "指派所選功能",
+            "function_duplicate_message": "此功能已指派給以下按鈕:"
+        },
+        "mouse_additional_buttons": {
+            "settings": "\u6ed1\u9f20\u9644\u52a0\u6309\u9215\u8a2d\u5b9a",
+            "press_to_highlight_message": "\u6309\u4e0b\u6ed1\u9f20\u9644\u52a0\u6309\u9215\u6642\uff0c\u5c0d\u61c9\u5217\u6703\u9ad8\u4eae\u986f\u793a"
+        },
+        "profile": {
+            "profile": "AI設定檔",
+            "load": "讀取",
+            "new_save": "新規儲存",
+            "edit_name": "編輯名稱",
+            "save": "儲存",
+            "overwrite": "覆寫儲存",
+            "name": "設定檔名稱",
+            "name_required": "請先輸入名稱",
+            "saved": "已儲存",
+            "save_failed": "儲存失敗",
+            "load_failed": "讀取失敗",
+            "no_profile": "沒有可用設定檔",
+            "double_click_to_load": "雙擊即可讀取",
+            "current": "目前",
+            "modified_from_profile": "已從此設定檔修改",
+            "auto_save": "AI設定檔自動儲存設定"
         }
     },
     "ai_settings": {
@@ -111,6 +142,9 @@
         "export_with_specified_level": "以指定等級匯出",
         "egaroucid_format": "Egaroucid格式",
         "edax_format": "Edax格式",
+        "edax_additional_calculation": "附加計算",
+        "edax_no_additional_calculation": "無附加計算",
+        "edax_leaf_recalculation_level": "葉等級",
         "undefined_format": "請輸入egbk3(Egaroucid)或dat(Edax)格式",
         "book_reduce": "簡化開局庫",
         "reducing": "簡化中...",
@@ -133,8 +167,21 @@
         "output_board": "複製棋譜為字串",
         "output_game": "保存對局",
         "edit_game": "編輯對局",
+        "game_library": "對局庫",
+        "enable_recycle_bin": "啟用資源回收筒",
+        "game_library_select_all": "全選",
+        "game_library_deselect_all": "取消全選",
+        "game_library_copy": "複製",
+        "game_library_cut": "剪下",
+        "game_library_paste": "貼上",
+        "game_library_delete": "刪除",
+        "game_library_permanently_delete": "永久刪除",
         "input_from_clipboard": "從剪貼簿匯入任意格式",
         "input_text": "輸入任意格式的文本",
+        "input_othello_quest": "從 Othello Quest 匯入",
+        "othello_quest_username": "使用者名稱",
+        "othello_quest_mode": "對局模式",
+        "othello_quest_not_implemented": "Othello Quest 匯入功能將在此處接入。",
         "format": {
             "egaroucid_recognizes_format": "Egaroucid 已辨識此格式！",
             "error": "格式無效",
@@ -157,6 +204,7 @@
         "no_game_available": "無可用對局",
         "empty_folder": "此資料夾為空",
         "import": "匯入",
+        "save_to_game_library": "儲存至對局庫",
         "export_main": "儲存主線變化",
         "export_until_this_board": "儲存至當前局面",
         "player_name": "玩家名稱",
@@ -180,6 +228,10 @@
     },
     "display": {
         "display": "顯示",
+        "profile": {
+            "profile": "顯示設定檔",
+            "auto_save": "顯示設定檔自動儲存設定"
+        },
         "cell": {
             "display_on_cell": "顯示於格子中",
             "legal": "合法落子",
@@ -187,6 +239,7 @@
             "disc_value_number": "數值",
             "umigame_value": "最小記憶數",
             "depth": "深度",
+            "integration_error": "累計子損",
             "opening": "定石",
             "next_move": "下一步",
             "next_move_change_view": "切換顯示方式",
@@ -198,7 +251,9 @@
         "disc": {
             "display_on_disc": "顯示於棋子上",
             "last_move": "上一步",
+            "last_flipped_discs": "上一步翻轉棋子",
             "stable": "穩定子",
+            "to_be_flipped_discs": "翻轉棋子",
             "play_ordering": "下子順序",
             "play_ordering_board_format": "棋盤格式",
             "play_ordering_transcript_format": "棋譜格式"
@@ -206,14 +261,20 @@
         "info": {
             "display_on_info_area": "顯示於資訊區",
             "opening_name": "定石名",
-            "principal_variation": "最佳變化路線"
+            "principal_variation": "最佳變化路線",
+            "timer": "計時器 (分)",
+            "timer_time_limit": "時間限制",
+            "timer_time_limit_none": "無"
         },
         "graph": {
             "display_on_graph_area": "顯示於圖表區",
             "graph": "圖表",
             "value": "評分值",
             "sum_of_loss": "總損失值",
-            "endgame_error": "終局錯誤"
+            "show_random_board_graph": "顯示隨機局面圖表",
+            "endgame_error": "終局錯誤",
+            "endgame_error_40_to_60": "40~60手",
+            "endgame_error_41_to_60": "41~60手"
         },
         "ai_focus": "AI的注視點",
         "laser_pointer": "雷射筆",
@@ -227,6 +288,10 @@
         "backward": "後退",
         "undo": "悔棋",
         "save_this_branch": "儲存此變化分支",
+        "go_to_first_position": "\u8fd4\u56de\u5230\u6700\u521d\u5c40\u9762",
+        "go_to_last_position": "\u524d\u9032\u5230\u6700\u5f8c\u5c40\u9762",
+        "go_to_random_generated_position": "\u8fd4\u56de\u5230\u96a8\u6a5f\u751f\u6210\u5c40\u9762",
+        "generate_xot_board": "生成XOT局面",
         "generate_random_board": {
             "generate_random_board": "生成隨機棋盤",
             "generate": "生成",
@@ -246,6 +311,7 @@
         "ai_operation": {
             "ai_operation": "AI操作",
             "stop_calculating": "停止計算",
+            "resume_calculating": "繼續計算",
             "cache_clear": "清除快取"
         }
     },
@@ -272,18 +338,27 @@
         "good_point": "優勢點",
         "bad_point": "劣勢點",
         "probability": "機率",
-        "forced": "強制"
+        "forced": "強制",
+        "forced_out": "強制進行外",
+        "forced_finished": "強制進行結束",
+        "playing": "對局中",
+        "analyzing": "分析中",
+        "calculation_stopped": "計算已停止",
+        "timer_start": "開始",
+        "timer_pause": "暫停",
+        "timer_reset": "重置"
     },
     "edit_board": {
         "player": "玩家",
         "stone": "棋子顏色",
         "black": "黑棋 (B)",
         "white": "白棋 (W)",
-        "empty": "清空 (E)"
+        "empty": "清空 (E)",
+        "update_following_positions": "\u4e5f\u4fee\u6b63\u5f8c\u7e8c\u5c40\u9762"
     },
     "help": {
         "help": "說明",
-        "usage": "使用教學（日文）",
+        "usage": "使用教學（英語）",
         "website": "官方網站",
         "bug_report": "回報錯誤",
         "update_check": "檢查更新",
@@ -297,15 +372,56 @@
         "skip": "跳過",
         "license": "授權條款"
     },
+    "data_migration": {
+        "data_migration": "資料移轉",
+        "export": "匯出資料",
+        "import": "匯入資料",
+        "export_title": "匯出移轉資料",
+        "export_description": "輸入儲存目標資料夾 / 拖放",
+        "import_title": "匯入移轉資料",
+        "import_description": "輸入 Egaroucid_Settings_... 資料夾 / 拖放",
+        "import_warning": "設定將會覆蓋，Document 內的資料將原樣複製",
+        "exporting": "正在匯出...",
+        "importing": "正在匯入...",
+        "complete": "已完成",
+        "failed": "失敗",
+        "directory_not_found": "找不到目錄",
+        "export_destination_forbidden": "無法匯出到 Egaroucid 的 Document 或 AppData 資料夾內",
+        "invalid_backup": "不是有效的資料移轉資料夾",
+        "zip_not_supported": "暫不支援 zip 檔案。請選擇已匯出的資料夾",
+        "unsafe_source": "無法匯入 Egaroucid 的 Document 或 AppData 資料夾內的備份",
+        "restart_recommended": "Book 等部分資料會在重新啟動後完整套用",
+        "open_folder": "開啟資料夾"
+    },
     "board_image": {
-        "save_image": "儲存圖片",
+        "save_image": "儲存",
         "rect": "■",
         "star": "★",
-        "nomark": "刪除（點擊相同標記也可刪除）",
+        "circle": "●",
+        "flip": "翻轉",
+        "arrow": "箭頭",
+        "mark_style": "標記樣式",
+        "black": "黑",
+        "outline": "外框",
+        "clear": "全部清除",
+        "arrow_hint": "起點 → 終點（點擊兩次）",
+        "nomark": "刪除",
         "default": "預設",
         "monochrome": "單色",
         "mark": "標記",
-        "color": "顏色"
+        "value": "評估值",
+        "color": "顏色",
+        "outer_frame_color": "外框顏色",
+        "white": "白色",
+        "dark_gray": "深灰",
+        "coordinate": "座標",
+        "include_coordinate": "包含",
+        "exclude_coordinate": "不包含",
+        "file_format": "檔案格式",
+        "png": "PNG",
+        "svg": "SVG",
+        "eps": "EPS",
+        "pdf": "PDF"
     },
     "opening_setting": {
         "opening_setting": "固定開局設定",

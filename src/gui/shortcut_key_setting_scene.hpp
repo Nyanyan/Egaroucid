@@ -13,7 +13,8 @@
 #include <future>
 #include "function/function_all.hpp"
 
-constexpr int SHORTCUT_KEY_SETTINGS_N_ON_WINDOW = 10;
+constexpr int SHORTCUT_KEY_SETTINGS_N_ON_WINDOW = 9;
+constexpr int SHORTCUT_KEY_SETTINGS_LIST_HEIGHT = SHORTCUT_SETTINGS_LIST_ROW_HEIGHT * SHORTCUT_KEY_SETTINGS_N_ON_WINDOW;
 constexpr int SHORTCUT_KEY_SETTINGS_IDX_NOT_CHANGING = -1;
 
 const std::vector<String> allow_multi_input_keys = {
@@ -35,10 +36,15 @@ private:
     std::vector<Button> change_buttons;
     std::vector<Button> delete_buttons;
     Button assign_button;
+    TextEditState search_area;
     String message;
 
 public:
     Shortcut_key_setting(const InitData& init) : IScene{ init } {
+        set_scene_ime_enabled(true);
+        shortcut_keys.sync_dynamic_shortcut_keys(&getData().directories);
+        shortcut_buttons.clear_invalid_functions();
+        mouse_additional_buttons.clear_invalid_functions();
         changing_idx = SHORTCUT_KEY_SETTINGS_IDX_NOT_CHANGING;
         default_button.init(GO_BACK_BUTTON_BACK_SX, GO_BACK_BUTTON_SY, GO_BACK_BUTTON_WIDTH, GO_BACK_BUTTON_HEIGHT, GO_BACK_BUTTON_RADIUS, language.get("common", "use_default"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
         ok_button.init(GO_BACK_BUTTON_GO_SX, GO_BACK_BUTTON_SY, GO_BACK_BUTTON_WIDTH, GO_BACK_BUTTON_HEIGHT, GO_BACK_BUTTON_RADIUS, language.get("common", "ok"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
@@ -51,7 +57,7 @@ public:
             delete_buttons.emplace_back(delete_button);
         }
         assign_button.init(0, 0, 80, 22, 7, language.get("settings", "shortcut_keys", "assign"), 12, getData().fonts.font, getData().colors.white, getData().colors.black);
-        scroll_manager.init(770, 78, 10, 300, 20, (int)shortcut_keys.shortcut_keys.size(), SHORTCUT_KEY_SETTINGS_N_ON_WINDOW, 30, 78, 740 + 10, 300);
+        scroll_manager.init(770, SHORTCUT_SETTINGS_SEARCH_RESULT_LIST_SY, 10, SHORTCUT_KEY_SETTINGS_LIST_HEIGHT, 20, (int)shortcut_keys.shortcut_keys.size(), SHORTCUT_KEY_SETTINGS_N_ON_WINDOW, SHORTCUT_SETTINGS_LIST_SX, SHORTCUT_SETTINGS_SEARCH_RESULT_LIST_SY, SHORTCUT_SETTINGS_LIST_WIDTH + 10, SHORTCUT_KEY_SETTINGS_LIST_HEIGHT);
     }
 
     void update() override {
@@ -59,26 +65,26 @@ public:
             changeScene(U"Close", SCENE_FADE_TIME);
         }
         getData().fonts.font(language.get("settings", "shortcut_keys", "settings")).draw(25, Arg::topCenter(X_CENTER, 10), getData().colors.white);
-        int sy = 78;
-        int strt_idx_int = scroll_manager.get_strt_idx_int();
-        if (strt_idx_int > 0) {
-            getData().fonts.font(U"︙").draw(15, Arg::bottomCenter(X_CENTER, sy - 6), getData().colors.white);
+
+        const bool search_enabled = (changing_idx == SHORTCUT_KEY_SETTINGS_IDX_NOT_CHANGING);
+        set_scene_ime_enabled(search_enabled);
+        if (!search_enabled) {
+            search_area.active = false;
         }
+        const bool search_changed = draw_shortcut_settings_search_box(getData().fonts, getData().colors, search_area, search_enabled);
+        const std::vector<int> filtered_function_indices = get_filtered_shortcut_function_indices(search_area);
+        sync_shortcut_settings_scroll_manager(scroll_manager, static_cast<int>(filtered_function_indices.size()), SHORTCUT_KEY_SETTINGS_N_ON_WINDOW, search_changed);
+
+        int sy = SHORTCUT_SETTINGS_SEARCH_RESULT_LIST_SY;
+        const int strt_idx_int = scroll_manager.get_strt_idx_int();
+        draw_shortcut_settings_scroll_head(getData().fonts, getData().colors, strt_idx_int, sy);
         bool reset_changing_idx = false;
-        for (int i = strt_idx_int; i < std::min((int)shortcut_keys.shortcut_keys.size(), strt_idx_int + SHORTCUT_KEY_SETTINGS_N_ON_WINDOW); ++i) {
-            Rect rect;
-            rect.y = sy;
-            rect.x = 30;
-            rect.w = 740;
-            rect.h = 30;
-            if (i % 2) {
-                rect.draw(getData().colors.dark_green).drawFrame(1.0, getData().colors.white);
-            } else {
-                rect.draw(getData().colors.green).drawFrame(1.0, getData().colors.white);
-            }
+        for (int filtered_idx = strt_idx_int; filtered_idx < std::min(static_cast<int>(filtered_function_indices.size()), strt_idx_int + SHORTCUT_KEY_SETTINGS_N_ON_WINDOW); ++filtered_idx) {
+            int i = filtered_function_indices[filtered_idx];
+            Rect rect = draw_shortcut_settings_row_background(getData().colors, filtered_idx, sy);
             String function_name = shortcut_keys.shortcut_keys[i].name;
-            String function_description = shortcut_keys.get_shortcut_key_description(function_name);
-            getData().fonts.font(function_description).draw(12, Arg::leftCenter(rect.x + 10, sy + rect.h / 2), getData().colors.white);
+            String function_description = get_shortcut_function_description(function_name);
+            draw_shortcut_settings_function_description(getData().fonts, getData().colors, function_description, rect.x + 10, sy + rect.h / 2, SHORTCUT_SETTINGS_KEY_FUNCTION_TEXT_WIDTH, 12);
             String shortcut_key_str;
             if (changing_idx != i) {
                 shortcut_key_str = shortcut_keys.get_shortcut_key_str(function_name);
@@ -115,21 +121,20 @@ public:
                     if (changed_keys.size()) {
                         assign_button.enable();
                         message = language.get("settings", "shortcut_keys", "changing_message");
-                        // key valid?
                         int n_other_keys = 0;
                         for (String &key: changed_keys) {
                             if (std::find(allow_multi_input_keys.begin(), allow_multi_input_keys.end(), key) == allow_multi_input_keys.end()) {
                                 ++n_other_keys;
                             }
                         }
-                        if (n_other_keys == 0) { // Ctrl/Shift/Alt only
+                        if (n_other_keys == 0) {
                             assign_button.disable();
 #ifdef __APPLE__
                             message = language.get("settings", "shortcut_keys", "special_key_error_message_mac");
 #else
                             message = language.get("settings", "shortcut_keys", "special_key_error_message");
 #endif
-                        } else if (n_other_keys > 1) { // too many keys
+                        } else if (n_other_keys > 1) {
                             assign_button.disable();
 #ifdef __APPLE__
                             message = language.get("settings", "shortcut_keys", "multi_input_error_message_mac");
@@ -137,7 +142,6 @@ public:
                             message = language.get("settings", "shortcut_keys", "multi_input_error_message");
 #endif
                         }
-                        // key duplicate?
                         if (check_duplicate()) {
                             assign_button.disable();
                             message = language.get("settings", "shortcut_keys", "key_duplicate_message") + U": " + get_duplicate_function();
@@ -148,7 +152,7 @@ public:
                             changed_keys.clear();
                             reset_changing_idx = true;
                         }
-                    } else { // no keys
+                    } else {
                         assign_button.disable();
                         message = language.get("settings", "shortcut_keys", "changing_message");
                     }
@@ -156,12 +160,13 @@ public:
             }
             sy += rect.h;
         }
-        if (strt_idx_int + SHORTCUT_KEY_SETTINGS_N_ON_WINDOW < (int)shortcut_keys.shortcut_keys.size()) {
-            getData().fonts.font(U"︙").draw(15, Arg::topCenter(X_CENTER, sy + 6), getData().colors.white);
+        if (filtered_function_indices.empty()) {
+            draw_shortcut_settings_no_match_message(getData().fonts, getData().colors, SHORTCUT_SETTINGS_SEARCH_RESULT_LIST_SY);
         }
+        draw_shortcut_settings_scroll_tail(getData().fonts, getData().colors, strt_idx_int + SHORTCUT_KEY_SETTINGS_N_ON_WINDOW, static_cast<int>(filtered_function_indices.size()), sy);
         if (changing_idx == SHORTCUT_KEY_SETTINGS_IDX_NOT_CHANGING) {
             ok_button.draw();
-            if (ok_button.clicked() || KeyEnter.down()) {
+            if (ok_button.clicked() || (KeyEnter.down() && !search_area.active)) {
                 getData().graph_resources.need_init = false;
                 changeScene(U"Main_scene", SCENE_FADE_TIME);
             }
@@ -246,7 +251,7 @@ private:
                 }
                 if (duplicate) {
                     String function_name = shortcut_keys.shortcut_keys[i].name;
-                    return shortcut_keys.get_shortcut_key_description(function_name);
+                    return get_shortcut_function_description(function_name);
                 }
             }
         }

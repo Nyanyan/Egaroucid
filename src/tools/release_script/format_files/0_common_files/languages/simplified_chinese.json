@@ -10,7 +10,9 @@
         "level": "级别",
         "othello_ai": "AI",
         "characters": "个字符",
-        "edit": "编辑"
+        "edit": "编辑",
+        "search": "搜索",
+        "no_match": "没有匹配项"
     },
     "loading": {
         "loading": "加载中...",
@@ -55,14 +57,43 @@
             "special_key_error_message": "无法单独分配 Ctrl/Shift/Alt 键",
             "multi_input_error_message_mac": "仅支持 Ctrl/Shift/Alt/Command 同时输入",
             "special_key_error_message_mac": "无法单独分配 Ctrl/Shift/Alt/Command 键"
+        },
+        "shortcut_buttons": {
+            "settings": "快捷按钮设置",
+            "button": "按钮",
+            "choose_function_message": "请选择要分配的功能 (Esc 返回)",
+            "changing_message": "分配所选功能",
+            "function_duplicate_message": "该功能已分配给以下按钮:"
+        },
+        "mouse_additional_buttons": {
+            "settings": "\u9f20\u6807\u9644\u52a0\u6309\u94ae\u8bbe\u7f6e",
+            "press_to_highlight_message": "\u6309\u4e0b\u9f20\u6807\u9644\u52a0\u6309\u94ae\u65f6\uff0c\u5bf9\u5e94\u884c\u4f1a\u9ad8\u4eae\u663e\u793a"
+        },
+        "profile": {
+            "profile": "AI配置方案",
+            "load": "读取",
+            "new_save": "新建保存",
+            "edit_name": "编辑名称",
+            "save": "保存",
+            "overwrite": "覆盖保存",
+            "name": "配置名称",
+            "name_required": "请先输入名称",
+            "saved": "已保存",
+            "save_failed": "保存失败",
+            "load_failed": "读取失败",
+            "no_profile": "没有可用配置",
+            "double_click_to_load": "双击即可读取",
+            "current": "当前",
+            "modified_from_profile": "已从此配置修改",
+            "auto_save": "AI配置自动保存设置"
         }
     },
     "ai_settings": {
         "use_book": "开局库使用",
         "book_accuracy_level": "开局库丢失等级",
         "level": "级别",
-        "accept_ai_loss": "接受AI的损失",
-        "max_loss": "每步最大损失",
+        "accept_ai_loss": "允许AI子损",
+        "max_loss": "每步最大子损",
         "loss_percentage": "发生率 (%)"
     },
     "book": {
@@ -84,9 +115,9 @@
         "complete": "完成",
         "settings": "设置",
         "depth": "深度",
-        "error_per_move": "落子的误差",
-        "error_sum": "积分误差",
-        "error_leaf": "叶子误差",
+        "error_per_move": "单步子损",
+        "error_sum": "最大累计子损",
+        "error_leaf": "末端候选子损",
         "modifying_book_by_right_click": "編輯开局库（按 Esc 返回）",
         "changed_value": "数值",
         "book_merge": "开局库合并",
@@ -111,11 +142,14 @@
         "export_with_specified_level": "以指定级别导出",
         "egaroucid_format": "Egaroucid格式",
         "edax_format": "Edax格式",
+        "edax_additional_calculation": "附加计算",
+        "edax_no_additional_calculation": "无附加计算",
+        "edax_leaf_recalculation_level": "叶级别",
         "undefined_format": "请输入egbk3(Egaroucid)或dat(Edax)格式",
         "book_reduce": "开局库精简",
         "reducing": "精简中...",
-        "book_recalculate_leaf": "重新计算叶子",
-        "book_recalculate_n_lines": "重新计算行数",
+        "book_recalculate_leaf": "重新计算末端局面",
+        "book_recalculate_n_lines": "重新计算N条开局路线",
         "start": "开始",
         "unlimited": "无限",
         "show_book_info": "开局库信息",
@@ -133,8 +167,21 @@
         "output_board": "复制棋盘为字符串",
         "output_game": "保存对局",
         "edit_game": "编辑对局",
+        "game_library": "对局库",
+        "enable_recycle_bin": "启用回收站",
+        "game_library_select_all": "全选",
+        "game_library_deselect_all": "取消全选",
+        "game_library_copy": "复制",
+        "game_library_cut": "剪切",
+        "game_library_paste": "粘贴",
+        "game_library_delete": "删除",
+        "game_library_permanently_delete": "永久删除",
         "input_from_clipboard": "从剪贴板输入任何格式",
         "input_text": "输入任意格式的文本",
+        "input_othello_quest": "从 Othello Quest 导入",
+        "othello_quest_username": "用户名",
+        "othello_quest_mode": "对局模式",
+        "othello_quest_not_implemented": "Othello Quest 导入功能将在此处接入。",
         "format": {
             "egaroucid_recognizes_format": "Egaroucid 识别格式！",
             "error": "格式无效",
@@ -157,6 +204,7 @@
         "no_game_available": "无可用对局",
         "empty_folder": "此文件夹为空",
         "import": "导入",
+        "save_to_game_library": "保存到对局库",
         "export_main": "保存到默认目录",
         "export_until_this_board": "保存到设定位置",
         "player_name": "棋手名称",
@@ -172,9 +220,9 @@
         "save_subfolder": "目标文件夹",
         "load_subfolder": "从子文件夹加载（位于 games/ 下）",
         "games_root": "（games 根目录）",
-        "new_folder": "新建資料夾",
-        "create": "建立",
-        "save_here": "儲存於此",
+        "new_folder": "新建文件夹",
+        "create": "创建",
+        "save_here": "保存到这里",
         "saving": "正在儲存...",
         "open_explorer": "在文件管理器中打开",
         "import_as_black": "导入为黑方回合",
@@ -182,6 +230,10 @@
     },
     "display": {
         "display": "显示",
+        "profile": {
+            "profile": "显示配置方案",
+            "auto_save": "显示配置自动保存设置"
+        },
         "cell": {
             "display_on_cell": "棋子显示",
             "legal": "可行步",
@@ -189,6 +241,7 @@
             "disc_value_number": "数量",
             "umigame_value": "海龟数量",
             "depth": "深度",
+            "integration_error": "累计子损",
             "opening": "定式",
             "next_move": "落点提示",
             "next_move_change_view": "改变视图",
@@ -200,7 +253,9 @@
         "disc": {
             "display_on_disc": "棋盘显示",
             "last_move": "上次落点",
+            "last_flipped_discs": "上一步翻转棋子",
             "stable": "稳定子",
+            "to_be_flipped_discs": "翻转棋子",
             "play_ordering": "落子顺序",
             "play_ordering_board_format": "棋盘格式",
             "play_ordering_transcript_format": "棋谱格式"
@@ -208,14 +263,20 @@
         "info": {
             "display_on_info_area": "情报显示",
             "opening_name": "定式名",
-            "principal_variation": "AI推荐变化"
+            "principal_variation": "AI推荐变化",
+            "timer": "计时器 (分)",
+            "timer_time_limit": "时间限制",
+            "timer_time_limit_none": "无"
         },
         "graph": {
             "display_on_graph_area": "图像显示",
             "graph": "图像",
             "value": "双方估值变化",
-            "sum_of_loss": "双方累计损子数",
-            "endgame_error": "终局错误"
+            "sum_of_loss": "双方累计子损",
+            "show_random_board_graph": "显示随机局面图像",
+            "endgame_error": "终局错误",
+            "endgame_error_40_to_60": "40~60手",
+            "endgame_error_41_to_60": "41~60手"
         },
         "ai_focus": "AI聚焦的领域",
         "laser_pointer": "激光笔",
@@ -229,6 +290,10 @@
         "backward": "后退",
         "undo": "撤销",
         "save_this_branch": "应用此变化",
+        "go_to_first_position": "\u8fd4\u56de\u5230\u6700\u521d\u5c40\u9762",
+        "go_to_last_position": "\u524d\u8fdb\u5230\u6700\u540e\u5c40\u9762",
+        "go_to_random_generated_position": "\u8fd4\u56de\u5230\u968f\u673a\u751f\u6210\u5c40\u9762",
+        "generate_xot_board": "生成XOT局面",
         "generate_random_board": {
             "generate_random_board": "生成随机局面",
             "generate": "生成",
@@ -236,18 +301,19 @@
             "score_range": "分数范围"
         },
         "convert": {
-            "convert": "转换视角",
+            "convert": "棋盘变换",
             "rotate_180": "旋转180度",
             "rotate_90_clock": "旋转90度顺时针",
             "rotate_90_anti_clock": "旋转90度逆时针",
-            "white_line": "白棋视角",
-            "black_line": "黑棋视角",
+            "white_line": "白对角线翻转",
+            "black_line": "黑对角线翻转",
             "horizontal": "左右翻转",
             "vertical": "上下翻转"
         },
         "ai_operation": {
             "ai_operation": "AI操作",
             "stop_calculating": "停止计算",
+            "resume_calculating": "继续计算",
             "cache_clear": "清理缓存"
         }
     },
@@ -274,18 +340,27 @@
         "good_point": "优点",
         "bad_point": "缺点",
         "probability": "确定度",
-        "forced": "强制"
+        "forced": "强制",
+        "forced_out": "强制进行外",
+        "forced_finished": "强制进行结束",
+        "playing": "对局中",
+        "analyzing": "分析中",
+        "calculation_stopped": "计算已停止",
+        "timer_start": "开始",
+        "timer_pause": "暂停",
+        "timer_reset": "重置"
     },
     "edit_board": {
         "player": "玩家",
         "stone": "颜色",
         "black": "黑棋 (B)",
         "white": "白棋 (W)",
-        "empty": "空处 (E)"
+        "empty": "空处 (E)",
+        "update_following_positions": "\u4e5f\u4fee\u6b63\u540e\u7eed\u5c40\u9762"
     },
     "help": {
         "help": "帮助",
-        "usage": "使用教程 (仅日文)",
+        "usage": "使用教程 (仅英语)",
         "website": "网站",
         "bug_report": "Bug反馈",
         "update_check": "检查更新",
@@ -299,15 +374,56 @@
         "skip": "跳过",
         "license": "许可协议"
     },
+    "data_migration": {
+        "data_migration": "数据迁移",
+        "export": "导出数据",
+        "import": "导入数据",
+        "export_title": "导出迁移数据",
+        "export_description": "输入保存目标文件夹 / 拖放",
+        "import_title": "导入迁移数据",
+        "import_description": "输入 Egaroucid_Settings_... 文件夹 / 拖放",
+        "import_warning": "设置将被覆盖，Document 内的数据将原样复制",
+        "exporting": "正在导出...",
+        "importing": "正在导入...",
+        "complete": "已完成",
+        "failed": "失败",
+        "directory_not_found": "未找到目录",
+        "export_destination_forbidden": "不能导出到 Egaroucid 的 Document 或 AppData 文件夹内",
+        "invalid_backup": "不是有效的数据迁移文件夹",
+        "zip_not_supported": "暂不支持 zip 文件。请选择导出的文件夹",
+        "unsafe_source": "无法导入 Egaroucid 的 Document 或 AppData 文件夹内的备份",
+        "restart_recommended": "Book 等部分数据将在重启后完全生效",
+        "open_folder": "打开文件夹"
+    },
     "board_image": {
-        "save_image": "保存图片",
+        "save_image": "保存",
         "rect": "■",
         "star": "★",
-        "nomark": "删除 (点击同一标记亦有效)",
+        "circle": "●",
+        "flip": "翻转",
+        "arrow": "箭头",
+        "mark_style": "标记样式",
+        "black": "黑",
+        "outline": "轮廓",
+        "clear": "全部清除",
+        "arrow_hint": "起点 → 终点（点击两次）",
+        "nomark": "删除",
         "default": "默认",
         "monochrome": "单色",
         "mark": "标记",
-        "color": "颜色"
+        "value": "评估值",
+        "color": "颜色",
+        "outer_frame_color": "外框颜色",
+        "white": "白色",
+        "dark_gray": "深灰",
+        "coordinate": "坐标",
+        "include_coordinate": "包含",
+        "exclude_coordinate": "不包含",
+        "file_format": "文件格式",
+        "png": "PNG",
+        "svg": "SVG",
+        "eps": "EPS",
+        "pdf": "PDF"
     },
     "opening_setting": {
         "opening_setting": "强制开局设置",

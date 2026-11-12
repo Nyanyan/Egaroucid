@@ -36,6 +36,7 @@ constexpr int MENU_MODE_2BARS = 2;
 constexpr int MENU_MODE_CHECK = 3;
 constexpr int MENU_MODE_RADIO = 4;
 constexpr int MENU_MODE_BAR_CHECK = 5;
+constexpr int MENU_MODE_SEPARATOR = 6;
 
 constexpr int MENU_BAR_SIZE = 150;
 constexpr int MENU_BAR_HEIGHT = 14;
@@ -140,6 +141,22 @@ private:
     // display image on the menu (for language selection)
     bool use_image;
     Texture image;
+    int (*bar_display_mapper)(int);
+    String (*bar_display_formatter)(int);
+
+    String format_bar_value(int value) const {
+        if (bar_display_formatter != nullptr) {
+            return bar_display_formatter(value);
+        }
+        if (bar_display_mapper == nullptr) {
+            return Format(value);
+        }
+        const int display_value = bar_display_mapper(value);
+        if (display_value >= INF) {
+            return U"Inf";
+        }
+        return Format(display_value);
+    }
 
     int cursor_to_bar_value(double cursor_x, bool is_right_elem = false) const {
         if (max_elem == min_elem) {
@@ -188,6 +205,19 @@ private:
             bar_circle.y = bar_center_y;
             bar_circle.r = MENU_BAR_RADIUS;
         }
+    }
+
+    int bar_value_display_width() {
+        int width = 0;
+        if (mode == MENU_MODE_BAR_CHECK) {
+            width = std::max(width, static_cast<int>(font(unchecked_str).region(font_size, Vec2{ 0, 0 }).w));
+        }
+        if (mode == MENU_MODE_BAR || mode == MENU_MODE_BAR_CHECK) {
+            width = std::max(width, static_cast<int>(font(format_bar_value(min_elem)).region(font_size, Vec2{ 0, 0 }).w));
+            width = std::max(width, static_cast<int>(font(format_bar_value(max_elem)).region(font_size, Vec2{ 0, 0 }).w));
+            width = std::max(width, static_cast<int>(font(format_bar_value(*bar_elem)).region(font_size, Vec2{ 0, 0 }).w));
+        }
+        return width;
     }
 
 public:
@@ -242,6 +272,8 @@ public:
         is_clicked = false;
         use_image = false;
         arrow_left = al;
+        bar_display_mapper = nullptr;
+        bar_display_formatter = nullptr;
     }
 
     void init_bar(String s, int *c, int d, int mn, int mx) {
@@ -260,6 +292,16 @@ public:
         max_elem = mx;
         is_clicked = false;
         use_image = false;
+        bar_display_mapper = nullptr;
+        bar_display_formatter = nullptr;
+    }
+
+    void set_bar_display_mapper(int (*mapper)(int)) {
+        bar_display_mapper = mapper;
+    }
+
+    void set_bar_display_formatter(String (*formatter)(int)) {
+        bar_display_formatter = formatter;
     }
 
     void init_check(String s, bool *c, bool d) {
@@ -373,6 +415,13 @@ public:
     }
 
     void update() {
+        if (mode == MENU_MODE_SEPARATOR) {
+            was_active = is_active;
+            is_active = rect.mouseOver();
+            bar_changeable = false;
+            is_clicked = false;
+            return;
+        }
         was_active = is_active;
         is_active = rect.mouseOver();
         if (mode == MENU_MODE_BAR || mode == MENU_MODE_2BARS || mode == MENU_MODE_BAR_CHECK) {
@@ -487,7 +536,7 @@ public:
         }
         // check clicked
         if (mode == MENU_MODE_BAR_CHECK) {
-            Rect bar_check_rect = Rect(rect.x, rect.y, bar_sx - bar_value_offset - rect.x, rect.h);
+            Rect bar_check_rect = Rect(rect.x, rect.y, bar_sx - std::max(bar_value_offset, bar_value_display_width()) - 8 - rect.x, rect.h);
             click_supporter.update(bar_check_rect);
             is_clicked = click_supporter.clicked();
         } else {
@@ -503,6 +552,16 @@ public:
     }
 
     void draw_noupdate() {
+        if (mode == MENU_MODE_SEPARATOR) {
+            if (is_active) {
+                rect.draw(menu_active_color);
+            } else {
+                rect.draw(menu_select_color);
+            }
+            const int y = rect.y + rect.h / 2;
+            Line(rect.x + menu_offset_x, y, rect.x + rect.w - menu_offset_x, y).draw(1.5, Palette::Gray);
+            return;
+        }
         if (mode == MENU_MODE_BUTTON) {
             *is_clicked_p = is_clicked;
         }
@@ -522,11 +581,13 @@ public:
             font(str).draw(font_size, rect.x + rect.h - menu_offset_y, rect.y + menu_offset_y, menu_font_color);
         }
         if (mode == MENU_MODE_BAR || mode == MENU_MODE_BAR_CHECK) {
+            String bar_value_text;
             if (mode == MENU_MODE_BAR_CHECK && !(*is_checked)) {
-                font(unchecked_str).draw(font_size, Arg::topRight(bar_sx - menu_child_offset - 4, rect.y + menu_offset_y), menu_font_color);
+                bar_value_text = unchecked_str;
             } else {
-                font(*bar_elem).draw(font_size, Arg::topRight(bar_sx - menu_child_offset - 4, rect.y + menu_offset_y), menu_font_color);
+                bar_value_text = format_bar_value(*bar_elem);
             }
+            font(bar_value_text).draw(font_size, Arg::topRight(bar_sx - menu_child_offset - 4, rect.y + menu_offset_y), menu_font_color);
             if (mode == MENU_MODE_BAR_CHECK && !(*is_checked)) {
                 bar_rect.draw(ColorF(bar_color, 0.5));
             } else {
@@ -539,7 +600,7 @@ public:
                 bar_circle.draw(bar_circle_color);
             }
         } else if (mode == MENU_MODE_2BARS) {
-            String range_str = Format(*bar_elem1, U"~", *bar_elem2);
+            String range_str = format_bar_value(*bar_elem1) + U"~" + format_bar_value(*bar_elem2);
             font(range_str).draw(font_size, Arg::topRight(bar_sx - menu_child_offset - 4, rect.y + menu_offset_y), menu_font_color);
             Rect left_label(bar_rect.x, bar_rect.y, bar_rect.w / 2, bar_rect.h);
             Rect right_label(bar_rect.x + bar_rect.w / 2, bar_rect.y, bar_rect.w - bar_rect.w / 2, bar_rect.h);
@@ -614,6 +675,11 @@ public:
     }
 
     std::pair<int, int> size(std::string lang_name) {
+        if (mode == MENU_MODE_SEPARATOR) {
+            int h = font_size;
+            int w = h + menu_offset_x * 2;
+            return std::make_pair(h, w);
+        }
         int h, w;
         if (use_image) {
             h = rect.h - 2 * menu_image_offset_y;
@@ -632,7 +698,7 @@ public:
         }
         w += h;
         if (mode == MENU_MODE_BAR || mode == MENU_MODE_BAR_CHECK) {
-            w += MENU_BAR_SIZE + bar_value_offset + bar_additional_offset;
+            w += MENU_BAR_SIZE + std::max(bar_value_offset, bar_value_display_width()) + 8 + bar_additional_offset;
         } else if (mode == MENU_MODE_2BARS) {
             w += MENU_BAR_SIZE + bar_value_offset * 3 + bar_additional_offset;
         }
@@ -653,6 +719,8 @@ public:
         children.clear();
         str = U"";
         bar_active_circle = 0;
+        bar_display_mapper = nullptr;
+        bar_display_formatter = nullptr;
     }
 
     int menu_mode() const {
@@ -665,6 +733,19 @@ public:
 
     bool checked() {
         return *is_checked;
+    }
+
+    void init_separator() {
+        clear();
+        click_supporter.init();
+        mode = MENU_MODE_SEPARATOR;
+        has_child = false;
+        is_active = false;
+        was_active = false;
+        str.clear();
+        bar_changeable = false;
+        is_clicked = false;
+        use_image = false;
     }
 
 };

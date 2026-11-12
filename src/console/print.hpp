@@ -50,7 +50,7 @@ struct Analyze_summary {
 };
 
 inline std::string get_search_level_str(const Search_result &result, const Options *options) {
-    if (result.depth == SEARCH_BOOK) {
+    if (result.level == LEVEL_TYPE_BOOK || result.depth == SEARCH_BOOK) {
         return "Book";
     }
     if (options->time_allocated_seconds != TIME_NOT_ALLOCATED) {
@@ -528,6 +528,12 @@ void execute_special_commandline_tasks(std::vector<Commandline_option> commandli
             get_commandline_option_arg(commandline_options, ID_CONTEST_RECORD_ADVERSARIAL),
             options
         );
+        std::exit(0);
+    } else if (find_commandline_option(commandline_options, ID_SELF_PLAY_RANDOM_BOARD)) {
+        self_play_random_board(get_commandline_option_arg(commandline_options, ID_SELF_PLAY_RANDOM_BOARD), options, state);
+        std::exit(0);
+    } else if (find_commandline_option(commandline_options, ID_GENERATE_RANDOM_BOARD)) {
+        generate_random_board(get_commandline_option_arg(commandline_options, ID_GENERATE_RANDOM_BOARD), options, state);
         std::exit(0);
     }
 #if INCLUDE_GGS

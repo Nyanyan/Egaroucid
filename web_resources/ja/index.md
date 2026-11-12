@@ -23,7 +23,7 @@ REPLACE_DOWNLOAD_BUTTON_HERE
     </tr>
     <tr>
         <td>[Egaroucid](./download/)</td>
-        <td>Windows</td>
+        <td>Windows8以上</td>
     </tr>
     <tr>
         <td>[Egaroucid for Console](./console/)</td>
@@ -44,6 +44,7 @@ REPLACE_DOWNLOAD_BUTTON_HERE
 
 ## 対戦実績
 
+- オセロAI大会 3位 @[Generic Game Server](https://skatgame.net/mburo/ggs/) (2026/06/27)
 - オセロAI大会 準優勝 @[Generic Game Server](https://skatgame.net/mburo/ggs/) (2025/11/01)
 - オセロAI大会 優勝 @[Generic Game Server](https://skatgame.net/mburo/ggs/) (2024/12/08)
 - [CodinGame Othello](https://www.codingame.com/multiplayer/bot-programming/othello-1) 世界1位 (2021/11/22、2023/09/08、2025/02/01)
@@ -176,12 +177,15 @@ GPL-3.0ライセンスの下で自由に使っていただいて構いません�
 - 技術提供・[GitHubコントリビュータ](https://github.com/Nyanyan/Egaroucid/graphs/contributors)
   - 奥原俊彦
   - 笹倉颯人
+  - RuiRui
   - acepck
   - 石井颯太郎
+  - Benson Muite
   - Folkert van Heusden
   - HiraokaTakuya
   - Ben Stokmans
   - seigot
+  - わんりゅー
 - 翻訳
   - ZhangHengge (簡体字)
   - YuYutw123 (繁体字(台湾))
@@ -232,7 +236,13 @@ GPL-3.0ライセンスの下で自由に使っていただいて構いません�
 
 EgaroucidやEgaroucidの学習データ等を使用した、第三者によって開発された作品です。
 
-- [リバーシWeb](https://reversi.yuki-lab.com/): Webサイトで遊べるオセロAIです。アカウント登録すると対戦できる最上級AIとして、Egaroucid for Webの思考エンジンが使われています。
+- [edax-fm-reversi](https://github.com/Yoka0014/edax-fm-reversi): Edaxの評価関数にFactorization Machineを取り入れたもので、非常に強いです。評価関数の学習にEgaroucidの[学習データ](./technology/train-data/)が使用されています。関連論文も発表されています：
+  - 岡下, 雄市朗，首藤, 裕一：リバーシにおけるFactorization Machineを用いた新たな評価関数の提案，研究報告ゲーム情報学（GI），Vol.2026-GI-57，pp.1-8（2026）．[https://ipsj.ixsq.nii.ac.jp/records/2007474](https://ipsj.ixsq.nii.ac.jp/records/2007474)
+- [リバーシ盤](https://reversi.shiroshiba-lab.jp/): リバーシAIを搭載したWebアプリです。「高性能AI」として[Egaroucid for Web](./web/)が使用されています。
+- [iSReversi](https://github.com/bkmgit/isreversi): Benson Muiteさんによる、Egaroucidを活用したリバーシアプリの開発プロジェクトです。クロスプラットフォーム開発フレームワーク「LambdaNative」を使用して開発が進められています。
+- [スマッチ リバーシ・チェス・将棋・囲碁](https://smatch-jp.com/games/): 様々なゲームでAIと対戦できるWebアプリです。リバーシの「さいきょう」として[Egaroucid for Web](./web/)が使用されています。
+- [PAPP Tournament Suite](https://github.com/venylol/papp): オセロの大会における対戦組み合わせ作成ソフトウェアです。Egaroucid for Consoleが対局の解析エンジンとして活用されています。このソフトの作者である[RuiRui](https://github.com/venylol)さんはEgaroucidにも多数Pull RequestやIssueで貢献してくださっています。
+- [リバーシWeb](https://reversi.yuki-lab.com/): Webサイトで遊べるオセロAIです。勝ち進むと対戦できる最上級AIとして、[Egaroucid for Web](./web/)の思考エンジンが使われています。
 - [Reversi Nexus](https://reversi.nexus/): Webサイトやデスクトップ、モバイルで遊べるオセロAIです。Egaroucidの[学習データ](./technology/train-data/)や[技術資料](./technology/explanation/)を参考にしていただいたようです。
 
 

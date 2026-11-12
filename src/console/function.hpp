@@ -25,6 +25,7 @@
 #include <unordered_set>
 #include <vector>
 #include <string>
+#include <cctype>
 #include "./../engine/engine_all.hpp"
 #include "./../engine/contest_book.hpp"
 #include "command.hpp"
@@ -126,6 +127,38 @@ void solve_problems(std::vector<std::string> arg, Options *options, State *state
     #endif
 }
 
+/*
+    @brief play a transcript (f5d6c3... / F5D6C3...) written in a file
+
+    Spaces and line feed codes in the transcript are removed.
+
+    @param board                board to play on
+    @param transcript           transcript
+    @return false if the transcript has an invalid move
+*/
+bool play_transcript_line(Board *board, std::string *transcript) {
+    transcript->erase(std::remove_if(transcript->begin(), transcript->end(), ::isspace), transcript->end());
+    if (transcript->size() % 2) {
+        return false;
+    }
+    Flip flip;
+    for (int i = 0; i < (int)transcript->size(); i += 2) {
+        if (!is_coord_like_chars((*transcript)[i], (*transcript)[i + 1])) {
+            return false;
+        }
+        int coord = get_coord_from_chars((*transcript)[i], (*transcript)[i + 1]);
+        if ((board->get_legal() & (1ULL << coord)) == 0) {
+            return false;
+        }
+        calc_flip(&flip, board, coord);
+        board->move_board(&flip);
+        if (board->get_legal() == 0) {
+            board->pass();
+        }
+    }
+    return true;
+}
+
 void solve_problems_transcript_parallel(std::vector<std::string> arg, Options *options, State *state) {
     if (arg.size() < 1) {
         std::cerr << "[ERROR] [FATAL] please input problem file" << std::endl;
@@ -140,7 +173,6 @@ void solve_problems_transcript_parallel(std::vector<std::string> arg, Options *o
     uint64_t strt = tim();
     std::string line;
     std::vector<Board> board_list;
-    Flip flip;
     Board board_start;
     while (std::getline(ifs, line)) {
         /*
@@ -152,15 +184,9 @@ void solve_problems_transcript_parallel(std::vector<std::string> arg, Options *o
         board_list.emplace_back(board_player.first);
         */
         board_start.reset();
-        for (int i = 0; i < (int)line.size() - 1; i += 2) {
-            int x = line[i] - 'a';
-            int y = line[i + 1] - '1';
-            int coord = HW2_M1 - (y * HW + x);
-            calc_flip(&flip, &board_start, coord);
-            board_start.move_board(&flip);
-            if (board_start.get_legal() == 0) {
-                board_start.pass();
-            }
+        if (!play_transcript_line(&board_start, &line)) {
+            std::cerr << "[ERROR] invalid transcript " << line << std::endl;
+            std::exit(1);
         }
         board_list.emplace_back(board_start);
     }
@@ -250,7 +276,6 @@ void execute_special_tasks(Options options) {
 
 bool execute_special_tasks_loop(Board_info *board, State *state, Options *options) {
     uint64_t start_time = tim();
-    int player_before = board->player;
     if (options->mode == MODE_HUMAN_AI && board->player == WHITE && !board->board.is_end()) {
         go(board, options, state, start_time);
         return true;
@@ -1933,27 +1958,19 @@ void self_play_line(std::vector<std::string> arg, Options *options, State *state
     uint64_t strt = tim();
     std::string line;
     Board board_start;
-    Flip flip;
     Search_result result;
     std::vector<std::pair<std::string, Board>> board_list;
     std::vector<std::vector<Self_play_move>> opening_moves_list;
     while (std::getline(ifs, line)) {
         board_start.reset();
         std::vector<Self_play_move> opening_moves;
-        for (int i = 0; i < (int)line.size() - 1; i += 2) {
-            int x = line[i] - 'a';
-            int y = line[i + 1] - '1';
-            int coord = HW2_M1 - (y * HW + x);
-            if (options->self_play_ggf && (x < 0 || HW <= x || y < 0 || HW <= y || (board_start.get_legal() & (1ULL << coord)) == 0)) {
-                std::cerr << "[ERROR] [FATAL] -selfplayggf: illegal move " << line.substr(i, 2) << " in opening line " << board_list.size() + 1 << ": " << line << std::endl;
-                std::exit(1);
-            }
-            calc_flip(&flip, &board_start, coord);
-            board_start.move_board(&flip);
-            opening_moves.emplace_back(Self_play_move{coord, false, 0, 0});
-            if (board_start.get_legal() == 0) {
-                board_start.pass();
-            }
+        if (!play_transcript_line(&board_start, &line)) {
+            std::cerr << "[ERROR] invalid transcript " << line << std::endl;
+            std::exit(1);
+        }
+        std::transform(line.begin(), line.end(), line.begin(), ::tolower); // moves are appended in lower case
+        for (size_t i = 0; i < line.size(); i += 2) {
+            opening_moves.emplace_back(Self_play_move{get_coord_from_chars(line[i], line[i + 1]), false, 0, 0});
         }
         board_list.emplace_back(std::make_pair(line, board_start));
         opening_moves_list.emplace_back(opening_moves);
@@ -2067,7 +2084,6 @@ void self_play_board(std::vector<std::string> arg, Options *options, State *stat
     }
     uint64_t strt = tim();
     std::string line;
-    Flip flip;
     Search_result result;
     std::vector<std::pair<std::string, Board>> board_list;
     std::vector<int> player_list;
@@ -2212,7 +2228,6 @@ void self_play_board_lossless_lines(std::vector<std::string> arg, Options *optio
     }
     uint64_t strt = tim();
     std::string line;
-    Flip flip;
     Search_result result;
     std::vector<std::pair<std::string, Board>> board_list;
     while (std::getline(ifs, line)) {
@@ -2259,6 +2274,161 @@ Board get_random_board(int n_random_moves) {
         }
     }
     return board; // error
+}
+
+bool get_random_board_by_score_range(int score_min, int score_max, int n_moves, int adjustment_level, Board *board, std::string *opening_transcript) {
+    struct Cerr_redirect_guard {
+        std::streambuf *backup;
+        explicit Cerr_redirect_guard(std::streambuf *new_buffer) {
+            backup = std::cerr.rdbuf(new_buffer);
+        }
+        ~Cerr_redirect_guard() {
+            std::cerr.rdbuf(backup);
+        }
+    };
+    constexpr int LIGHT_LEVEL = 1;
+    constexpr int MID_LEVEL = 15;
+    int n_tries = 0;
+    for (;;) {
+        ++n_tries;
+        bool searching = true;
+        std::vector<int> random_moves;
+        {
+            // Suppress random board generator progress logs for commandline usage.
+            std::ostringstream random_board_generator_log_sink;
+            Cerr_redirect_guard cerr_redirect_guard(random_board_generator_log_sink.rdbuf());
+            random_moves = random_board_generator(score_min, score_max, n_moves, LIGHT_LEVEL, MID_LEVEL, adjustment_level, &searching);
+        }
+        bool success = (int)random_moves.size() == n_moves;
+        if (success) {
+            opening_transcript->clear();
+            board->reset();
+            Flip flip;
+            for (int policy : random_moves) {
+                *opening_transcript += idx_to_coord(policy);
+                calc_flip(&flip, board, policy);
+                if (flip.flip == 0ULL) {
+                    if (board->get_legal() == 0ULL && !board->is_end()) {
+                        board->pass();
+                        calc_flip(&flip, board, policy);
+                    }
+                }
+                if (flip.flip == 0ULL) {
+                    success = false;
+                    break;
+                }
+                board->move_board(&flip);
+                if (board->get_legal() == 0ULL && !board->is_end()) {
+                    board->pass();
+                }
+            }
+        }
+        if (success) {
+            return true;
+        }
+        if (n_tries % 50 == 0) {
+            std::cerr << "[WARNING] random board generation retry count reached " << n_tries
+                      << " (score range [" << score_min << ", " << score_max << "], n_moves " << n_moves << ")" << std::endl;
+        }
+    }
+}
+
+void self_play_random_board(std::vector<std::string> arg, Options *options, State *state) {
+    int n_games, score_min, score_max, n_moves;
+    if (arg.size() < 4) {
+        std::cerr << "[ERROR] [FATAL] please input arguments" << std::endl;
+        std::exit(1);
+    }
+    std::string str_n_games = arg[0];
+    std::string str_score_min = arg[1];
+    std::string str_score_max = arg[2];
+    std::string str_n_moves = arg[3];
+    try {
+        n_games = std::stoi(str_n_games);
+        score_min = std::stoi(str_score_min);
+        score_max = std::stoi(str_score_max);
+        n_moves = std::stoi(str_n_moves);
+    } catch (const std::invalid_argument& e) {
+        std::cout << str_n_games << " " << str_score_min << " " << str_score_max << " " << str_n_moves << " invalid argument" << std::endl;
+        std::exit(1);
+    } catch (const std::out_of_range& e) {
+        std::cout << str_n_games << " " << str_score_min << " " << str_score_max << " " << str_n_moves << " out of range" << std::endl;
+        std::exit(1);
+    }
+    if (n_games <= 0) {
+        std::cout << "n_games must be positive" << std::endl;
+        std::exit(1);
+    }
+    if (score_min < -HW2 || score_max > HW2 || score_min > score_max) {
+        std::cout << "score range must be in [-" << HW2 << ", " << HW2 << "] and score_min <= score_max" << std::endl;
+        std::exit(1);
+    }
+    if (n_moves < 0 || n_moves > HW2 - 4) {
+        std::cout << "n_moves must be in [0, " << HW2 - 4 << "]" << std::endl;
+        std::exit(1);
+    }
+    std::cerr << n_games << " games with random generated board score range [" << score_min << ", " << score_max << "] at " << n_moves << " moves" << std::endl;
+    uint64_t strt = tim();
+    for (int i = 0; i < n_games; ++i) {
+        Board board_start;
+        std::string opening_transcript;
+        get_random_board_by_score_range(score_min, score_max, n_moves, options->level, &board_start, &opening_transcript);
+        std::vector<Self_play_move> opening_moves;
+        for (size_t j = 0; j < opening_transcript.size(); j += 2) {
+            opening_moves.emplace_back(Self_play_move{get_coord_from_chars(opening_transcript[j], opening_transcript[j + 1]), false, 0, 0});
+        }
+        Self_play_result result = self_play_task(board_start, opening_transcript, opening_moves, options, true, 0, SELF_PLAY_N_TRY);
+        Board board_initial;
+        board_initial.reset();
+        print_self_play_game(result.transcript, board_initial, BLACK, result.moves, options);
+    }
+    global_searching = false;
+    std::cerr << "done in " << tim() - strt << " ms" << std::endl;
+}
+
+void generate_random_board(std::vector<std::string> arg, Options *options, State *state) {
+    int n_boards, score_min, score_max, n_moves;
+    if (arg.size() < 4) {
+        std::cerr << "[ERROR] [FATAL] please input arguments" << std::endl;
+        std::exit(1);
+    }
+    std::string str_n_boards = arg[0];
+    std::string str_score_min = arg[1];
+    std::string str_score_max = arg[2];
+    std::string str_n_moves = arg[3];
+    try {
+        n_boards = std::stoi(str_n_boards);
+        score_min = std::stoi(str_score_min);
+        score_max = std::stoi(str_score_max);
+        n_moves = std::stoi(str_n_moves);
+    } catch (const std::invalid_argument& e) {
+        std::cout << str_n_boards << " " << str_score_min << " " << str_score_max << " " << str_n_moves << " invalid argument" << std::endl;
+        std::exit(1);
+    } catch (const std::out_of_range& e) {
+        std::cout << str_n_boards << " " << str_score_min << " " << str_score_max << " " << str_n_moves << " out of range" << std::endl;
+        std::exit(1);
+    }
+    if (n_boards <= 0) {
+        std::cout << "n_boards must be positive" << std::endl;
+        std::exit(1);
+    }
+    if (score_min < -HW2 || score_max > HW2 || score_min > score_max) {
+        std::cout << "score range must be in [-" << HW2 << ", " << HW2 << "] and score_min <= score_max" << std::endl;
+        std::exit(1);
+    }
+    if (n_moves < 0 || n_moves > HW2 - 4) {
+        std::cout << "n_moves must be in [0, " << HW2 - 4 << "]" << std::endl;
+        std::exit(1);
+    }
+    std::cerr << n_boards << " random boards with score range [" << score_min << ", " << score_max << "] at " << n_moves << " moves" << std::endl;
+    uint64_t strt = tim();
+    for (int i = 0; i < n_boards; ++i) {
+        Board board;
+        std::string opening_transcript;
+        get_random_board_by_score_range(score_min, score_max, n_moves, options->level, &board, &opening_transcript);
+        std::cout << opening_transcript << std::endl;
+    }
+    std::cerr << "done in " << tim() - strt << " ms" << std::endl;
 }
 
 

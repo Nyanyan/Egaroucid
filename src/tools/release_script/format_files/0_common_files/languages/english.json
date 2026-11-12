@@ -10,7 +10,9 @@
         "level": "Level",
         "othello_ai": "Othello AI",
         "characters": "Characters",
-        "edit": "Edit"
+        "edit": "Edit",
+        "search": "Search",
+        "no_match": "No matches"
     },
     "loading": {
         "loading": "Loading...",
@@ -55,6 +57,35 @@
             "special_key_error_message": "Ctrl/Shift/Alt keys alone cannot be assigned",
             "multi_input_error_message_mac": "Only Ctrl/Shift/Alt/Command are supported for simultaneous input",
             "special_key_error_message_mac": "Ctrl/Shift/Alt/Command keys alone cannot be assigned"
+        },
+        "shortcut_buttons": {
+            "settings": "Shortcut Button Settings",
+            "button": "Button",
+            "choose_function_message": "Select a function to assign (Esc to go back)",
+            "changing_message": "Assign selected function",
+            "function_duplicate_message": "This function is already assigned to button"
+        },
+        "mouse_additional_buttons": {
+            "settings": "Mouse Additional Button Settings",
+            "press_to_highlight_message": "Press a mouse additional button to highlight its row"
+        },
+        "profile": {
+            "profile": "AI Profile",
+            "load": "Load",
+            "new_save": "New Save",
+            "edit_name": "Edit Name",
+            "save": "Save",
+            "overwrite": "Overwrite",
+            "name": "Profile Name",
+            "name_required": "Please enter a name",
+            "saved": "Saved",
+            "save_failed": "Save failed",
+            "load_failed": "Failed to load",
+            "no_profile": "No profile found",
+            "double_click_to_load": "Double click a profile to load",
+            "current": "Current",
+            "modified_from_profile": "Modified from this profile",
+            "auto_save": "AI Profile Auto-Save"
         }
     },
     "ai_settings": {
@@ -111,6 +142,9 @@
         "export_with_specified_level": "Export with Level",
         "egaroucid_format": "Egaroucid Format",
         "edax_format": "Edax Format",
+        "edax_additional_calculation": "With Extra Calc",
+        "edax_no_additional_calculation": "No Extra Calc",
+        "edax_leaf_recalculation_level": "Leaf Level",
         "undefined_format": "Please input egbk3 (Egaroucid) or dat (Edax) format",
         "book_reduce": "Book Reduce",
         "reducing": "Reducing",
@@ -133,8 +167,21 @@
         "output_board": "Copy Board as String",
         "output_game": "Save Game",
         "edit_game": "Edit Game",
+        "game_library": "Game Library",
+        "enable_recycle_bin": "Enable Recycle Bin",
+        "game_library_select_all": "Select all",
+        "game_library_deselect_all": "Deselect all",
+        "game_library_copy": "Copy",
+        "game_library_cut": "Cut",
+        "game_library_paste": "Paste",
+        "game_library_delete": "Delete",
+        "game_library_permanently_delete": "Permanently Delete",
         "input_from_clipboard": "Input any Format from Clipboard",
         "input_text": "Input Text with any format",
+        "input_othello_quest": "Input from Othello Quest",
+        "othello_quest_username": "User Name",
+        "othello_quest_mode": "Game Mode",
+        "othello_quest_not_implemented": "Othello Quest import will be connected here.",
         "format": {
             "egaroucid_recognizes_format": "Egaroucid recognizes the format!",
             "error": "Invalid Format",
@@ -157,6 +204,7 @@
         "no_game_available": "No Game Available",
         "empty_folder": "This folder is empty",
         "import": "Import",
+        "save_to_game_library": "Save to Game Library",
         "export_main": "Save main line",
         "export_until_this_board": "Save till set position",
         "player_name": "Player Name",
@@ -164,7 +212,7 @@
         "change_screenshot_saving_dir": "Change Saving Place",
         "input_screenshot_saving_dir": "Enter screenshot saving directory",
         "directory_not_found": "Directory not found",
-        "board_image": "Edit and Save Board Image",
+        "board_image": "Edit Board Image",
         "you_can_paste_with_ctrl_v": "You can paste with Ctrl+V",
         "you_can_drag_and_drop_game_file": "You can drag & drop game file",
         "save_subfolder": "Destination Folder",
@@ -180,13 +228,18 @@
     },
     "display": {
         "display": "Display",
+        "profile": {
+            "profile": "Display Profile",
+            "auto_save": "Display Profile Auto-Save"
+        },
         "cell": {
             "display_on_cell": "On Cell",
             "legal": "Legal",
             "disc_value": "Evaluation",
             "disc_value_number": "Number",
-            "umigame_value": "Min Memorize Number",
+            "umigame_value": "Min Memo #",
             "depth": "Depth",
+            "integration_error": "Integration Error",
             "opening": "Opening",
             "next_move": "Next Move",
             "next_move_change_view": "Change View",
@@ -198,7 +251,9 @@
         "disc": {
             "display_on_disc": "On Disc",
             "last_move": "Last Move",
+            "last_flipped_discs": "Flipped in Last Move",
             "stable": "Stable",
+            "to_be_flipped_discs": "Flipped Discs",
             "play_ordering": "Play Ordering",
             "play_ordering_board_format": "Board Format",
             "play_ordering_transcript_format": "Transcript Format"
@@ -206,14 +261,20 @@
         "info": {
             "display_on_info_area": "On Info Area",
             "opening_name": "Opening",
-            "principal_variation": "Best Line"
+            "principal_variation": "Best Line",
+            "timer": "Timer (min.)",
+            "timer_time_limit": "Time Limit",
+            "timer_time_limit_none": "N/A"
         },
         "graph": {
             "display_on_graph_area": "On Graph Area",
             "graph": "Graph",
             "value": "Evaluation",
             "sum_of_loss": "Sum of Loss",
-            "endgame_error": "Endgame Error"
+            "show_random_board_graph": "Show Random Position Graph",
+            "endgame_error": "Endgame Error",
+            "endgame_error_40_to_60": "Move 40-60",
+            "endgame_error_41_to_60": "Move 41-60"
         },
         "ai_focus": "AI's Focus",
         "laser_pointer": "Laser Pointer",
@@ -226,7 +287,11 @@
         "forward": "Forward",
         "backward": "Backward",
         "undo": "Undo",
+        "go_to_first_position": "Go to First Position",
+        "go_to_last_position": "Go Forward to Last Position",
+        "go_to_random_generated_position": "Back to Random Pos.",
         "save_this_branch": "Save this Branch",
+        "generate_xot_board": "Generate XOT Position",
         "generate_random_board": {
             "generate_random_board": "Generate Random Board",
             "generate": "Generate",
@@ -246,6 +311,7 @@
         "ai_operation": {
             "ai_operation": "AI Operation",
             "stop_calculating": "Stop Calculating",
+            "resume_calculating": "Resume Calculating",
             "cache_clear": "Cache Clear"
         }
     },
@@ -272,18 +338,27 @@
         "good_point": "Good Point",
         "bad_point": "Bad Point",
         "probability": "Probability",
-        "forced": "Forced"
+        "forced": "Forced",
+        "forced_out": "Forced Line Out",
+        "forced_finished": "Forced Line Ended",
+        "playing": "Playing",
+        "analyzing": "Analyzing",
+        "calculation_stopped": "AI Paused",
+        "timer_start": "Start",
+        "timer_pause": "Pause",
+        "timer_reset": "Reset"
     },
     "edit_board": {
         "player": "Player",
         "stone": "Disc Color",
         "black": "Black (B)",
         "white": "White (W)",
-        "empty": "Empty (E)"
+        "empty": "Empty (E)",
+        "update_following_positions": "Update following positions"
     },
     "help": {
         "help": "Help",
-        "usage": "Usage (Japanese)",
+        "usage": "How to Use",
         "website": "Website",
         "bug_report": "Report Bugs",
         "update_check": "Check Updates",
@@ -297,15 +372,56 @@
         "skip": "Skip",
         "license": "Licenses"
     },
+    "data_migration": {
+        "data_migration": "Data Migration",
+        "export": "Export Data",
+        "import": "Import Data",
+        "export_title": "Export Data for Migration",
+        "export_description": "Enter destination folder / Drag & Drop",
+        "import_title": "Import Migration Data",
+        "import_description": "Enter Egaroucid_Settings_... folder / Drag & Drop",
+        "import_warning": "Settings will be overwritten. Document data will be copied as-is.",
+        "exporting": "Exporting...",
+        "importing": "Importing...",
+        "complete": "Completed",
+        "failed": "Failed",
+        "directory_not_found": "Directory not found",
+        "export_destination_forbidden": "Cannot export into Egaroucid's Document or AppData folder",
+        "invalid_backup": "Invalid migration folder",
+        "zip_not_supported": "Zip files are not supported. Select the exported folder.",
+        "unsafe_source": "Cannot import a backup inside Egaroucid's Document or AppData folder.",
+        "restart_recommended": "Some data, including Book, will be fully applied after restart.",
+        "open_folder": "Open Folder"
+    },
     "board_image": {
-        "save_image": "Save Image",
+        "save_image": "Save",
         "rect": "■",
         "star": "★",
-        "nomark": "Delete (Clicking same mark also works)",
+        "circle": "●",
+        "flip": "Flip",
+        "arrow": "Arrow",
+        "mark_style": "Mark style",
+        "black": "Black",
+        "outline": "Outline",
+        "clear": "Clear all",
+        "arrow_hint": "Start → end (2 clicks)",
+        "nomark": "Delete",
         "default": "Default",
         "monochrome": "Monochrome",
         "mark": "Mark",
-        "color": "Color"
+        "value": "Value",
+        "color": "Color",
+        "outer_frame_color": "Outer Frame",
+        "white": "White",
+        "dark_gray": "Dark Gray",
+        "coordinate": "Coordinates",
+        "include_coordinate": "Include",
+        "exclude_coordinate": "Exclude",
+        "file_format": "File Format",
+        "png": "PNG",
+        "svg": "SVG",
+        "eps": "EPS",
+        "pdf": "PDF"
     },
     "opening_setting": {
         "opening_setting": "Forced Opening Settings",

@@ -27,6 +27,7 @@ reports
 build
 build_fm_check/
 build_Egaroucid_for_Console
+build_lib
 Intermediate
 .vs
 *.vcxproj.user
@@ -36,7 +37,11 @@ src/tools/evaluation/eval_optimizer_cuda_build
 # Egaroucid user resources
 bin/appdata/forced_openings.txt
 bin/appdata/setting.json
+bin/appdata/ai_settings/*.json
+bin/appdata/display_settings/*.json
 bin/appdata/shortcut_key.json
+bin/appdata/shortcut_button.json
+bin/appdata/mouse_additional_button.json
 bin/appdata/version.txt
 bin/document/forced_openings/**/folder_state.json
 bin/document/forced_openings/**/summary.csv
@@ -44,6 +49,9 @@ bin/document/games/*.json
 bin/document/games/summary.csv
 bin/document/games/*/*
 bin/document/screenshots/*.png
+bin/document/screenshots/*.svg
+bin/document/screenshots/*.eps
+bin/document/screenshots/*.pdf
 bin/document/*.egbk3
 bin/document/*.egbk3.bak
 bin/data_44
@@ -124,3 +132,8 @@ src/tools/evaluation/report/
 # workspace
 # *.code-workspace
 # .vscode
+
+ignored
+**/ignored
+
+**/report

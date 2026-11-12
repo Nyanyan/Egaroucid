@@ -119,6 +119,11 @@ inline bool load_eval_move_ordering_model_file(const char *file, bool show_log, 
         std::copy_n(parameters.data() + source_offset, MAX_STONE_NUM, model_num[phase]);
         source_offset += MAX_STONE_NUM;
     }
+#if USE_SIMD_EVALUATION
+    for (int phase = 0; phase < N_PHASES; ++phase) {
+        permute_eval_table(patterns.data() + size_t(phase) * N_PATTERN_PARAMS);
+    }
+#endif
     model_patterns.swap(patterns);
 #if !USE_SIMD_EVALUATION
     for (int orientation = 0; orientation < 2; ++orientation) {
