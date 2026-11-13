@@ -464,9 +464,10 @@ static_assert(EGAROUCID_YBWC_CUT_DELAY >= 0, "CUT delay must be nonnegative");
 #endif
 // Copy the current pattern slot and the NNUE anchor/pending move chain only.
 // Helpers never undo below the split ply. Other evaluation layouts use the
-// existing live-prefix copy. Independent of YBWC_LIVE_SEARCH_COPY, off by default.
+// existing live-prefix copy. Independent of YBWC_LIVE_SEARCH_COPY.
+// On by default since 2026-11-13; W8 time ratios: 10/12 <=1.01, mid27/20t 1.024, end25/8t 1.019; move rules passed.
 #ifndef EGAROUCID_YBWC_COMPACT_SEARCH_COPY
-#define EGAROUCID_YBWC_COMPACT_SEARCH_COPY 0
+#define EGAROUCID_YBWC_COMPACT_SEARCH_COPY 1
 #endif
 // Idle pool workers retry briefly before sleeping; microseconds, 0 = baseline.
 // A bounded pause loop checks the notification epoch without scanning repeatedly.
