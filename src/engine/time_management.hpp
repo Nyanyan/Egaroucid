@@ -11,6 +11,13 @@
 #pragma once
 #include "ai.hpp"
 
+// X1 time shift: two own moves at 44-41 gain 1500 each; the one own
+// move at 36-35 gives up 3000. Total planned weight stays the same.
+#ifndef EGAROUCID_GGS_SHIFT_44_41_TIME
+    #define EGAROUCID_GGS_SHIFT_44_41_TIME 0
+#endif
+static_assert(EGAROUCID_GGS_SHIFT_44_41_TIME == 0 || EGAROUCID_GGS_SHIFT_44_41_TIME == 1);
+
 #if IS_GGS_TOURNAMENT
 constexpr int TIME_MANAGEMENT_INITIAL_N_EMPTIES = 50; // 64 - 14 (s8r14)
 #endif
@@ -157,6 +164,14 @@ constexpr int TIME_MANAGEMENT_INITIAL_N_EMPTIES = 50; // 64 - 14 (s8r14)
     #ifndef TIME_MANAGEMENT_GGS_PLAN_MIDGAME_WEIGHT
         #define TIME_MANAGEMENT_GGS_PLAN_MIDGAME_WEIGHT 4000.0
     #endif
+    #if EGAROUCID_GGS_SHIFT_44_41_TIME
+        #ifndef TIME_MANAGEMENT_GGS_PLAN_44_TO_41_WEIGHT
+            #define TIME_MANAGEMENT_GGS_PLAN_44_TO_41_WEIGHT 5500.0
+        #endif
+        #ifndef TIME_MANAGEMENT_GGS_PLAN_SHIFTED_36_TO_35_WEIGHT
+            #define TIME_MANAGEMENT_GGS_PLAN_SHIFTED_36_TO_35_WEIGHT 4000.0
+        #endif
+    #endif
     #ifndef TIME_MANAGEMENT_GGS_PLAN_EARLY_ENDGAME_WEIGHT
         // The 36/35 searches also fill the TT for 34-31: with weight 4000 in
         // the 2026-10-06 3:00 games, exact results at 32 empties fell from 24%
@@ -253,6 +268,14 @@ inline Time_management_ggs_phase time_management_ggs_phase(int n_empties) {
 }
 
 inline double time_management_ggs_plan_weight(int n_empties) {
+#if EGAROUCID_GGS_SHIFT_44_41_TIME
+    if (n_empties >= 41 && n_empties <= 44) {
+        return TIME_MANAGEMENT_GGS_PLAN_44_TO_41_WEIGHT;
+    }
+    if (n_empties >= 35 && n_empties <= 36) {
+        return TIME_MANAGEMENT_GGS_PLAN_SHIFTED_36_TO_35_WEIGHT;
+    }
+#endif
     switch (time_management_ggs_phase(n_empties)) {
         case Time_management_ggs_phase::opening:
             return n_empties >= TIME_MANAGEMENT_INITIAL_N_EMPTIES - 1 ?

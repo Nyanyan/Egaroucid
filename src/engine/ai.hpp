@@ -63,6 +63,16 @@ constexpr int AI_TL_EARLY_ENDGAME_FIXED_DEPTH = 30;
 constexpr uint64_t AI_TL_EARLY_ENDGAME_MIN_RESERVE_MSEC = 4500ULL;
 constexpr uint64_t AI_TL_EARLY_ENDGAME_RESERVE_PERCENT = 55ULL;
 
+// X1 experiments: the default build keeps the original search and move rule.
+#ifndef EGAROUCID_TL_KEEP_MID_UNTIL_88
+    #define EGAROUCID_TL_KEEP_MID_UNTIL_88 0
+#endif
+#ifndef EGAROUCID_TL_PREDICT_FIRST_ENDGAME
+    #define EGAROUCID_TL_PREDICT_FIRST_ENDGAME 0
+#endif
+static_assert(EGAROUCID_TL_KEEP_MID_UNTIL_88 == 0 || EGAROUCID_TL_KEEP_MID_UNTIL_88 == 1);
+static_assert(EGAROUCID_TL_PREDICT_FIRST_ENDGAME == 0 || EGAROUCID_TL_PREDICT_FIRST_ENDGAME == 1);
+
 constexpr int PONDER_START_SELFPLAY_DEPTH = 17;
 constexpr double PONDER_UCB_COE = 0.6;
 #if IS_GGS_TOURNAMENT
@@ -1158,6 +1168,10 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
     int aspiration_predicted = SCORE_UNDEFINED; // raw value of the previous completed main iteration
     int aspiration_researches = 0;
     bool policy_changed_before = true;
+#if EGAROUCID_TL_KEEP_MID_UNTIL_88
+    Search_result first_endgame_mid_fallback;
+    bool first_endgame_mid_pending = false;
+#endif
 #if IS_GGS_TOURNAMENT
     uint64_t conditional_match_reserve = 0ULL;
     uint64_t active_time_limit = time_limit;
@@ -1177,6 +1191,15 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
     const uint64_t active_time_limit = time_limit;
 #endif
     uint64_t previous_iteration_time = 0;
+#if EGAROUCID_TL_PREDICT_FIRST_ENDGAME && EGAROUCID_EARLY_ENDGAME_SCHEDULE
+    // Compare successive MPC-74 midgame depths, not different selectivities.
+    // The existing natural switch treats the final eight plies as endgame
+    // savings; extrapolate the cost to that midgame depth before switching.
+    int first_endgame_mid_depth = 0;
+    uint64_t first_endgame_mid_msec = 0ULL;
+    uint64_t first_endgame_mid_nodes = 0ULL;
+    double first_endgame_growth = 2.0;
+#endif
 #if EGAROUCID_EARLY_ENDGAME_SCHEDULE
     uint64_t previous_iteration_nodes = 0;
 #endif
@@ -1521,6 +1544,20 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
 #endif
         if (search_success) {
             Search_result previous_result = *result;
+#if EGAROUCID_TL_KEEP_MID_UNTIL_88
+            if (main_is_end_search && id_result.first != SCORE_UNDEFINED) {
+                if (main_mpc_level >= MPC_88_LEVEL) {
+                    first_endgame_mid_pending = false;
+                } else if (main_mpc_level == MPC_74_LEVEL && max_depth >= 37 && max_depth <= 44 &&
+                    !previous_result.is_end_search && previous_result.depth > 0 &&
+                    is_valid_policy(previous_result.policy) &&
+                    (use_legal & (1ULL << previous_result.policy)) &&
+                    previous_result.policy != id_result.second) {
+                    first_endgame_mid_fallback = previous_result;
+                    first_endgame_mid_pending = true;
+                }
+            }
+#endif
             bool verify_timeout = false;
             bool keep_previous_on_verify_timeout = false;
             bool skip_policy_change_verify = false;
@@ -1919,7 +1956,38 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
             prior_iteration_time,
             prior_iteration_nodes
         );
+#if EGAROUCID_TL_PREDICT_FIRST_ENDGAME
+        if (search_success && !main_is_end_search && main_mpc_level == MPC_74_LEVEL &&
+            main_depth > first_endgame_mid_depth) {
+            if (first_endgame_mid_depth > 0 && first_endgame_mid_nodes > 0ULL) {
+                const double ratio = (double)main_search.n_nodes / (double)first_endgame_mid_nodes;
+                first_endgame_growth = std::clamp(
+                    std::pow(ratio, 1.0 / (main_depth - first_endgame_mid_depth)), 1.25, 3.0);
+            }
+            first_endgame_mid_depth = main_depth;
+            first_endgame_mid_msec = previous_iteration_time;
+            first_endgame_mid_nodes = main_search.n_nodes;
+        }
+        bool first_endgame_fits = true;
+        if (baseline_would_continue_mid && early_endgame.start && first_endgame_mid_depth > 0) {
+            const int extra_depth = std::max(0,
+                max_depth - IDSEARCH_ENDSEARCH_PRESEARCH_OFFSET_TIMELIMIT - first_endgame_mid_depth);
+            const double predicted_msec = (double)first_endgame_mid_msec *
+                std::pow(first_endgame_growth, extra_depth);
+            const uint64_t remaining_msec = get_this_search_time_limit(active_time_limit, elapsed_after_iteration);
+            first_endgame_fits = predicted_msec <= (double)remaining_msec;
+            if (show_log) {
+                std::cerr << "first endgame prediction " << predicted_msec
+                          << " remaining " << remaining_msec
+                          << " mid74-depth " << first_endgame_mid_depth
+                          << " growth " << first_endgame_growth
+                          << (first_endgame_fits ? " allow" : " continue-mid") << std::endl;
+            }
+        }
+        const bool start_early_endgame = baseline_would_continue_mid && early_endgame.start && first_endgame_fits;
+#else
         const bool start_early_endgame = baseline_would_continue_mid && early_endgame.start;
+#endif
         if (show_log && start_early_endgame) {
             const uint64_t remaining_msec = get_this_search_time_limit(
                 active_time_limit,
@@ -2017,6 +2085,22 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
         }
 #endif
     }
+#if EGAROUCID_TL_KEEP_MID_UNTIL_88
+    if (first_endgame_mid_pending && (!result->is_end_search || result->probability < 88.0)) {
+        // Apply the move rule only to the returned result, so the normal
+        // verification, TT writes, aspiration and iteration schedule still run.
+        const uint64_t nodes = result->nodes;
+        const uint64_t elapsed = result->time;
+        *result = first_endgame_mid_fallback;
+        result->nodes = nodes;
+        result->time = elapsed;
+        result->nps = calc_nps(nodes, elapsed);
+        if (show_log) {
+            std::cerr << "first-endgame-74-keep-mid-until-88 policy " << idx_to_coord(result->policy)
+                      << " value " << result->value << " depth " << result->depth << std::endl;
+        }
+    }
+#endif
     if (show_log && result->is_end_search && result->probability == 100) {
         std::cerr << (result->is_exact_lower_bound ? "exact lower bound proved" : "completely searched") << std::endl;
     }
