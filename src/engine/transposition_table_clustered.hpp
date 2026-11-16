@@ -208,9 +208,10 @@ public:
         }
         generation.store(1, std::memory_order_relaxed);
     }
-    // Aging is a single write at an iteration/search boundary, never a shared
-    // registration counter or a concurrent full-table importance sweep.
+    // Aging only advances the atomic generation and keeps cached entries usable,
+    // so other matches can keep searching without a full-table importance sweep.
     void reset_importance() { generation.fetch_add(1, std::memory_order_relaxed); }
+    void reset_importance_concurrent() { reset_importance(); }
     void reset_importance_new_thread(int) { reset_importance(); }
     // nodes: nodes used by the search that found the value (used only by EGAROUCID_TT_COST_REPLACEMENT)
     void reg(const Search *s, uint32_t h, int d, int a, int b, int v, int p, uint64_t nodes) { store(s, h, d, a, b, v, p, false, nodes); }

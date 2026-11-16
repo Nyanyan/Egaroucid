@@ -85,6 +85,7 @@ bin/ggs/id
 bin/ggs/log
 bin/ggs/analyze
 bin/ggs/etc
+bin/flipsight/log/
 bin/egaroucid_vs_edax_time_log
 bin/tuning_logs
 

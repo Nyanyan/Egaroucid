@@ -64,7 +64,7 @@ int main() {
             if (moves[0] != MOVE_UNDEFINED) {
                 assert(moves[0] == key && low == score && high == score);
             } else assert(low == -64 && high == 64);
-            if ((iteration & 1023) == 0) tt.reset_importance();
+            if ((iteration & 1023) == 0) tt.reset_importance_concurrent();
         }
     });
     for (auto &worker : workers) worker.join();
