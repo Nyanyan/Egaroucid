@@ -56,7 +56,7 @@ MoveResult first_move(const Leg& leg) {
 int main() {
     std::map<int, int> quotas;
     auto quota = [&](int id, int count) { quotas[id] = count; };
-    auto instant = [](const Leg& leg, bool, int, bool*, Millis) { return first_move(leg); };
+    auto instant = [](const Leg& leg, bool, int, bool*, Millis, Millis) { return first_move(leg); };
     auto success = [](const Json&, std::atomic_bool&) { return Reply{200, {{"ok", true}}, now_ms(), now_ms(), {}}; };
     {
         auto data = fixture();
@@ -70,7 +70,7 @@ int main() {
         play(data["matches"][0]["state"]["legs"][1], 19, 1);
         std::atomic<int> entered{0};
         std::atomic_bool release{false};
-        auto blocking = [&](const Leg& leg, bool, int, bool*, Millis) {
+        auto blocking = [&](const Leg& leg, bool, int, bool*, Millis, Millis) {
             entered.fetch_add(1);
             while (!release) std::this_thread::sleep_for(std::chrono::milliseconds(1));
             return first_move(leg);
@@ -235,7 +235,7 @@ int main() {
         auto data = fixture();
         std::vector<int> allocations;
         std::atomic_bool release{false};
-        auto blocking = [&](const Leg& leg, bool, int, bool*, Millis) {
+        auto blocking = [&](const Leg& leg, bool, int, bool*, Millis, Millis) {
             while (!release) std::this_thread::sleep_for(std::chrono::milliseconds(1));
             return first_move(leg);
         };

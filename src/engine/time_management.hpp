@@ -18,9 +18,9 @@
 #endif
 static_assert(EGAROUCID_GGS_SHIFT_44_41_TIME == 0 || EGAROUCID_GGS_SHIFT_44_41_TIME == 1);
 
-#if IS_GGS_TOURNAMENT
+// Start position of GGS s8r14 games; the first-move shares of IS_GGS_TOURNAMENT builds use it unless the caller
+// passes another start (FlipSight legs). Other builds only pass it through.
 constexpr int TIME_MANAGEMENT_INITIAL_N_EMPTIES = 50; // 64 - 14 (s8r14)
-#endif
 
 #if IS_GGS_TOURNAMENT
     #define TIME_MANAGEMENT_REMAINING_TIME_OFFSET 180 // ms / move
@@ -267,7 +267,8 @@ inline Time_management_ggs_phase time_management_ggs_phase(int n_empties) {
     return Time_management_ggs_phase::late;
 }
 
-inline double time_management_ggs_plan_weight(int n_empties) {
+// initial_n_empties: empty squares of the game's start position (50 for GGS s8r14; FlipSight legs pass theirs).
+inline double time_management_ggs_plan_weight(int n_empties, int initial_n_empties = TIME_MANAGEMENT_INITIAL_N_EMPTIES) {
 #if EGAROUCID_GGS_SHIFT_44_41_TIME
     if (n_empties >= 41 && n_empties <= 44) {
         return TIME_MANAGEMENT_GGS_PLAN_44_TO_41_WEIGHT;
@@ -278,7 +279,7 @@ inline double time_management_ggs_plan_weight(int n_empties) {
 #endif
     switch (time_management_ggs_phase(n_empties)) {
         case Time_management_ggs_phase::opening:
-            return n_empties >= TIME_MANAGEMENT_INITIAL_N_EMPTIES - 1 ?
+            return initial_n_empties > 0 && n_empties >= initial_n_empties - 1 ?
                 TIME_MANAGEMENT_GGS_PLAN_FIRST_MOVE_WEIGHT :
                 TIME_MANAGEMENT_GGS_PLAN_OPENING_WEIGHT;
         case Time_management_ggs_phase::midgame:
@@ -308,7 +309,8 @@ struct Time_management_ggs_plan {
 // The share of this move in the time left after the late reserve and the
 // per-move GGS overhead of the planned moves. Own moves are assumed to come
 // every two empties; a pass only shifts the plan until the next move.
-inline Time_management_ggs_plan time_management_ggs_make_plan(int n_empties, uint64_t remaining_time_msec) {
+inline Time_management_ggs_plan time_management_ggs_make_plan(int n_empties, uint64_t remaining_time_msec,
+        int initial_n_empties = TIME_MANAGEMENT_INITIAL_N_EMPTIES) {
     Time_management_ggs_plan plan;
     plan.phase = time_management_ggs_phase(n_empties);
     if (!TIME_MANAGEMENT_GGS_PLAN_ENABLED || plan.phase == Time_management_ggs_phase::late) {
@@ -317,7 +319,7 @@ inline Time_management_ggs_plan time_management_ggs_make_plan(int n_empties, uin
     double total_weight = 0.0;
     int n_planned_moves = 0;
     for (int e = n_empties; e >= TIME_MANAGEMENT_GGS_PLAN_PRE_COMPLETE_MIN_N_EMPTY; e -= 2) {
-        total_weight += time_management_ggs_plan_weight(e);
+        total_weight += time_management_ggs_plan_weight(e, initial_n_empties);
         ++n_planned_moves;
     }
     const double distributable =
@@ -327,7 +329,7 @@ inline Time_management_ggs_plan time_management_ggs_make_plan(int n_empties, uin
     if (distributable <= 0.0 || total_weight <= 0.0) {
         return plan;
     }
-    plan.share_msec = (uint64_t)(distributable * time_management_ggs_plan_weight(n_empties) / total_weight);
+    plan.share_msec = (uint64_t)(distributable * time_management_ggs_plan_weight(n_empties, initial_n_empties) / total_weight);
     return plan;
 }
 
@@ -400,7 +402,10 @@ inline uint64_t time_management_ggs_ramped_endgame_force_time(
 }
 #endif
 
-uint64_t calc_time_limit_ply(const Board board, uint64_t remaining_time_msec, bool show_log) {
+// initial_n_empties: empty squares of the game's start position; the first own moves (at this count and one less)
+// get the first-move shares in IS_GGS_TOURNAMENT builds. 50 = GGS s8r14; FlipSight passes each leg's start.
+uint64_t calc_time_limit_ply(const Board board, uint64_t remaining_time_msec, bool show_log,
+        int initial_n_empties = TIME_MANAGEMENT_INITIAL_N_EMPTIES) {
     int n_empties = HW2 - board.n_discs();
     double remaining_moves = (double)(n_empties + 1) / 2.0;
     uint64_t remaining_time_msec_margin = remaining_time_msec;
@@ -425,13 +430,15 @@ uint64_t calc_time_limit_ply(const Board board, uint64_t remaining_time_msec, bo
 
 #if IS_GGS_TOURNAMENT
     const double ggs_time_scale = time_management_ggs_shortage_scale(remaining_time_msec, remaining_moves);
-    const Time_management_ggs_plan ggs_plan = time_management_ggs_make_plan(n_empties, remaining_time_msec);
+    const Time_management_ggs_plan ggs_plan = time_management_ggs_make_plan(n_empties, remaining_time_msec, initial_n_empties);
+#else
+    (void)initial_n_empties;
 #endif
 
 #if IS_GGS_TOURNAMENT
-    // First own moves around the s8r14 setup. The second player otherwise gets
-    // only a normal midgame slice for their first response.
-    if (n_empties == TIME_MANAGEMENT_INITIAL_N_EMPTIES) {
+    // First own moves around the start position (GGS s8r14: 50 empties; FlipSight: the leg's start). The second
+    // player otherwise gets only a normal midgame slice for their first response.
+    if (initial_n_empties > 0 && n_empties == initial_n_empties) {
         if (show_log) {
             std::cerr << "first move time limit" << std::endl;
         }
@@ -441,7 +448,7 @@ uint64_t calc_time_limit_ply(const Board board, uint64_t remaining_time_msec, bo
             show_log
         );
     }
-    if (n_empties == TIME_MANAGEMENT_INITIAL_N_EMPTIES - 1) {
+    if (initial_n_empties > 0 && n_empties == initial_n_empties - 1) {
         if (show_log) {
             std::cerr << "first reply move time limit" << std::endl;
         }

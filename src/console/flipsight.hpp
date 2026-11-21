@@ -15,8 +15,29 @@ namespace flipsight {
 inline volatile std::sig_atomic_t interrupted = 0;
 inline void interrupt(int) { interrupted = 1; }
 
+// Runs search() and clears *searching after limit_ms unless search() returns first.
+template<class F> Search_result search_with_stop(Millis limit_ms, bool* searching, F search) {
+    std::mutex mutex;
+    std::condition_variable wake;
+    bool complete = false;
+    std::thread stopper([&] {
+        std::unique_lock<std::mutex> lock(mutex);
+        if (!wake.wait_for(lock, std::chrono::milliseconds(limit_ms), [&] { return complete; })) *searching = false;
+    });
+    auto finish = [&] {
+        { std::lock_guard<std::mutex> lock(mutex); complete = true; }
+        wake.notify_all(); stopper.join();
+    };
+    Search_result result;
+    try { result = search(); } catch (...) { finish(); throw; }
+    finish();
+    return result;
+}
+
+// budget: the clock the time allocation may use; stop: the search must end by then (the server's first-move
+// limit can make it shorter than budget).
 inline MoveResult engine_search(const Leg& leg, bool pondering, int id, bool* searching,
-        Millis budget, const Options& options) {
+        Millis budget, Millis stop, const Options& options) {
     Board board;
     board.player = leg.turn == 1 ? leg.black : leg.white;
     board.opponent = leg.turn == 1 ? leg.white : leg.black;
@@ -27,28 +48,25 @@ inline MoveResult engine_search(const Leg& leg, bool pondering, int id, bool* se
     }
     if (!leg.legal) return {64, 0, 0};
     Search_result result;
+    stop = std::min(stop, budget);
     if (options.flipsight_fixed_level) {
         // ai_common's finite-time path searches by time and ignores the requested level.
         // Keep the normal level path and interrupt it only when the game clock requires it.
-        std::mutex mutex;
-        std::condition_variable wake;
-        bool complete = false;
-        std::thread deadline([&] {
-            std::unique_lock<std::mutex> lock(mutex);
-            if (!wake.wait_for(lock, std::chrono::milliseconds(budget), [&] { return complete; })) *searching = false;
-        });
-        auto finish = [&] {
-            { std::lock_guard<std::mutex> lock(mutex); complete = true; }
-            wake.notify_all(); deadline.join();
-        };
-        try {
-            result = ai_searching_thread_id(board, options.level, !options.nobook, 0,
+        result = search_with_stop(stop, searching, [&] {
+            return ai_searching_thread_id(board, options.level, !options.nobook, 0,
                 options.n_threads > 1, options.show_log, id, searching);
-        } catch (...) { finish(); throw; }
-        finish();
+        });
     } else {
-        result = ai_time_limit(board, !options.nobook, 0, options.n_threads > 1, options.show_log,
-            static_cast<uint64_t>(budget), id, searching);
+        // The time allocation gets the game clock and the leg's start position, so the first own moves of a
+        // FlipSight leg get the same first-move shares as the first moves of a GGS game (IS_GGS_TOURNAMENT
+        // builds; time_management.hpp calc_time_limit_ply).
+        AI_Time_Limit_Match_Context context;
+        context.initial_n_empties = leg.start_empties;
+        auto timed = [&] {
+            return ai_time_limit(board, !options.nobook, 0, options.n_threads > 1, options.show_log,
+                static_cast<uint64_t>(budget), id, searching, &context);
+        };
+        result = stop < budget ? search_with_stop(stop, searching, timed) : timed();
     }
     // An interrupted or extremely short search can finish before depth one.
     if (!is_valid_policy(result.policy) || !(leg.legal & (1ULL << result.policy))) {
@@ -137,8 +155,8 @@ inline int run(Options* options, const Event& log) {
     TableAger ager(options->show_log, log);
     Controller controller(options->flipsight_threads, options->flipsight_fixed_level ? options->level : -1,
         !options->flipsight_no_ponder,
-        [&](const Leg& leg, bool ponder, int id, bool* searching, Millis budget) {
-            return engine_search(leg, ponder, id, searching, budget, *options);
+        [&](const Leg& leg, bool ponder, int id, bool* searching, Millis budget, Millis stop) {
+            return engine_search(leg, ponder, id, searching, budget, stop, *options);
         }, call, [](int id, int helpers) {
             if (thread_pool.get_max_thread_size(id) != helpers) thread_pool.set_max_thread_size(id, helpers);
         }, [&](int total_threads) {

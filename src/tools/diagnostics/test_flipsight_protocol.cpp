@@ -25,6 +25,10 @@ int main() {
     auto legs = parse_match(match, 1, 12000, 50000);
     require(legs.size() == 2 && legs[0].ours() && !legs[1].ours(), "paired colors");
     require(legs[0].deadline == 78000, "first move deadline");
+    require(legs[0].clock_deadline == 108000, "the first-move limit must not shrink the game clock");
+    require(legs[0].start_empties == 60, "start empties from the board and the history");
+    auto no_history = match; no_history["state"]["legs"][0].erase("history");
+    require(parse_match(no_history, 1, 12000, 50000)[0].start_empties == 0, "unknown start without history");
     auto fractional = match; fractional["id"] = -8; fractional["state"]["legs"][0]["clocks_ms"][0] = 60000.75;
     require(parse_match(fractional, 1, 12000, 50000)[0].deadline == 108000, "fractional millisecond clocks must round down conservatively");
     require(legs[0].legal == ((1ULL << 44) | (1ULL << 37) | (1ULL << 26) | (1ULL << 19)), "coordinate mask");

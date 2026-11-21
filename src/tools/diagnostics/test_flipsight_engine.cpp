@@ -43,29 +43,53 @@ int main(int argc, char** argv) {
     leg.deadline = flipsight::now_ms() + 60000;
     for (int id = 0; id < 2; ++id) thread_pool.set_max_thread_size(id, 1);
     bool searching[2] = {true, true};
-    auto a = std::async(std::launch::async, [&] { return flipsight::engine_search(leg, false, 0, &searching[0], 1000, options); });
-    auto b = std::async(std::launch::async, [&] { return flipsight::engine_search(leg, false, 1, &searching[1], 1000, options); });
+    auto a = std::async(std::launch::async, [&] { return flipsight::engine_search(leg, false, 0, &searching[0], 1000, 1000, options); });
+    auto b = std::async(std::launch::async, [&] { return flipsight::engine_search(leg, false, 1, &searching[1], 1000, 1000, options); });
     auto first = a.get(), second = b.get();
     if (first.depth != 3 || second.depth != 3 || !(leg.legal & (1ULL << first.policy)) ||
             !(leg.legal & (1ULL << second.policy))) throw std::runtime_error("fixed-level concurrent engine search failed");
     transposition_table.init();
     options.level = 10;
     auto level10_start = flipsight::now_ms();
-    auto level10 = flipsight::engine_search(leg, false, 0, &searching[0], 3000, options);
+    auto level10 = flipsight::engine_search(leg, false, 0, &searching[0], 3000, 3000, options);
     if (level10.depth != 10 || !(leg.legal & (1ULL << level10.policy))) throw std::runtime_error("level 10 search did not finish normally");
     std::cout << "Level 10 initial-position search: " << flipsight::now_ms() - level10_start << " ms\n";
     options.level = 60;
     auto started = flipsight::now_ms();
-    auto timed = flipsight::engine_search(leg, false, 0, &searching[0], 10, options);
+    auto timed = flipsight::engine_search(leg, false, 0, &searching[0], 10, 10, options);
     if (!(leg.legal & (1ULL << timed.policy)) || flipsight::now_ms() - started > 3000)
         throw std::runtime_error("fixed level did not honor the available time");
     options.flipsight_fixed_level = false;
     searching[0] = true;
-    auto automatic = flipsight::engine_search(leg, false, 0, &searching[0], 30, options);
+    auto automatic = flipsight::engine_search(leg, false, 0, &searching[0], 30, 30, options);
     if (!(leg.legal & (1ULL << automatic.policy))) throw std::runtime_error("game-clock search failed");
+#if IS_GGS_TOURNAMENT
+    {
+        // FlipSight legs start after an 8-move opening (52 empties). The first-move share of the GGS time
+        // allocation (14% of the clock) must follow the leg's start, not the GGS s8r14 start (50 empties).
+        Board opening; opening.reset();
+        for (int i = 0; i < 8; ++i) {
+            uint64_t legal = opening.get_legal(); int policy = 0;
+            while (!(legal & (1ULL << policy))) ++policy;
+            Flip flip; calc_flip(&flip, &opening, policy); opening.move_board(&flip);
+        }
+        uint64_t leg_start = calc_time_limit_ply(opening, 55000, false, 52);
+        uint64_t ggs_start = calc_time_limit_ply(opening, 55000, false);
+        std::cout << "52-empty first move with 55 s: " << leg_start << " ms (leg start 52), " << ggs_start << " ms (GGS start 50)\n";
+        if (!(leg_start > ggs_start && leg_start > 3000)) throw std::runtime_error("first-move share must follow the leg start");
+    }
+#endif
+    // A 60-second game clock with a 200 ms stop (the server's first-move limit): the time allocation may plan
+    // seconds, but the search must end at the stop.
+    transposition_table.init();
+    searching[0] = true;
+    auto stop_started = flipsight::now_ms();
+    auto stopped = flipsight::engine_search(leg, false, 0, &searching[0], 60000, 200, options);
+    if (!(leg.legal & (1ULL << stopped.policy)) || flipsight::now_ms() - stop_started > 2000)
+        throw std::runtime_error("game-clock search did not honor the stop");
     options.flipsight_fixed_level = true; options.level = 0;
     searching[0] = true;
-    auto random = flipsight::engine_search(leg, false, 0, &searching[0], 100, options);
+    auto random = flipsight::engine_search(leg, false, 0, &searching[0], 100, 100, options);
     if (!(leg.legal & (1ULL << random.policy))) throw std::runtime_error("level zero failed");
     Hash_node sample;
     sample.init();
@@ -100,7 +124,7 @@ int main(int argc, char** argv) {
         flipsight::TableAger ager(false);
         if (transposition_table_auto_reset_importance) throw std::runtime_error("FlipSight must age at match completion");
         searching[0] = true;
-        auto ponder = std::async(std::launch::async, [&] { return flipsight::engine_search(leg, true, 0, &searching[0], 1000, options); });
+        auto ponder = std::async(std::launch::async, [&] { return flipsight::engine_search(leg, true, 0, &searching[0], 1000, 1000, options); });
         ager.enqueue();
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
         searching[0] = false;

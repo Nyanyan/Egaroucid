@@ -100,7 +100,10 @@ struct ClockSync {
 };
 
 struct MoveResult { int policy = 64, value = 0, depth = 0; uint64_t nodes = 0; Millis elapsed = 0; double probability = 0; };
-using Search = std::function<MoveResult(const Leg&, bool, int, bool*, Millis)>;
+// Search(leg, pondering, thread id, searching flag, budget, stop): budget is the clock the time allocation may use
+// (game clock minus a margin); the search must end within stop milliseconds (stop <= budget; the server's
+// first-move limit can make it shorter).
+using Search = std::function<MoveResult(const Leg&, bool, int, bool*, Millis, Millis)>;
 using Quota = std::function<void(int, int)>;
 using Grow = std::function<void(int)>;
 using Age = std::function<void()>;
@@ -306,6 +309,7 @@ public:
                 if (existing == jobs.end() || !existing->second->leg.same_turn(leg)) continue;
                 auto& job = *existing->second;
                 job.leg.deadline = leg.deadline;
+                job.leg.clock_deadline = leg.clock_deadline;
                 if (job.refresh && received >= job.failed_at && (full || started >= job.failed_at)) {
                     log("move_retry_refreshed", job_fields(job));
                     job.refresh = false;
@@ -467,11 +471,14 @@ public:
         for (auto& entry : jobs) {
             auto& job = *entry.second;
             if (!job.search.valid() && !job.result && !job.sent) {
-                auto budget = search_budget(job.leg.deadline - now);
+                // The time allocation sees the game clock; the first-move limit only stops the search.
+                auto budget = search_budget(job.leg.clock_deadline - now);
+                auto stop = std::min(budget, search_budget(job.leg.deadline - now));
                 auto fields = job_fields(job); fields["budget_ms"] = budget; fields["level"] = level;
+                if (stop < budget) fields["stop_ms"] = stop;
                 log(job.pondering ? "ponder_started" : "search_started", fields);
-                job.search = std::async(std::launch::async, [this, &job, budget, leg = job.leg] {
-                    return search_fn(leg, job.pondering, job.id, &job.searching, budget);
+                job.search = std::async(std::launch::async, [this, &job, budget, stop, leg = job.leg] {
+                    return search_fn(leg, job.pondering, job.id, &job.searching, budget, stop);
                 });
             }
             if (ready(job.search)) {

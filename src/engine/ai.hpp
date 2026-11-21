@@ -218,9 +218,14 @@ struct AI_Time_Limit_Match_Context {
     bool pair_value_is_proven;
     int pair_value;
     uint64_t real_remaining_time_msec;
+    // Empty squares of the game's start position: the first own moves get the first-move shares of the time
+    // allocation at this count and one less (GGS s8r14 games start at 50; FlipSight passes each leg's start,
+    // 0 when unknown, which disables those shares).
+    int initial_n_empties;
 
     AI_Time_Limit_Match_Context()
-        : has_pair_result(false), pair_value_is_proven(false), pair_value(0), real_remaining_time_msec(0) {}
+        : has_pair_result(false), pair_value_is_proven(false), pair_value(0), real_remaining_time_msec(0),
+          initial_n_empties(TIME_MANAGEMENT_INITIAL_N_EMPTIES) {}
 };
 
 struct AI_TL_Iteration_Diagnostics {
@@ -4148,10 +4153,11 @@ inline AI_TL_GGS_Pair_Outcome_Proof ai_tl_ggs_pair_target_nws(
 #endif
 
 Search_result ai_time_limit(Board board, bool use_book, int book_acc_level, bool use_multi_thread, bool show_log, uint64_t remaining_time_msec, thread_id_t thread_id, bool *searching, const AI_Time_Limit_Match_Context *match_context = nullptr) {
-    uint64_t time_limit = calc_time_limit_ply(board, remaining_time_msec, show_log);
+    const int initial_n_empties = match_context != nullptr ? match_context->initial_n_empties : TIME_MANAGEMENT_INITIAL_N_EMPTIES;
+    uint64_t time_limit = calc_time_limit_ply(board, remaining_time_msec, show_log, initial_n_empties);
 #if IS_GGS_TOURNAMENT
     const uint64_t allocated_time_limit = time_limit;
-    const Time_management_ggs_plan ggs_plan = time_management_ggs_make_plan(HW2 - board.n_discs(), remaining_time_msec);
+    const Time_management_ggs_plan ggs_plan = time_management_ggs_make_plan(HW2 - board.n_discs(), remaining_time_msec, initial_n_empties);
     // Whole-move bound (probe and boosts included) protecting later phases.
     const uint64_t ggs_plan_move_cap = time_management_ggs_plan_move_cap(ggs_plan, allocated_time_limit);
     AI_TL_Iteration_Diagnostics iteration_diagnostics;

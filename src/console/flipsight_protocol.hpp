@@ -55,7 +55,12 @@ struct Leg {
     Millis match_id = 0, revision = -1;
     int index = 0, turn = 0, color = 0;
     uint64_t black = 0, white = 0, legal = 0;
-    Millis deadline = 0;
+    // deadline: when the move must be on the server (the clock, and before the bot's first move of the match also
+    // the server's 30-second first-move limit). clock_deadline: when the clock alone runs out; the time allocation
+    // uses it, so the first-move limit stops the search but does not shrink the game clock.
+    Millis deadline = 0, clock_deadline = 0;
+    // Empty squares of the leg's start position (current empties + placed moves in the history); 0 when unknown.
+    int start_empties = 0;
     bool running = false, published = true;
     Json round = nullptr, room = nullptr;
     std::vector<std::pair<int, int>> history;
@@ -177,12 +182,17 @@ inline std::vector<Leg> parse_match(const Json& match, const Json& bot_id,
         Millis remaining = clock_ms(clocks[leg.color - 1]);
         if (leg.turn == leg.color && source.contains("turn_started_ms") && !source["turn_started_ms"].is_null())
             remaining -= std::max<Millis>(0, server_now - integer(source["turn_started_ms"]));
-        leg.deadline = observed_at + std::max<Millis>(0, remaining);
+        leg.clock_deadline = observed_at + std::max<Millis>(0, remaining);
+        leg.deadline = leg.clock_deadline;
         if (leg.match_id > 0 && history_known && !played && state.contains("started_ms"))
             leg.deadline = std::min(leg.deadline, observed_at + integer(state["started_ms"]) + 30000 - server_now);
+        int placed = 0;
         for (const auto& move : source.value("history", Json::array())) {
             leg.history.emplace_back(move.at("color").get<int>(), move.at("move").get<int>());
+            if (leg.history.back().second >= 0) ++placed;
         }
+        if (source.contains("history"))
+            leg.start_empties = 64 - std::popcount(leg.black | leg.white) + placed;
         result.push_back(leg);
     }
     return result;

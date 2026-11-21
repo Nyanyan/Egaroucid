@@ -47,7 +47,7 @@ int main() try {
         return HttpResponse{200};
     };
     auto logger = [&](const std::string& event, Json, bool) { if (event == "match_finished") finished = true; };
-    Controller controller(2, -1, false, [&](const Leg& leg, bool, int, bool*, Millis) {
+    Controller controller(2, -1, false, [&](const Leg& leg, bool, int, bool*, Millis, Millis) {
         ++searches;
         for (int i = 0; i < 64; ++i) if (leg.legal & (1ULL << i)) return MoveResult{i, 2, 10};
         return MoveResult{};
@@ -106,7 +106,7 @@ int main() try {
         require(body.at("move") == -1, "paired no-move position must send an explicit pass");
         ++pass_calls; return Reply{200, {{"ok", true}}, now_ms(), now_ms(), {}};
     };
-    auto pass_search = [](const Leg&, bool, int, bool*, Millis) { return MoveResult{}; };
+    auto pass_search = [](const Leg&, bool, int, bool*, Millis, Millis) { return MoveResult{}; };
     Controller passes(2, -1, false, pass_search, pass_api, [](int, int) {});
     passes.update({{"bot", {{"id", 1}}}, {"matches", {no_moves}}, {"server_now_ms", 100000}}, now_ms(), now_ms());
     auto deadline = now_ms() + 500;

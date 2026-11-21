@@ -113,9 +113,12 @@ int main(int argc, char** argv) try {
     fs::SessionLog session(argv[2], "offline-test-token", output, errors);
     bool logged_finish = false;
     int ponders = 0, stops = 0;
+    std::atomic_bool start_empties_ok = true;
     fs::Controller controller(2, 10, true,
-        [&](const fs::Leg& leg, bool ponder, int id, bool* searching, fs::Millis budget) {
-            return fs::engine_search(leg, ponder, id, searching, budget, options);
+        [&](const fs::Leg& leg, bool ponder, int id, bool* searching, fs::Millis budget, fs::Millis stop) {
+            // The test server's legs start after an 8-move opening: 52 empty squares.
+            if (leg.start_empties != 52) start_empties_ok = false;
+            return fs::engine_search(leg, ponder, id, searching, budget, stop, options);
         }, [&](const fs::Json& body, std::atomic_bool& cancel) { return server.call(body, cancel); },
         [](int id, int helpers) { thread_pool.set_max_thread_size(id, helpers); },
         [](int total) { thread_pool.grow(total - 1); }, [] {},
@@ -146,6 +149,7 @@ int main(int argc, char** argv) try {
     controller.stop();
     if (!finished) throw std::runtime_error("Paired replay stalled; inspect its session log");
     if (!ponders || ponders != stops) throw std::runtime_error("Replay must start and stop real pondering");
+    if (!start_empties_ok) throw std::runtime_error("Every leg must report its 52-empty start position");
     server.report();
     std::cout << "Replay ponder starts/stops=" << ponders << '/' << stops << '\n';
     std::cout << "PASS: Lv.10 paired replay completes with auto-passes, finished/null legs, move acknowledgements and session logging\n";
