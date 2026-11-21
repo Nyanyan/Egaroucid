@@ -96,6 +96,28 @@ static_assert(EGAROUCID_MO_NNUE_CLOSE_DELTA >= 0);
     #error "IS_GGS_3MIN requires IS_GGS_TOURNAMENT"
 #endif
 
+// NNUE build: the 16-pattern NNUE that reads its first-layer rows with the pattern evaluation's indices
+// ("shared" version, reports/20261119_3_nnue_patterns16.md; 1-minute round robin in
+// reports/20261120_1_nnue16_search_positions_training.md) is the default since 2026-11-21 (the user's decision).
+// Its weights are bin/resources/nnue.egnn and nnue_mpc.egnh, and its MPC error model is
+// nnue/nnue_mpc_dual_head_shared16.hpp and nnue/nnue_mpc_deep_head_shared16.hpp.
+// EGAROUCID_NNUE_PATTERNS12 restores the 12-pattern NNUE; its weights are in bin/resources/unused/nnue12_20261104/
+// (copy them to bin/resources/ to run that build).
+#if defined(EGAROUCID_NNUE) && !defined(EGAROUCID_NNUE_PATTERNS12)
+    #ifndef EGAROUCID_NNUE_PATTERNS16
+        #define EGAROUCID_NNUE_PATTERNS16
+    #endif
+    #ifndef EGAROUCID_NNUE_REUSE16
+        #define EGAROUCID_NNUE_REUSE16
+    #endif
+#endif
+#if defined(EGAROUCID_NNUE_PATTERNS12) && (defined(EGAROUCID_NNUE_PATTERNS16) || defined(EGAROUCID_NNUE_REUSE16))
+    #error "EGAROUCID_NNUE_PATTERNS12 and the 16-pattern NNUE are both defined"
+#endif
+#if defined(EGAROUCID_NNUE_PATTERNS16) && !defined(EGAROUCID_NNUE_MPC_DUAL_HEADER)
+    #define EGAROUCID_NNUE_MPC_DUAL_HEADER "nnue/nnue_mpc_dual_head_shared16.hpp"
+#endif
+
 // NNUE build: the MPC uncertainty u comes from the dual network (EGAROUCID_NNUE_MPC_DUAL below) unless
 // EGAROUCID_NNUE_MPC_SEPARATE (the separate uncertainty network) or one of the options without it is defined
 #if defined(EGAROUCID_NNUE) && !defined(EGAROUCID_NNUE_MPC_DUAL) && !defined(EGAROUCID_NNUE_MPC_SEPARATE) && \
@@ -132,7 +154,11 @@ static_assert(EGAROUCID_MO_NNUE_CLOSE_DELTA >= 0);
 // at MPC 74%: 0.78 times the time; 36-39 empties at 93% / 98%: 0.75 / 0.64 times; no measurable accuracy loss on 198
 // test boards). EGAROUCID_NNUE_NO_MPC_DEEP_HEADER restores the pattern margins at those depths.
 #if defined(EGAROUCID_NNUE_MPC_NET) && !defined(EGAROUCID_NNUE_NO_MPC_DEEP_HEADER) && !defined(EGAROUCID_NNUE_MPC_DEEP_HEADER)
-    #define EGAROUCID_NNUE_MPC_DEEP_HEADER "nnue/nnue_mpc_deep_head_mpcdeep2.hpp"
+    #ifdef EGAROUCID_NNUE_PATTERNS16
+        #define EGAROUCID_NNUE_MPC_DEEP_HEADER "nnue/nnue_mpc_deep_head_shared16.hpp"
+    #else
+        #define EGAROUCID_NNUE_MPC_DEEP_HEADER "nnue/nnue_mpc_deep_head_mpcdeep2.hpp"
+    #endif
 #endif
 #if defined(EGAROUCID_NNUE_MPC_NET) && !defined(EGAROUCID_NNUE_MPC_DUAL) && !defined(EGAROUCID_NNUE_MPC_UNCERTAINTY)
     #define EGAROUCID_NNUE_MPC_UNCERTAINTY
@@ -140,7 +166,13 @@ static_assert(EGAROUCID_MO_NNUE_CLOSE_DELTA >= 0);
 // NNUE builds keep their own incremental instance lanes, except when the pattern evaluation uses the NNUE patterns
 // (EGAROUCID_EVAL_NNUE_PATTERNS: the search features are the lanes). EGAROUCID_NNUE_SEPARATE_LANES keeps them anyway,
 // as a timing reference for the shared lanes (same values, same search tree)
-#if defined(EGAROUCID_NNUE) && (!defined(EGAROUCID_EVAL_NNUE_PATTERNS) || defined(EGAROUCID_NNUE_SEPARATE_LANES))
+#if defined(EGAROUCID_NNUE_REUSE16) && (!defined(EGAROUCID_NNUE) || !defined(EGAROUCID_NNUE_PATTERNS16))
+    #error "EGAROUCID_NNUE_REUSE16 requires the 16-pattern NNUE"
+#endif
+#if defined(EGAROUCID_NNUE_PATTERNS16) && defined(EGAROUCID_EVAL_NNUE_PATTERNS)
+    #error "The 16-pattern NNUE uses the production pattern layout"
+#endif
+#if defined(EGAROUCID_NNUE) && !defined(EGAROUCID_NNUE_REUSE16) && (!defined(EGAROUCID_EVAL_NNUE_PATTERNS) || defined(EGAROUCID_NNUE_SEPARATE_LANES))
     #define EGAROUCID_NNUE_OWN_LANES
 #endif
 

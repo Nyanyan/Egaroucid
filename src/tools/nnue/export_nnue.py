@@ -34,7 +34,7 @@ MODES = {"direct": 0, "residual": 1, "linear": 2}
 
 
 def quantize(model, mode, ft_int8=False):
-    rows = model.ft.weight.shape[0] if mode != "linear" else pat.N_ROWS  # 129 for the square input
+    rows = model.ft.weight.shape[0] if mode != "linear" else model.lin.num_embeddings // N_BUCKETS  # 129 for the square input
     W, H = (model.width, model.hidden) if mode != "linear" else (0, 0)
     q = {}
     sd = {k: v.detach().cpu().double().numpy() for k, v in model.state_dict().items()}
@@ -114,23 +114,27 @@ def main():
     ap.add_argument("--n-vectors", type=int, default=2000)
     ap.add_argument("--ft-int8", action="store_true", help="int8 first layer (residual only)")
     ap.add_argument("--p-suffix", default=".p.f32", help="suffix of the P files (as train_nnue.py --p-suffix)")
+    ap.add_argument("--patterns16", action="store_true", help="require a 16-pattern checkpoint")
     args = ap.parse_args()
     import train_nnue
     train_nnue.P_SUFFIX = args.p_suffix
     run = Path(args.run)
     targs = json.loads((run / "args.json").read_text(encoding="utf-8"))
+    patterns16 = targs.get("patterns16", False)
+    if args.patterns16 and not patterns16:
+        ap.error("checkpoint uses 12 patterns")
     mode = targs["mode"]
     model = make_net(targs)
     model.load_state_dict(torch.load(run / args.model, map_location="cpu"))
     model.eval()
     if targs.get("fold"):
         # copy the canonical rows back to every row they stand for
-        fold = torch.tensor(pat.fold_rows(), dtype=torch.long)
+        fold = torch.tensor(pat.fold_rows(patterns16), dtype=torch.long)
         with torch.no_grad():
             if mode != "linear":
                 model.ft.weight.copy_(model.ft.weight[fold])
             if mode != "residual":
-                lw = model.lin.weight.view(N_BUCKETS, pat.N_ROWS)
+                lw = model.lin.weight.view(N_BUCKETS, len(fold))
                 model.lin.weight.copy_(lw[:, fold].reshape(-1, 1))
     assert not args.ft_int8 or mode == "residual"
     q = quantize(model, mode, args.ft_int8)
@@ -142,20 +146,27 @@ def main():
     sel = np.sort(rng.permutation(len(va_a))[: args.n_check])
     val = to_tensors(va_a, va_p, sel)
     # exported pattern rows are unfolded; the square input has its own rows
-    feat = SquareFeatures(torch.device("cpu")) if targs.get("input") == "squares" else Features(torch.device("cpu"))
-    st = feat.states(val["p"], val["o"])
-    idx = feat.indices(st)
-    bucket = bucket_of(val["e"].long())
-    n_player = (st == 1).sum(1)
+    feat = SquareFeatures(torch.device("cpu")) if targs.get("input") == "squares" else Features(torch.device("cpu"), patterns16=patterns16)
     P = val["P"]
-    with torch.no_grad():
-        out_f = []
-        for i in range(0, len(sel), 65536):
-            o, _ = model(idx[i:i + 65536], bucket[i:i + 65536], n_player[i:i + 65536], P[i:i + 65536])
-            out_f.append(o)
-        out_f = torch.cat(out_f).numpy()
     p_raw = np.round(P.numpy() * 32).astype(np.int64)
-    score_q, total_q, overflow = q_forward(q, mode, idx.numpy(), bucket.numpy(), n_player.numpy(), p_raw)
+    outputs, scores, totals, vectors = [], [], [], []
+    overflow = 0
+    with torch.no_grad():
+        for i in range(0, len(sel), 1024):
+            sl = slice(i, i + 1024)
+            st = feat.states(val["p"][sl], val["o"][sl])
+            idx = feat.indices(st)
+            bucket = bucket_of(val["e"][sl].long())
+            n_player = (st == 1).sum(1)
+            pred, _ = model(idx, bucket, n_player, P[sl])
+            outputs.append(pred.numpy())
+            score, total, over = q_forward(q, mode, idx.numpy(), bucket.numpy(), n_player.numpy(), p_raw[sl])
+            scores.append(score)
+            totals.append(total)
+            overflow += over
+            if i < args.n_vectors:
+                vectors.extend(idx[:args.n_vectors-i].tolist())
+    out_f, score_q, total_q = map(np.concatenate, (outputs, scores, totals))
     y = val["s"].numpy().astype(np.float64)
     e = val["e"].numpy()
     rep = {"mode": mode, "overflow_positions": overflow, "n": int(len(sel))}
@@ -172,7 +183,7 @@ def main():
         for i in range(nv):
             pv = int(val["p"][i]) & ((1 << 64) - 1)
             ov = int(val["o"][i]) & ((1 << 64) - 1)
-            f.write(f"{pv:016x} {ov:016x} {int(p_raw[i])} {int(total_q[i])} {int(score_q[i])} " + " ".join(str(int(v)) for v in idx[i].tolist()) + "\n")
+            f.write(f"{pv:016x} {ov:016x} {int(p_raw[i])} {int(total_q[i])} {int(score_q[i])} " + " ".join(str(int(v)) for v in vectors[i]) + "\n")
 
 
 if __name__ == "__main__":

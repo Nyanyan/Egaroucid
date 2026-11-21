@@ -44,17 +44,19 @@ def bucket_of(empties):
 class Features:
     """Bitboards -> 64 instance row indices, on the GPU."""
 
-    def __init__(self, device, fold=False):
-        n_inst = len(pat.INSTANCES)
-        self.fold = torch.tensor(pat.fold_rows(), dtype=torch.long, device=device) if fold else None
-        cells = torch.full((n_inst, 9), 64, dtype=torch.long)
-        pow3 = torch.zeros((n_inst, 9), dtype=torch.long)
+    def __init__(self, device, fold=False, patterns16=False):
+        patterns, instances, _ = pat.layout(patterns16)
+        n_inst = len(instances)
+        digits = max(p["size"] for p in patterns)
+        self.fold = torch.tensor(pat.fold_rows(patterns16), dtype=torch.long, device=device) if fold else None
+        cells = torch.full((n_inst, digits), 64, dtype=torch.long)
+        pow3 = torch.zeros((n_inst, digits), dtype=torch.long)
         offs = torch.zeros(n_inst, dtype=torch.long)
-        for i, inst in enumerate(pat.INSTANCES):
+        for i, inst in enumerate(instances):
             for k, (x, y) in enumerate(inst["cells"]):
                 cells[i, k] = 8 * y + x
                 pow3[i, k] = 3 ** k
-            offs[i] = pat.PATTERNS[inst["pattern"]]["offset"]
+            offs[i] = patterns[inst["pattern"]]["offset"]
         self.cells = cells.to(device).view(-1)
         self.pow3 = pow3.to(device)
         self.offs = offs.to(device)
@@ -76,7 +78,7 @@ class Features:
 
     def indices(self, st):
         ext = torch.cat([st, torch.zeros((st.shape[0], 1), dtype=st.dtype, device=st.device)], 1)
-        g = ext[:, self.cells].view(st.shape[0], -1, 9)
+        g = ext[:, self.cells].view(st.shape[0], *self.pow3.shape)
         idx = (g * self.pow3).sum(-1) + self.offs
         return self.fold[idx] if self.fold is not None else idx
 
@@ -146,7 +148,7 @@ def make_features(device, targs):
         return SquareFeatures(device)
     if kind == "squares_mobility":
         return SquareMobilityFeatures(device)
-    return Features(device, bool(targs.get("fold")))
+    return Features(device, bool(targs.get("fold")), targs.get("patterns16", False))
 
 
 def make_net(targs):
@@ -156,7 +158,7 @@ def make_net(targs):
     if kind in ("squares", "squares_mobility"):
         rows = SquareFeatures.N_ROWS if kind == "squares" else SquareMobilityFeatures.N_ROWS
         return Net(targs["width"], targs["hidden"], targs["mode"], bool(targs.get("bucket_bias")), n_rows=rows, padding_idx=128, u_out=u_out)
-    return Net(targs["width"], targs["hidden"], targs["mode"], bool(targs.get("bucket_bias")), u_out=u_out)
+    return Net(targs["width"], targs["hidden"], targs["mode"], bool(targs.get("bucket_bias")), n_rows=pat.layout(targs.get("patterns16", False))[2], u_out=u_out)
 
 
 class Net(nn.Module):
@@ -189,7 +191,7 @@ class Net(nn.Module):
             nn.init.zeros_(self.num.weight)
 
     def linear(self, idx, bucket, n_player):
-        rows = pat.N_ROWS
+        rows = self.lin.num_embeddings // N_BUCKETS
         return self.lin(idx + (bucket * rows).view(-1, 1)).sum((1, 2)) + self.num(bucket * 65 + n_player).view(-1)
 
     def correction(self, idx, bucket):
@@ -322,6 +324,8 @@ class EmptiesStream:
             e = int(f.stem[1:])
             a = np.memmap(f, dtype=REC, mode="r")
             pv = np.memmap(str(f.with_suffix("")) + P_SUFFIX, dtype=np.float32, mode="r")
+            if len(pv) != len(a):
+                raise ValueError(f"Pattern value count differs for {f}")
             if len(a):
                 self.files[e] = (a, pv)
                 self.off[e] = 0
@@ -444,7 +448,13 @@ def main():
     ap.add_argument("--stream-by-empties", default="", help="dir of per-empties shuffled files (split_by_empties.py)")
     ap.add_argument("--stream-chunk", type=int, default=1000000, help="records per GPU chunk of each empties file")
     ap.add_argument("--p-suffix", default=".p.f32", help="suffix of the P files (pattern_eval_values.py writes others)")
+    ap.add_argument("--patterns16", action="store_true", help="use the 16 production evaluation patterns")
+    ap.add_argument("--stream-records", type=int, help="verified transcript count when train_tr.bin is omitted")
     args = ap.parse_args()
+    if args.patterns16 and args.input != "patterns":
+        ap.error("--patterns16 requires pattern input")
+    if args.stream_records is not None and (not args.stream_by_empties or args.stream_records <= 0):
+        ap.error("--stream-records needs --stream-by-empties and a positive count")
     global P_SUFFIX
     P_SUFFIX = args.p_suffix
     torch.manual_seed(args.seed)
@@ -457,7 +467,8 @@ def main():
     t0 = time.time()
     if args.stream_by_empties:
         # the transcripts come from the per-empties files: only the record count of train_tr is used
-        tr_a, tr_p = np.memmap(Path(args.data) / "train_tr.bin", dtype=REC, mode="r"), None
+        tr_a = None if args.stream_records is not None else np.memmap(Path(args.data) / "train_tr.bin", dtype=REC, mode="r")
+        tr_p = None
     else:
         tr_a, tr_p = load_split(args.data, "train_tr")
     bd_a, bd_p = load_split(args.data, "train_boards")
@@ -471,7 +482,8 @@ def main():
     val_bd = to_tensors(bd_a, bd_p, ids[hold])
     vsel = np.sort(np.random.default_rng(args.val_seed).permutation(len(va_a))[: args.val_size])
     val_tr = to_tensors(va_a, va_p, vsel)
-    n_tr, n_bd = len(tr_a), train_bd["s"].shape[0]
+    n_tr = args.stream_records if args.stream_records is not None else len(tr_a)
+    n_bd = train_bd["s"].shape[0]
     frac_bd = args.boards_weight * n_bd / (n_tr + args.boards_weight * n_bd)
     # targets: the final result; labeled positions (a separate source) blend in a search value
     if not stream:
@@ -493,6 +505,8 @@ def main():
     buf = None
     if args.stream_by_empties:
         buf = EmptiesStream(args.stream_by_empties, ref_p, args.stream_chunk, device)
+        if args.stream_records is not None and buf.n != n_tr:
+            raise ValueError(f"Transcript count {n_tr} differs from per-empties total {buf.n}")
         buf.fields = buf.buf[next(iter(buf.buf))]
         print(f"empties streams {len(buf.files)} files, {buf.n} records", flush=True)
     elif stream:

@@ -38,8 +38,17 @@ int main(int argc, char **argv) {
         ss >> ph >> oh >> v.raw >> v.total >> v.score;
         v.p = std::stoull(ph, nullptr, 16);
         v.o = std::stoull(oh, nullptr, 16);
-        for (int i = 0; i < NNUE_N_INSTANCES; ++i) ss >> v.idx[i];
+        for (int &index : v.idx) {
+            if (!(ss >> index) || index < 0 || index >= NNUE_N_ROWS) {
+                std::cerr << "invalid row in vector " << vecs.size() << std::endl;
+                return 1;
+            }
+        }
         vecs.push_back(v);
+    }
+    if (vecs.empty()) {
+        std::cerr << "no test vectors in " << argv[2] << std::endl;
+        return 1;
     }
     int bad_idx = 0, bad_total = 0, bad_scalar = 0, bad_score = 0;
     for (const Vec &v : vecs) {
@@ -104,5 +113,5 @@ int main(int argc, char **argv) {
         });
     }
 #endif
-    return (bad_idx || bad_total) ? 1 : 0;
+    return (bad_idx || bad_total || bad_scalar || bad_score) ? 1 : 0;
 }

@@ -363,6 +363,81 @@ inline bool eval_use_ternary_complement() {
 #endif
 }
 
+#ifdef EGAROUCID_NNUE_REUSE16
+// A feature lane already contains the native row. Its constant also cancels
+// the offset embedded in the first two vectors by pre_calculate_eval_constant.
+inline __m256i eval_lane_offset_nnue_simd[N_EVAL_VECTORS * 2];
+
+inline bool reorder_nnue_feature_rows() {
+    struct RowTable { int8_t *data; int width; };
+    std::vector<RowTable> tables;
+    auto add_network = [&](nnue::Weights &w) {
+        if (!w.ft8) {
+            std::cerr << "[ERROR] [FATAL] shared NNUE rows require an int8 residual network" << std::endl;
+            return false;
+        }
+        tables.push_back({w.ft8, w.W});
+        return true;
+    };
+    if (!add_network(nnue::weights)) return false;
+#ifdef EGAROUCID_NNUE_MPC_UNCERTAINTY
+    if (!add_network(nnue::uncertainty_weights)) return false;
+#endif
+#ifdef EGAROUCID_NNUE_MPC_DUAL
+    if (nnue::uhead.n_private)
+        tables.push_back({nnue::uhead.private_rows, nnue::uhead.n_private});
+#endif
+    const int digits[3] = {1, eval_use_ternary_complement() ? 0 : 2, eval_use_ternary_complement() ? 2 : 0};
+    alignas(32) int offsets[NNUE_N_INSTANCES];
+    for (int p = 0; p < N_PATTERNS; ++p) {
+        const int size = pow3[nnue_patterns[p].size];
+        const int start = nnue_patterns[p].offset;
+        std::vector<uint16_t> source(size);
+        for (int j = 0; j < 4; ++j) {
+            const int i = 4 * p + j;
+            const auto &layout = feature_to_coord[i];
+            int places[10];
+            for (int k = 0; k < layout.n_cells; ++k) {
+                places[k] = nnue::square_table[layout.cells[layout.n_cells - 1 - k]].u[i];
+                if (!places[k]) {
+                    std::cerr << "[ERROR] [FATAL] NNUE pattern square mismatch at placement " << i << std::endl;
+                    return false;
+                }
+            }
+            // set_epi16 stores the 16 production placements in reverse order.
+            offsets[i ^ 15] = start - (i < 16 * N_EVAL_VECTORS_SIMPLE ? pattern_starts[p] : 0);
+            for (int row = 0; row < size; ++row) {
+                int old = 0, x = row;
+                for (int k = 0; k < layout.n_cells; ++k, x /= 3) old += digits[x % 3] * places[k];
+                if (j == 0) source[row] = static_cast<uint16_t>(old);
+                // Some placements reflect the base shape. Only shared (folded)
+                // rows with identical trained bytes can occupy the same slot.
+                if (old != source[row]) {
+                    for (const auto &t : tables) {
+                        const auto *base = t.data + size_t(start) * t.width;
+                        if (std::memcmp(base + size_t(old) * t.width, base + size_t(source[row]) * t.width, t.width)) {
+                            std::cerr << "[ERROR] [FATAL] asymmetric NNUE weights at pattern " << p << " row " << row << std::endl;
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+        for (const auto &t : tables) {
+            auto *base = t.data + size_t(start) * t.width;
+            std::vector<int8_t> old(base, base + size_t(size) * t.width);
+            for (int row = 0; row < size; ++row)
+                std::memcpy(base + size_t(row) * t.width, old.data() + size_t(source[row]) * t.width, t.width);
+        }
+    }
+    for (int k = 0; k < N_EVAL_VECTORS * 2; ++k)
+        eval_lane_offset_nnue_simd[k] = _mm256_load_si256((const __m256i *)&offsets[8*k]);
+    return true;
+}
+
+inline void nnue_rows_from_board(uint64_t player, uint64_t opponent, int *rows);
+#endif
+
 // Serialized ordinary patterns use player=0, opponent=1, empty=2. SIMD
 // complements use player=0, opponent=2, empty=1. Permute on every load so
 // reinitialization and separately loaded move-ordering tables remain valid.
@@ -868,6 +943,10 @@ inline bool evaluate_init(const char* file, const char* mo_end_nws_file, bool sh
         return false;
     }
 #endif
+#ifdef EGAROUCID_NNUE_REUSE16
+    if (!reorder_nnue_feature_rows()) return false;
+    nnue::board_indices = nnue_rows_from_board;
+#endif
 #endif
     if (!initialize_auto_move_ordering_models(file, show_log)) return false;
     if (show_log) {
@@ -994,12 +1073,22 @@ inline int calc_pattern_move_ordering_end(Eval_features *features) {
 
 inline void calc_eval_features(Board *board, Eval_search *eval);
 
-#if defined(EGAROUCID_NNUE) && defined(EGAROUCID_EVAL_NNUE_PATTERNS)
+#if defined(EGAROUCID_NNUE) && (defined(EGAROUCID_EVAL_NNUE_PATTERNS) || defined(EGAROUCID_NNUE_REUSE16))
 // NNUE rows of the position: the feature lanes plus their patterns' row offsets
 inline void nnue_rows_of_features(const Eval_features *features, int idx[NNUE_N_INSTANCES]) {
     for (int k = 0; k < N_EVAL_VECTORS * 2; ++k) {
-        _mm256_store_si256((__m256i*)&idx[8 * k], _mm256_add_epi32(_mm256_cvtepu16_epi32(features->f128[k]), eval_lane_offset_nnue_simd[k]));
+        _mm256_storeu_si256((__m256i*)&idx[8 * k], _mm256_add_epi32(_mm256_cvtepu16_epi32(features->f128[k]), eval_lane_offset_nnue_simd[k]));
     }
+}
+#endif
+#ifdef EGAROUCID_NNUE_REUSE16
+inline void nnue_rows_from_board(uint64_t player, uint64_t opponent, int *rows) {
+    Board b;
+    b.player = player;
+    b.opponent = opponent;
+    Eval_search eval;
+    calc_eval_features(&b, &eval);
+    nnue_rows_of_features(&eval.features[eval.feature_idx], rows);
 }
 #endif
 #ifdef EGAROUCID_NNUE_OWN_LANES
@@ -1049,7 +1138,13 @@ inline int mid_evaluate(Board *board) {
     res += eval_fm_calc(phase_idx, &eval.features[eval.feature_idx]);
 #endif
 #if defined(EGAROUCID_NNUE) && EGAROUCID_NNUE_SCOPE >= 2
+#ifdef EGAROUCID_NNUE_REUSE16
+    alignas(32) int idx[NNUE_N_INSTANCES];
+    nnue_rows_of_features(&eval.features[eval.feature_idx], idx);
+    return nnue::score_of_total<1>(nnue::evaluate_total_idx(idx, board->player, HW2 - board->n_discs(), res));
+#else
     return nnue::evaluate(board->player, board->opponent, HW2 - board->n_discs(), res);
+#endif
 #endif
     res += res >= 0 ? STEP_2 : -STEP_2;
     res /= STEP;
@@ -1073,7 +1168,13 @@ inline int mid_evaluate_diff(Search *search) {
     res += eval_fm_calc(phase_idx, &search->eval.features[search->eval.feature_idx]);
 #endif
 #if defined(EGAROUCID_NNUE) && EGAROUCID_NNUE_SCOPE >= 2
+#ifdef EGAROUCID_NNUE_REUSE16
+    alignas(32) int idx[NNUE_N_INSTANCES];
+    nnue_rows_of_features(&search->eval.features[search->eval.feature_idx], idx);
+    return nnue::score_of_total<Scale>(nnue::evaluate_total_idx(idx, search->board.player, HW2 - search->n_discs, res));
+#else
     return nnue::evaluate<Scale>(search->board.player, search->board.opponent, HW2 - search->n_discs, res);
+#endif
 #endif
     res += res >= 0 ? (STEP / Scale / 2) : -(STEP / Scale / 2);
     res /= (STEP / Scale);
@@ -1109,14 +1210,25 @@ struct Nnue_call_sample {
 };
 static_assert(sizeof(Nnue_call_sample) == 24);
 inline std::atomic<int> nnue_call_sample_root_empties{0};
+#ifdef EGAROUCID_NNUE_CALL_SAMPLE_ROOT_ID
+// Upper 32 bits identify the solve input. Low 8 bits hold its root empties.
+inline std::atomic<uint64_t> nnue_call_sample_root_tag{0};
+#endif
 inline void nnue_call_sample(const Search *search, int raw, int value, int kind) {
     PV_DIAGNOSTIC_READ_ONLY();
     thread_local uint64_t count = 0;
     if (++count % EGAROUCID_NNUE_CALL_SAMPLE != 0) return;
     static std::mutex mtx;
     static FILE *file = nullptr;
+    #ifdef EGAROUCID_NNUE_CALL_SAMPLE_ROOT_ID
+        const uint64_t root_tag = nnue_call_sample_root_tag.load(std::memory_order_relaxed);
+        const uint32_t root_id = static_cast<uint32_t>(root_tag >> 32);
+        const uint8_t root_empties = static_cast<uint8_t>(root_tag);
+    #else
+        const uint8_t root_empties = static_cast<uint8_t>(nnue_call_sample_root_empties.load(std::memory_order_relaxed));
+    #endif
     const Nnue_call_sample s{search->board.player, search->board.opponent, raw, (int16_t)value,
-                             (uint8_t)nnue_call_sample_root_empties.load(std::memory_order_relaxed), (uint8_t)kind};
+                             root_empties, (uint8_t)kind};
     std::lock_guard lock(mtx);
     if (!file) {
         if (nnue::weights.mode != nnue::MODE_RESIDUAL || nnue::weights.input_squares) {
@@ -1129,7 +1241,11 @@ inline void nnue_call_sample(const Search *search, int raw, int value, int kind)
             std::exit(1);
         }
     }
-    if (std::fwrite(&s, sizeof(s), 1, file) != 1) {
+    if (std::fwrite(&s, sizeof(s), 1, file) != 1
+        #ifdef EGAROUCID_NNUE_CALL_SAMPLE_ROOT_ID
+            || std::fwrite(&root_id, sizeof(root_id), 1, file) != 1
+        #endif
+    ) {
         std::cerr << "[FATAL] EGAROUCID_NNUE_CALL_SAMPLE_FILE write failed" << std::endl;
         std::exit(1);
     }
@@ -1371,7 +1487,7 @@ inline void calc_eval_features(Board *board, Eval_search *eval) {
     eval->features[0].f256[2] = f2;
     eval->features[0].f256[3] = f3;
     eval->feature_idx = 0;
-#ifdef EGAROUCID_NNUE
+#ifdef EGAROUCID_NNUE_OWN_LANES
     nnue::lanes_init(board->player, board->opponent, &eval->nnue_lanes[0], &eval->nnue_occ[0]);
     eval->nnue_pass_parity = 0;
     eval->nnue_valid[0] = 1;

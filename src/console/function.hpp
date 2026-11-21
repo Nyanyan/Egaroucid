@@ -87,6 +87,22 @@ void solve_problems(std::vector<std::string> arg, Options *options, State *state
         pv_features_begin();
     #endif
     while (std::getline(ifs, line)) {
+        #if defined(EGAROUCID_NNUE_CALL_SAMPLE) && defined(EGAROUCID_NNUE_CALL_SAMPLE_ROOT_ID)
+            std::istringstream input(line);
+            uint32_t root_id;
+            uint64_t budget_ms;
+            std::string cells, side, extra;
+            if (!(input >> root_id >> budget_ms >> cells >> side) || input >> extra ||
+                root_id == 0 || budget_ms == 0 || cells.size() != 64 ||
+                cells.find_first_not_of("-XO") != std::string::npos || (side != "X" && side != "O")) {
+                std::cerr << "[FATAL] invalid tagged sampling root" << std::endl;
+                std::exit(1);
+            }
+            nnue_call_sample_root_tag.store((uint64_t(root_id) << 32) | std::count(cells.begin(), cells.end(), '-'),
+                                            std::memory_order_relaxed);
+            options->fixed_move_time_msec = budget_ms;
+            line = cells + " " + side;
+        #endif
         transposition_table.init();
         setboard(&board, options, state, line);
         #if USE_THREAD_MONITOR

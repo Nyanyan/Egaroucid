@@ -37,7 +37,11 @@
 #if USE_SIMD
 #include <immintrin.h>
 #endif
+#ifdef EGAROUCID_NNUE_PATTERNS16
+#include "nnue_patterns16.hpp"
+#else
 #include "nnue_patterns.hpp"
+#endif
 #include "../large_pages.hpp"
 
 #if !USE_SIMD
@@ -83,7 +87,12 @@ struct Weights {
 };
 inline Weights weights;
 inline Weights uncertainty_weights;  // optional second network (per-position uncertainty for MPC)
-inline uint16_t bits_to_ternary[512];
+#ifdef EGAROUCID_NNUE_PATTERNS16
+constexpr int MAX_PATTERN_BITS = 10;
+#else
+constexpr int MAX_PATTERN_BITS = 9;
+#endif
+inline uint16_t bits_to_ternary[1 << MAX_PATTERN_BITS];
 
 #ifdef EGAROUCID_LARGE_PAGES_EVAL
 inline void *aligned_alloc64(size_t bytes) {
@@ -112,9 +121,9 @@ inline void init_incremental();
 #endif
 
 inline bool init_weights(Weights &w, const std::string &file, bool show_log) {
-    for (int b = 0; b < 512; ++b) {
+    for (int b = 0; b < (1 << MAX_PATTERN_BITS); ++b) {
         int t = 0, p = 1;
-        for (int k = 0; k < 9; ++k, p *= 3) if ((b >> k) & 1) t += p;
+        for (int k = 0; k < MAX_PATTERN_BITS; ++k, p *= 3) if ((b >> k) & 1) t += p;
         bits_to_ternary[b] = (uint16_t)t;
     }
     std::ifstream ifs(file, std::ios::binary);
@@ -148,6 +157,12 @@ inline bool init_weights(Weights &w, const std::string &file, bool show_log) {
         : ((w.mode == MODE_DIRECT || w.mode == MODE_RESIDUAL) && w.W > 0 && w.W % 32 == 0 && w.W <= MAX_W && w.H == H_FIXED &&
            (!int8_ft || (w.mode == MODE_RESIDUAL && w.ft_shift >= 0 && w.ft_shift <= 3)));
     const bool squares = head[2] == SQUARE_ROWS && w.mode == MODE_RESIDUAL;
+#ifdef EGAROUCID_NNUE_PATTERNS16
+    if (head[2] != NNUE_N_ROWS) {
+        std::cerr << "[ERROR] [FATAL] 16-pattern NNUE requires " << NNUE_N_ROWS << " rows: " << file << std::endl;
+        return false;
+    }
+#endif
     if ((head[2] != NNUE_N_ROWS && !squares) || head[3] != NNUE_N_INSTANCES || head[6] != N_BUCKETS || !shape_ok) {
         std::cerr << "[ERROR] [FATAL] NNUE weight file does not match this build: " << file << std::endl;
         return false;
@@ -218,7 +233,15 @@ inline bool init_weights(Weights &w, const std::string &file, bool show_log) {
     return true;
 }
 
+#ifdef EGAROUCID_NNUE_REUSE16
+// Standalone checkers load file-order weights. evaluate_init installs the
+// production board encoder only after all row tables have been reordered.
+inline void (*board_indices)(uint64_t, uint64_t, int *) = nullptr;
+#endif
 inline bool init(const std::string &file, bool show_log) {
+#ifdef EGAROUCID_NNUE_REUSE16
+    board_indices = nullptr;
+#endif
     return init_weights(weights, file, show_log);
 }
 
@@ -288,6 +311,9 @@ inline uint64_t pext64(uint64_t x, uint64_t mask) {
 }
 
 inline void compute_indices(uint64_t player, uint64_t opponent, int idx[NNUE_N_INSTANCES]) {
+#ifdef EGAROUCID_NNUE_REUSE16
+    if (board_indices) return board_indices(player, opponent, idx);
+#endif
     uint64_t tp[8], to[8];
     symmetries(player, tp);
     symmetries(opponent, to);

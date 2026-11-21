@@ -47,12 +47,12 @@ def main():
     train_nnue.P_SUFFIX = args.p_suffix
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     hargs = json.loads((Path(args.run) / "args.json").read_text(encoding="utf-8"))
-    it = IntTrunk(args.main_file, device)
+    it = IntTrunk(args.main_file, device, hargs.get("patterns16", False))
 
     class Dims:
         width, hidden = it.W, it.H
     n_private = hargs.get("private", 0)
-    head = UHead(N_IN[hargs["inputs"]](Dims), hargs["hidden"], n_private).to(device)
+    head = UHead(N_IN[hargs["inputs"]](Dims), hargs["hidden"], n_private, hargs.get("patterns16", False)).to(device)
     head.load_state_dict(torch.load(Path(args.run) / "best.pt", map_location=device))
     head.eval()
     n_in, hidden = head.n_in + n_private, head.hidden

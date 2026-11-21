@@ -63,12 +63,12 @@ def trunk(model, idx, bucket):
 class IntTrunk:
     """the engine's integer first layer and hidden layer (src/engine/nnue/nnue_eval.hpp) from a version-2 (int8) .egnn file"""
 
-    def __init__(self, path, device):
+    def __init__(self, path, device, patterns16=False):
         raw = Path(path).read_bytes()
         assert raw[:8] == b"EGNNUE01"
         head = np.frombuffer(raw[8:40], np.int32)
         version, mode, rows, inst, W, H, buckets, shift = (int(v) for v in head)
-        assert version == 2 and mode == 1 and rows == pat.N_ROWS and inst == len(pat.INSTANCES) and buckets == N_BUCKETS
+        assert version == 2 and mode == 1 and rows == pat.layout(patterns16)[2] and inst == len(pat.INSTANCES) and buckets == N_BUCKETS
         off = 40
         def take(dtype, count):
             nonlocal off
@@ -83,7 +83,7 @@ class IntTrunk:
         self.l1_b = t(take(np.int32, N_BUCKETS * H), (N_BUCKETS, H))
         self.out_w = t(take(np.int16, N_BUCKETS * H), (N_BUCKETS, H))
         self.out_b = t(take(np.int32, N_BUCKETS), (N_BUCKETS,))
-        self.feat = Features(device, False)  # exported rows are unfolded
+        self.feat = Features(device, False, patterns16)  # exported rows are unfolded
 
     def __call__(self, idx_raw, bucket):
         """(oacc in 1/8192 discs, x, z, a) with x, z, a scaled to [0, 1] like the float trunk"""
@@ -100,14 +100,14 @@ class IntTrunk:
 
 
 class UHead(nn.Module):
-    def __init__(self, n_in, hidden, private=0):
+    def __init__(self, n_in, hidden, private=0, patterns16=False):
         super().__init__()
         self.n_in, self.hidden, self.n_private = n_in, hidden, private
         if private:
-            self.private = nn.Embedding(pat.N_ROWS, private)
+            self.private = nn.Embedding(pat.layout(patterns16)[2], private)
             nn.init.uniform_(self.private.weight, -0.02, 0.02)
             self.private_bias = nn.Parameter(torch.full((private,), 0.25))
-            self.register_buffer("fold", torch.tensor(pat.fold_rows(), dtype=torch.long))
+            self.register_buffer("fold", torch.tensor(pat.fold_rows(patterns16), dtype=torch.long))
         # hidden 0: one linear output per bucket on the inputs (with inputs z: the last-layer split of a dual network)
         self.l1 = nn.Linear(n_in + private, hidden * N_BUCKETS) if hidden else None
         self.out = nn.Linear(hidden or (n_in + private), N_BUCKETS)
@@ -145,13 +145,13 @@ def head_inputs(t, inputs):
 def load_uhead(run, device):
     """(trunk function (idx, bucket) -> trunk tuple, features for idx, head, inputs) of a run of this script"""
     args = json.loads((Path(run) / "args.json").read_text(encoding="utf-8"))
-    main_model, feat, _ = load_run(args["main"], device, args.get("main_model", "best.pt"))
+    main_model, feat, main_args = load_run(args["main"], device, args.get("main_model", "best.pt"))
     if args.get("int_trunk"):
-        it = IntTrunk(args["int_trunk"], device)
+        it = IntTrunk(args["int_trunk"], device, main_args.get("patterns16", False))
         trunk_fn, feat = (lambda idx, bucket: it(idx, bucket)[1]), it.feat
     else:
         trunk_fn = lambda idx, bucket: trunk(main_model, idx, bucket)
-    head = UHead(N_IN[args["inputs"]](main_model), args["hidden"], args.get("private", 0)).to(device)
+    head = UHead(N_IN[args["inputs"]](main_model), args["hidden"], args.get("private", 0), main_args.get("patterns16", False)).to(device)
     head.load_state_dict(torch.load(Path(run) / "best.pt", map_location=device))
     head.eval()
     for p in head.parameters():
@@ -187,9 +187,10 @@ def main():
     device = torch.device("cuda")
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
+    main_model, feat, main_args = load_run(args.main, device, args.main_model)
+    args.patterns16 = main_args.get("patterns16", False)
     (out / "args.json").write_text(json.dumps(vars(args), indent=1), encoding="utf-8")
-    main_model, feat, _ = load_run(args.main, device, args.main_model)
-    int_trunk = IntTrunk(args.int_trunk, device) if args.int_trunk else None
+    int_trunk = IntTrunk(args.int_trunk, device, args.patterns16) if args.int_trunk else None
     tr_a, tr_p = load_split(args.data, "train_tr")
     va_a, va_p = load_split(args.data, "val_tr")
     # a random sample of 1M-record blocks keeps the load sequential
@@ -214,7 +215,7 @@ def main():
         ref = np.bincount(np.asarray(np.memmap(args.empties_ref, dtype=REC, mode="r")["e"]), minlength=61).astype(np.float64)
         ref[cnt == 0] = 0
         ref_p = torch.from_numpy(ref / ref.sum())
-    head = UHead(N_IN[args.inputs](main_model), args.hidden, args.private).to(device)
+    head = UHead(N_IN[args.inputs](main_model), args.hidden, args.private, args.patterns16).to(device)
     opt = torch.optim.Adam(head.parameters(), lr=args.lr)
 
     def residual_and_u(b):

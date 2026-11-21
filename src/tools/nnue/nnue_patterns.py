@@ -15,9 +15,6 @@ Usage: python src/tools/nnue/nnue_patterns.py --header src/engine/nnue/nnue_patt
 import argparse
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[3]
-
-
 def cell(name):
     return (ord(name[0]) - ord("a"), int(name[1]) - 1)
 
@@ -71,17 +68,43 @@ def sym_inverse(s):
     raise AssertionError(s)
 
 
-def build():
+# The four placements of each production pattern, in feature_to_coord lane order.
+PRODUCTION_PATTERNS = [
+    ('hv2', 'a2 b2 c2 d2 e2 f2 g2 h2', [0, 4, 2, 5]),
+    ('d6 + 2C + X', 'b1 c1 d2 e3 g2 f4 g5 h6 h7', [0, 2, 3, 1]),
+    ('hv3', 'a3 b3 c3 d3 e3 f3 g3 h3', [0, 4, 2, 5]),
+    ('d7 + 2 corner', 'a1 b1 c2 d3 e4 f5 g6 h7 h8', [0, 2, 3, 1]),
+    ('hv4', 'a4 b4 c4 d4 e4 f4 g4 h4', [0, 4, 2, 5]),
+    ('corner9', 'a1 b1 c1 a2 b2 c2 a3 b3 c3', [0, 1, 2, 3]),
+    ('d5 + 2X', 'b2 d1 e2 f3 g4 h5 g7', [0, 2, 3, 1]),
+    ('d8 + 2C', 'a1 b2 c3 d4 e5 f6 g7 h8 a2 b1', [0, 3, 1, 2]),
+    ('edge + 2x', 'b2 a1 b1 c1 d1 e1 f1 g1 h1 g2', [0, 4, 2, 5]),
+    ('triangle', 'a1 b1 c1 d1 a2 b2 c2 a3 b3 a4', [0, 1, 2, 3]),
+    ('corner + block', 'a1 c1 d1 e1 f1 h1 c2 d2 e2 f2', [0, 4, 2, 5]),
+    ('cross', 'a1 b2 c3 d4 b1 c2 d3 a2 b3 c4', [0, 1, 2, 3]),
+    ('edge + y', 'c2 a1 b1 c1 d1 e1 f1 g1 h1 f2', [0, 4, 2, 5]),
+    ('narrow triangle', 'a1 b1 c1 d1 e1 a2 b2 a3 a4 a5', [0, 1, 2, 3]),
+    ('fish', 'a1 b1 a2 b2 c2 d2 b3 c3 b4 d4', [0, 1, 2, 3]),
+    ('anvil', 'c6 d6 d7 d8 c8 f8 e8 e7 e6 f6', [0, 5, 2, 4]),
+]
+
+
+def build(patterns16=False):
     patterns = []
     instances = []
     offset = 0
-    for pid, (name, cs) in enumerate(BASE_PATTERNS):
-        assert len(set(cs)) == len(cs) <= 9, name
+    # PEXT extracts a base mask in ascending bit order in both builds.
+    shapes = [(name, cs, range(8)) for name, cs in BASE_PATTERNS]
+    if patterns16:
+        shapes = [(name, cells(*coords.split()), syms) for name, coords, syms in PRODUCTION_PATTERNS]
+    for pid, (name, cs, syms) in enumerate(shapes):
+        assert len(set(cs)) == len(cs) <= (10 if patterns16 else 9), name
         base = sorted(cs, key=bit)
         mask = sum(1 << bit(c) for c in base)
         patterns.append({"name": name, "cells": base, "mask": mask, "size": len(base), "offset": offset})
         seen = set()
-        for s, f in enumerate(SYMMETRIES):
+        for s in syms:
+            f = SYMMETRIES[s]
             img = [f(*c) for c in base]
             key = frozenset(img)
             if key in seen:
@@ -95,14 +118,23 @@ def build():
 PATTERNS, INSTANCES, N_ROWS = build()
 
 
-def fold_rows():
+PRODUCTION_LAYOUT = build(True)
+assert len(PRODUCTION_LAYOUT[1]) == 64 and PRODUCTION_LAYOUT[2] == 612360
+
+
+def layout(patterns16=False):
+    return PRODUCTION_LAYOUT if patterns16 else (PATTERNS, INSTANCES, N_ROWS)
+
+
+def fold_rows(patterns16=False):
     """Row -> canonical row under each pattern's own symmetries (e.g. a row read a1..h1 or h1..a1).
 
     Training on canonical rows only and copying them back at export makes the evaluation exactly
     symmetric under the 8 board symmetries, at no cost in the engine.
     """
-    fold = list(range(N_ROWS))
-    for p in PATTERNS:
+    patterns, _, rows = layout(patterns16)
+    fold = list(range(rows))
+    for p in patterns:
         cs = p["cells"]
         n = len(cs)
         perms = []
@@ -120,7 +152,8 @@ def fold_rows():
     return fold
 
 
-def write_header(path):
+def write_header(path, patterns16=False):
+    PATTERNS, INSTANCES, N_ROWS = layout(patterns16)
     lines = [
         "/*",
         "    Egaroucid Project",
@@ -157,10 +190,14 @@ def write_header(path):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--header", default=str(ROOT / "src/engine/nnue/nnue_patterns.hpp"))
+    ap.add_argument("--header", type=Path)
+    ap.add_argument("--patterns16", action="store_true")
     args = ap.parse_args()
+    if args.header is None:
+        args.header = Path(__file__).resolve().parents[3] / "src/engine/nnue" / ("nnue_patterns16.hpp" if args.patterns16 else "nnue_patterns.hpp")
+    PATTERNS, INSTANCES, N_ROWS = layout(args.patterns16)
     Path(args.header).parent.mkdir(parents=True, exist_ok=True)
-    write_header(args.header)
+    write_header(args.header, args.patterns16)
     counts = {}
     for i in INSTANCES:
         counts[PATTERNS[i["pattern"]]["name"]] = counts.get(PATTERNS[i["pattern"]]["name"], 0) + 1

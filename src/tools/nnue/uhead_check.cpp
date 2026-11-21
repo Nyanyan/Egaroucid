@@ -38,11 +38,18 @@ int main(int argc, char **argv) {
         std::istringstream ss(line);
         Vec v;
         std::string ph, oh;
-        if (!(ss >> ph >> oh >> v.raw >> v.total >> v.u)) continue;
+        if (!(ss >> ph >> oh >> v.raw >> v.total >> v.u) || !std::isfinite(v.u)) {
+            std::cerr << "invalid uncertainty vector at row " << vecs.size() << std::endl;
+            return 1;
+        }
         v.p = std::stoull(ph, nullptr, 16);
         v.o = std::stoull(oh, nullptr, 16);
         nnue::compute_indices(v.p, v.o, v.idx);
         vecs.push_back(v);
+    }
+    if (vecs.empty()) {
+        std::cerr << "no test vectors in " << argv[3] << std::endl;
+        return 1;
     }
     int bad_total = 0, bad_u = 0;
     double max_du = 0.0, sum_du = 0.0;
@@ -59,7 +66,7 @@ int main(int argc, char **argv) {
         sum_du += std::fabs(u - v.u);
         // the head runs on int16 weights with one scale per head: width-128 heads (240 inputs) reach 0.014
         // (nnue_mpc_w128.egnh) and 0.023 (nnue_mpc_e3b.egnh); 0.05 in u = log sigma^2 is 2.5% in sigma
-        if (std::fabs(u - v.u) > 5e-2) ++bad_u;
+        if (!std::isfinite(u) || std::fabs(u - v.u) > 5e-2) ++bad_u;
     }
     std::cout << "vectors " << vecs.size() << " total mismatches " << bad_total << " u mismatches (> 0.05) " << bad_u
               << " max |u - expected| " << max_du << " mean |u - expected| " << sum_du / std::max<size_t>(vecs.size(), 1)
