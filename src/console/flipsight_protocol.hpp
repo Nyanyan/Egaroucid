@@ -9,7 +9,9 @@
 #include <array>
 #include <bit>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -32,6 +34,15 @@ inline bool active(const Json& item) {
 inline Millis integer(const Json& value) {
     if (!value.is_number_integer()) throw std::runtime_error("Invalid FlipSight integer");
     return value.get<Millis>();
+}
+
+inline Millis clock_ms(const Json& value) {
+    if (value.is_number_integer()) return integer(value);
+    if (!value.is_number_float()) throw std::runtime_error("Invalid FlipSight clock");
+    double number = value.get<double>();
+    if (!std::isfinite(number) || number >= static_cast<double>(std::numeric_limits<Millis>::max()) ||
+            number < static_cast<double>(std::numeric_limits<Millis>::min())) throw std::runtime_error("Invalid FlipSight clock");
+    return static_cast<Millis>(std::floor(number));
 }
 
 inline bool same_id(const Json& a, const Json& b) {
@@ -95,17 +106,6 @@ inline uint64_t legal_moves(uint64_t black, uint64_t white, int turn) {
     return legal;
 }
 
-inline bool unpublished(const Json& leg) {
-    if (!active(leg) || !leg.contains("history")) return false;
-    if (!leg["history"].is_array()) throw std::runtime_error("Invalid FlipSight history");
-    Millis visible = 0;
-    for (const auto& move : leg["history"]) {
-        if (!move.is_object()) throw std::runtime_error("Invalid FlipSight history entry");
-        if (!move.contains("auto") || move["auto"] != true) ++visible;
-    }
-    return integer(leg.at("revision")) > visible;
-}
-
 // observed_at is the HTTP request start, a conservative lower bound on server_now_ms.
 inline std::vector<Leg> parse_match(const Json& match, const Json& bot_id,
         Millis server_now, Millis observed_at) {
@@ -143,7 +143,8 @@ inline std::vector<Leg> parse_match(const Json& match, const Json& bot_id,
         leg.round = match.value("round_no", Json());
         leg.room = match.value("room_created_at", Json());
         leg.running = active(source);
-        leg.published = !unpublished(source);
+        // v2 snapshots carry authoritative boards; revisions need not equal history length.
+        leg.published = true;
         leg.turn = static_cast<int>(integer(source.at("turn")));
         leg.color = participant == static_cast<int>(i) ? 1 : 2;
         if (leg.turn != 1 && leg.turn != 2) {
@@ -173,7 +174,7 @@ inline std::vector<Leg> parse_match(const Json& match, const Json& bot_id,
             throw std::runtime_error("FlipSight legal moves disagree with standard Othello");
         const auto& clocks = source.at("clocks_ms");
         if (!clocks.is_array() || clocks.size() != 2) throw std::runtime_error("Invalid FlipSight clocks");
-        Millis remaining = integer(clocks[leg.color - 1]);
+        Millis remaining = clock_ms(clocks[leg.color - 1]);
         if (leg.turn == leg.color && source.contains("turn_started_ms") && !source["turn_started_ms"].is_null())
             remaining -= std::max<Millis>(0, server_now - integer(source["turn_started_ms"]));
         leg.deadline = observed_at + std::max<Millis>(0, remaining);
