@@ -7,6 +7,9 @@
 #pragma once
 #include <csignal>
 #include <iostream>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 #include "flipsight_session.hpp"
 #include "option.hpp"
 #include "info.hpp"
@@ -201,8 +204,16 @@ inline int run(Options* options, const Event& log) {
 inline int flipsight_client(Options* options) {
     try {
         auto stamp = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+        // Bots started together (start_all_levels.bat) can start in the same millisecond; the process ID keeps their
+        // default log files apart.
+#ifdef _WIN32
+        auto process = static_cast<unsigned long>(GetCurrentProcessId());
+#else
+        auto process = static_cast<unsigned long>(getpid());
+#endif
         auto path = options->flipsight_log_file.empty() ?
-            std::filesystem::path(options->flipsight_log_dir) / ("flipsight_" + std::to_string(stamp) + ".jsonl") :
+            std::filesystem::path(options->flipsight_log_dir) /
+                ("flipsight_" + std::to_string(stamp) + "_" + std::to_string(process) + ".jsonl") :
             std::filesystem::path(options->flipsight_log_file);
         flipsight::SessionLog session(path, options->flipsight_token);
         flipsight::Event log = [&](const std::string& event, flipsight::Json fields, bool error) { session.write(event, std::move(fields), error); };
