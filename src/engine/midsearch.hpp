@@ -97,7 +97,7 @@ inline int nega_alpha_eval1(Search *search, int alpha, int beta, const bool skip
             calc_flip(&flip, &search->board, cell);
             search->move(&flip);
                 ++search->n_nodes;
-                g = -mid_evaluate_for_search(search);
+                g = -mid_evaluate_for_search_near(search, -alpha);
             search->undo(&flip);
             if (v < g) {
                 if (alpha < g) {
@@ -245,7 +245,7 @@ int nega_scout_node(Search *search, int alpha, int beta, const int depth, const 
         }
         if (depth == 0) {
             ++search->n_nodes;
-            return mid_evaluate_for_search(search, Nnue_lazy_site::depth0);
+            return mid_evaluate_for_search_near(search, alpha, Nnue_lazy_site::depth0);
         }
     }
     PV_STATS_FRAME(search, depth, is_end_search, alpha, beta, false, is_pv_node(node_type));

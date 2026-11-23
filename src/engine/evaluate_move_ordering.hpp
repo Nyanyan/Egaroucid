@@ -344,6 +344,36 @@ inline int mid_evaluate_for_search(Search *search, Nnue_lazy_site site = Nnue_la
 #endif
 }
 
+// Leaf value of this node for a search with lower bound alpha (this node's view). With
+// EGAROUCID_NNUE_LEAF_LARGE = C, the large network replaces the main network when the pattern
+// value lies within C discs of alpha; otherwise (and for the auxiliary ordering and dim0 MPC
+// evaluations) the value is mid_evaluate_for_search's.
+inline int mid_evaluate_for_search_near(Search *search, int alpha, Nnue_lazy_site site = Nnue_lazy_site::other_leaf) {
+#if defined(EGAROUCID_NNUE) && defined(EGAROUCID_NNUE_LEAF_LARGE)
+    bool main_network = true;
+#if EGAROUCID_PV_MO_SHALLOW || defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES) || defined(EGAROUCID_PV_MO_SCORED)
+    if (pv_auxiliary_active && search->n_discs == HW2) main_network = false;
+#endif
+#if USE_SEPARATE_MID_MOVE_ORDERING_EVALUATION && !defined(USE_NNUE_EVALUATION)
+    if (search->use_separate_shallow_evaluation) main_network = false;
+#endif
+#if !USE_DIM0_ONLY_EVALUATION
+    if (search->use_dim0_mpc_eval) main_network = false;
+#endif
+    if (main_network) {
+        const int raw = mid_evaluate_raw(search);
+        const int pattern_value = mid_evaluate_round<SEARCH_SCORE_SCALE>(raw);
+        if (std::abs(pattern_value - alpha) <= EGAROUCID_NNUE_LEAF_LARGE * SEARCH_SCORE_SCALE) {
+            return mid_evaluate_nnue_large<SEARCH_SCORE_SCALE>(search, raw);
+        }
+        return mid_evaluate_nnue<SEARCH_SCORE_SCALE>(search, raw, site);
+    }
+#else
+    (void)alpha;
+#endif
+    return mid_evaluate_for_search(search, site);
+}
+
 // Leaf value seen from the parent of a null-window node (beta = alpha + 1). With
 // EGAROUCID_NNUE_LAZY = C, the pattern evaluation stands in for the network whenever it lies more
 // than C discs from alpha, so the network runs only near the window (not exact: the network may
@@ -360,6 +390,11 @@ inline int mid_evaluate_for_search_nws_leaf(Search *search, int alpha) {
 #endif
     const int raw = mid_evaluate_raw(search);
     const int pattern_value = -mid_evaluate_round<SEARCH_SCORE_SCALE>(raw);
+#ifdef EGAROUCID_NNUE_LEAF_LARGE
+    if (std::abs(pattern_value - alpha) <= EGAROUCID_NNUE_LEAF_LARGE * SEARCH_SCORE_SCALE) {
+        return -mid_evaluate_nnue_large<SEARCH_SCORE_SCALE>(search, raw);
+    }
+#endif
     bool skip = false;
 #if defined(EGAROUCID_NNUE_LAZY) && !defined(EGAROUCID_NNUE_LAZY_LEAF_ALWAYS)
     skip = pattern_value > alpha + EGAROUCID_NNUE_LAZY * SEARCH_SCORE_SCALE || pattern_value < alpha - EGAROUCID_NNUE_LAZY * SEARCH_SCORE_SCALE;

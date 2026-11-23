@@ -97,6 +97,11 @@ struct Weights {
 };
 inline Weights weights;
 inline Weights uncertainty_weights;  // optional second network (per-position uncertainty for MPC)
+#ifdef EGAROUCID_NNUE_LEAF_LARGE
+// EGAROUCID_NNUE_LEAF_LARGE = C: a second, larger residual network that replaces the main network at
+// leaves whose pattern value lies within C discs of alpha (evaluate_move_ordering.hpp)
+inline Weights weights_large;
+#endif
 #ifdef EGAROUCID_NNUE_PATTERNS16
 constexpr int MAX_PATTERN_BITS = 10;
 #else
@@ -257,6 +262,9 @@ inline bool init(const std::string &file, bool show_log) {
 
 #ifndef EGAROUCID_NNUE_FILENAME
 #define EGAROUCID_NNUE_FILENAME "nnue.egnn"
+#endif
+#ifndef EGAROUCID_NNUE_LARGE_FILENAME
+#define EGAROUCID_NNUE_LARGE_FILENAME "nnue_large.egnn"
 #endif
 
 // path: $EGAROUCID_NNUE_FILE if set, otherwise EGAROUCID_NNUE_FILENAME next to the pattern evaluation file

@@ -237,7 +237,7 @@ int nega_alpha_ordering_nws_simple(Search *search, int alpha, const int depth, c
     if (depth == 0) {
         ++search->n_nodes;
         ALL_SPLIT_COUNT_NWS_VISIT();
-        return mid_evaluate_for_search(search, Nnue_lazy_site::depth0);
+        return mid_evaluate_for_search_near(search, alpha, Nnue_lazy_site::depth0);
     }
     MO_STATS_FRAME(search, depth, 0, alpha + 1);
     ++search->n_nodes;

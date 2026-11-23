@@ -380,6 +380,9 @@ inline bool reorder_nnue_feature_rows() {
         return true;
     };
     if (!add_network(nnue::weights)) return false;
+#ifdef EGAROUCID_NNUE_LEAF_LARGE
+    if (!add_network(nnue::weights_large)) return false;
+#endif
 #ifdef EGAROUCID_NNUE_MPC_UNCERTAINTY
     if (!add_network(nnue::uncertainty_weights)) return false;
 #endif
@@ -917,6 +920,14 @@ inline bool evaluate_init(const char* file, const char* mo_end_nws_file, bool sh
 #endif
 #ifdef EGAROUCID_NNUE
     if (!nnue::init(nnue::default_path(file), show_log)) return false;
+#ifdef EGAROUCID_NNUE_LEAF_LARGE
+    if (!nnue::init_weights(nnue::weights_large, nnue::default_path(file, EGAROUCID_NNUE_LARGE_FILENAME, "EGAROUCID_NNUE_LARGE_FILE"), show_log) ||
+        nnue::weights_large.mode != nnue::MODE_RESIDUAL || !nnue::weights_large.ft8 || nnue::weights_large.input_squares ||
+        nnue::weights.mode != nnue::MODE_RESIDUAL) {
+        std::cerr << "[ERROR] [FATAL] large NNUE for the leaves not loaded (main and large networks must be int8 residual pattern networks)" << std::endl;
+        return false;
+    }
+#endif
 #ifdef EGAROUCID_EVAL_NNUE_PATTERNS
     // the rows arrive in feature-lane order: only the int8 first layer sums them exactly in any order
     if (nnue::weights.mode != nnue::MODE_LINEAR && !nnue::weights.input_squares && !nnue::weights.ft8) {
@@ -1309,6 +1320,21 @@ inline int mid_evaluate_nnue(Search *search, int raw_pattern = INT_MIN, Nnue_laz
     return nnue::score_of_total<Scale>(total);
 #endif
 }
+
+#ifdef EGAROUCID_NNUE_LEAF_LARGE
+#ifdef EGAROUCID_NNUE_OWN_LANES
+#error "EGAROUCID_NNUE_LEAF_LARGE needs the shared pattern rows (EGAROUCID_NNUE_REUSE16)"
+#endif
+// the large network's value (pattern value + its correction); raw_pattern: mid_evaluate_raw of this node
+template<int Scale = 1>
+inline int mid_evaluate_nnue_large(Search *search, int raw_pattern) {
+    nnue_lazy_count(Nnue_lazy_site::other_leaf);
+    alignas(32) int idx[NNUE_N_INSTANCES];
+    nnue_rows_of_features(&search->eval.features[search->eval.feature_idx], idx);
+    const int64_t total = nnue::evaluate_total_idx(idx, search->board.player, HW2 - search->n_discs, raw_pattern, nnue::weights_large);
+    return nnue::score_of_total<Scale>(total);
+}
+#endif
 
 #ifdef EGAROUCID_NNUE_MPC_UNCERTAINTY
 // learned uncertainty of the position (log sigma^2 of the outcome residual) minus its mean for the disc count
