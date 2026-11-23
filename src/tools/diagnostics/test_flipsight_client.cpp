@@ -382,8 +382,12 @@ int main() {
             saved += line; ++records;
         }
         input.close(); std::filesystem::remove(path);
-        require(records == 6 && output.str().find("Evaluation match 123:") != std::string::npos && errors.str().find("move_failed") != std::string::npos,
+        require(records == 6 && output.str().find("\n") != std::string::npos && errors.str().find("move_failed") != std::string::npos,
             "logger must flush events to the file and route normal/error events to stdout/stderr");
+        require(output.str().find(" 123: leg0=+2@r2[depth=10@99.9%](search) leg1=-1@r3[depth=10@100%](search); match_eval=+1(latest).\n") !=
+                std::string::npos && output.str().find("Match finished: match 123. leg0=+4@r50[depth=final](final)") != std::string::npos &&
+                output.str().find("Evaluation") == std::string::npos && output.str().find("bot disc difference") == std::string::npos,
+            "evaluation lines must start with the match id and carry no 'Evaluation match' or '[bot disc difference]' labels");
         require(output.str().find("match_eval=+1(latest)") != std::string::npos &&
                 output.str().find("match_eval=+7(final)") != std::string::npos && output.str().find("depth=final") != std::string::npos,
             "console must show per-board evaluations and the bot's match total, including final results");

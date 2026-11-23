@@ -36,9 +36,10 @@ class SessionLog {
 
     static std::string signed_value(int value) { return (value >= 0 ? "+" : "") + std::to_string(value); }
     static std::string probability_text(double value) { std::ostringstream text; text << value; return text.str(); }
-    std::string evaluation(Millis id, std::optional<int> final_total = {}) {
+    // "<match id>: leg0=... leg1=...; match_eval=..." (values: discs from the bot's side); with_id false drops the id.
+    std::string evaluation(Millis id, std::optional<int> final_total = {}, bool with_id = true) {
         auto& match = matches[id];
-        std::string text = "Evaluation match " + std::to_string(id) + ":";
+        std::string text = with_id ? std::to_string(id) + ":" : std::string();
         int total = 0;
         bool complete = true;
         for (int i = 0; i < match.boards; ++i) {
@@ -52,7 +53,7 @@ class SessionLog {
                 "](" + (value.final ? "final" : "search") + ")";
         }
         return text + "; match_eval=" + (final_total ? signed_value(*final_total) : complete ? signed_value(total) : "?") +
-            (final_total ? "(final)" : "(latest)") + " [bot disc difference].";
+            (final_total ? "(final)" : "(latest)") + ".";
     }
     std::string console_message(const Record& record) {
         const auto& f = record.fields;
@@ -77,8 +78,8 @@ class SessionLog {
                 f.value("revision", Millis(0)), event == "leg_finished"};
             return evaluation(id);
         }
-        if (event == "match_finished") return "Match finished: match " + std::to_string(id) + ". " +
-            evaluation(id, f.contains("final_value") ? std::optional<int>(f.at("final_value").get<int>()) : std::nullopt);
+        if (event == "match_finished") return "Match finished: match " + std::to_string(id) + "." +
+            evaluation(id, f.contains("final_value") ? std::optional<int>(f.at("final_value").get<int>()) : std::nullopt, false);
         if (event == "move_acknowledged") return "Played " + identity() + " move " + std::to_string(f.value("move", -1)) +
             "; " + std::to_string(f.value("remaining_ms", Millis(0))) + " ms left.";
         if (event == "threads_grown") return "Allocated search threads: " + std::to_string(f.value("threads", 0)) + ".";
