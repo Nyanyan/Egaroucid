@@ -57,8 +57,18 @@ namespace nnue {
 
 constexpr int N_BUCKETS = 15;
 constexpr int SQUARE_ROWS = 129;
-constexpr int MAX_W = 256;
-constexpr int H_FIXED = 32;
+// Select the larger layout at build time so the production W128/H32 hot
+// path keeps its original stack layout and hidden-layer loop bounds.
+#ifndef EGAROUCID_NNUE_MAX_WIDTH
+#define EGAROUCID_NNUE_MAX_WIDTH 256
+#endif
+#ifndef EGAROUCID_NNUE_HIDDEN_WIDTH
+#define EGAROUCID_NNUE_HIDDEN_WIDTH 32
+#endif
+constexpr int MAX_W = EGAROUCID_NNUE_MAX_WIDTH;
+constexpr int H_FIXED = EGAROUCID_NNUE_HIDDEN_WIDTH;
+static_assert(MAX_W == 256 || MAX_W == 512);
+static_assert(H_FIXED == 32 || H_FIXED == 64);
 enum Mode { MODE_DIRECT = 0, MODE_RESIDUAL = 1, MODE_LINEAR = 2 };
 
 struct Weights {
@@ -679,6 +689,9 @@ inline int64_t evaluate_total_idx(const int idx[NNUE_N_INSTANCES], uint64_t play
             case 64: total = forward_packed8<64>(idx, bucket, w); break;
             case 128: total = forward_packed8<128>(idx, bucket, w); break;
             case 256: total = forward_packed8<256>(idx, bucket, w); break;
+#if EGAROUCID_NNUE_MAX_WIDTH == 512
+            case 512: total = forward_packed8<512>(idx, bucket, w); break;
+#endif
             default: return evaluate_total_scalar(idx, player, empties, pattern_raw, w);
         }
         return total + (int64_t)pattern_raw * 256;
@@ -693,6 +706,10 @@ inline int64_t evaluate_total_idx(const int idx[NNUE_N_INSTANCES], uint64_t play
         case 257: total = forward_packed<128, true>(idx, bucket, player, w); break;
         case 512: total = forward_packed<256, false>(idx, bucket, player, w); break;
         case 513: total = forward_packed<256, true>(idx, bucket, player, w); break;
+#if EGAROUCID_NNUE_MAX_WIDTH == 512
+        case 1024: total = forward_packed<512, false>(idx, bucket, player, w); break;
+        case 1025: total = forward_packed<512, true>(idx, bucket, player, w); break;
+#endif
         default: return evaluate_total_scalar(idx, player, empties, pattern_raw, w);
     }
     if (w.mode == MODE_RESIDUAL) total += (int64_t)pattern_raw * 256;
@@ -867,7 +884,25 @@ inline bool init_uhead(const std::string &file, const std::string &main_file, ui
     }
     // largest |weight| q_max: |sum| <= n_in * 512 * q_max <= 2e9 < 2^31
     const double q_max = std::min(32000.0, 2.0e9 / (uhead.n_pad * 512.0));
-    const double q_scale = max_w > 0.0 ? q_max / max_w : 1.0;
+    double q_scale = max_w > 0.0 ? q_max / max_w : 1.0;
+    if constexpr (MAX_W > 256 || H_FIXED > 32) {
+        if ((W > 256 || H > 32) && max_w > 0.0) {
+            // Bound each output's absolute dot product using its actual weights.
+            // A single global worst-case coefficient is too coarse on wide heads.
+            double max_dot = 0.0, rounding_bound = 0.0;
+            for (size_t r = 0; r < (size_t)N_BUCKETS * hidden; ++r) {
+                double dot = 0.0;
+                for (int k = 0; k < n_in; ++k) {
+                    const double scale = feature_scale(k);
+                    const double limit = scale == 128.0 ? 127.0 : scale;
+                    dot += limit * std::fabs(uhead.l1_w[r * n_in + k] / scale);
+                    if (r == 0) rounding_bound += 0.5 * limit;
+                }
+                max_dot = std::max(max_dot, dot);
+            }
+            q_scale = std::min(32000.0 / max_w, (2.0e9 - rounding_bound) / max_dot);
+        }
+    }
     if (uhead.l1_q) aligned_free64(uhead.l1_q);
     const int n_pad = uhead.n_pad;
     uhead.l1_q = (int16_t*)aligned_alloc64((size_t)N_BUCKETS * hidden * n_pad * sizeof(int16_t));
@@ -959,10 +994,16 @@ inline bool evaluate_total_and_u_idx(const int idx[NNUE_N_INSTANCES], uint64_t p
         case 129: total = forward_packed8<64>(idx, bucket, w, &t); break;
         case 257: total = forward_packed8<128>(idx, bucket, w, &t); break;
         case 513: total = forward_packed8<256>(idx, bucket, w, &t); break;
+#if EGAROUCID_NNUE_MAX_WIDTH == 512
+        case 1025: total = forward_packed8<512>(idx, bucket, w, &t); break;
+#endif
         case 64: total = forward_packed_trunk<32>(idx, bucket, &t, w); break;
         case 128: total = forward_packed_trunk<64>(idx, bucket, &t, w); break;
         case 256: total = forward_packed_trunk<128>(idx, bucket, &t, w); break;
         case 512: total = forward_packed_trunk<256>(idx, bucket, &t, w); break;
+#if EGAROUCID_NNUE_MAX_WIDTH == 512
+        case 1024: total = forward_packed_trunk<512>(idx, bucket, &t, w); break;
+#endif
         default:
             *total_out = evaluate_total_idx(idx, player, empties, pattern_raw, w);
             return false;
