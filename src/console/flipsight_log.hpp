@@ -82,7 +82,15 @@ class SessionLog {
         if (event == "move_acknowledged") return "Played " + identity() + " move " + std::to_string(f.value("move", -1)) +
             "; " + std::to_string(f.value("remaining_ms", Millis(0))) + " ms left.";
         if (event == "threads_grown") return "Allocated search threads: " + std::to_string(f.value("threads", 0)) + ".";
-        if (event == "stream_retry") return "Event stream interrupted; reconnecting in " + std::to_string(f.value("retry_ms", Millis(0))) + " ms to refresh state.";
+        if (event == "stream_retry") return "Event stream interrupted" +
+            (f.contains("reason") ? " (server closing: " + f.at("reason").get<std::string>() + ")" : std::string()) +
+            "; reconnecting in " + std::to_string(f.value("retry_ms", Millis(0))) + " ms to refresh state.";
+        if (event == "stream_replaced") return "Another connector opened an event stream with this bot's token, so the "
+            "server closed this one. Run each bot token in one place only. Reconnecting in " +
+            std::to_string(f.value("retry_ms", Millis(0)) / 1000) + " s (" + std::to_string(f.value("recent_closes", 0)) +
+            " such closes in the last " + std::to_string(f.value("window_minutes", 0)) + " minutes).";
+        if (event == "stream_closing") return "Server closed the event stream (" + f.value("reason", std::string()) +
+            "); reconnecting in " + std::to_string(f.value("retry_ms", Millis(0))) + " ms to refresh state.";
         if (event == "stream_connected") return "Event stream connected.";
         if (event == "command_retry") return "API request interrupted (HTTP " + std::to_string(f.value("http_status", 0)) +
             "); retrying in " + std::to_string(f.value("retry_ms", Millis(0))) + " ms.";

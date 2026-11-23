@@ -1,12 +1,48 @@
 /* Egaroucid Project: FlipSight API v2 stream session. GPL-3.0-or-later. */
 #pragma once
+#include <random>
 #include "flipsight_client.hpp"
 
 namespace flipsight {
 using Stream = std::function<HttpResponse(std::atomic_bool&, const std::function<void(const Json&)>&, const std::atomic_bool&)>;
 
+// Waits after the server's closing line, the last line before it closes the stream (FlipSight API, 2026-11-22).
+// "replaced": another connector opened a stream with this bot token and the server closed this one. Reconnecting at
+// once would close that one in turn, and the two would keep closing each other (and pass the 10 stream connections in
+// 10 minutes that automatic matching allows). So wait replaced_wait_ms to twice that; from the replaced_repeat-th close
+// within replaced_window_ms on, each close doubles the wait, at most replaced_max_ms. A connection that stays up for
+// replaced_clear_ms starts the count again. These are the values of the official connector 1.5.4.
+// "overflow" (unsent lines were dropped) and "server_shutdown": reconnect after resync_wait_ms and take the new state.
+struct ClosingPolicy {
+    Millis replaced_wait_ms = 30000, replaced_max_ms = 900000, replaced_window_ms = 600000, replaced_clear_ms = 600000;
+    int replaced_repeat = 3;
+    Millis resync_wait_ms = 200;
+};
+
+class ReplacedBackoff {
+    ClosingPolicy policy;
+    std::deque<Millis> closes;
+    int level = 0;
+public:
+    explicit ReplacedBackoff(const ClosingPolicy& closing = {}) : policy(closing) {}
+    // connected_ms: how long the connection that just ended had been up after its hello (0 without hello).
+    void connection_ended(Millis connected_ms) {
+        if (connected_ms >= policy.replaced_clear_ms) { closes.clear(); level = 0; }
+    }
+    size_t recent_closes() const { return closes.size(); }
+    // Counts a "replaced" close at local time now and returns the wait; random01 in [0, 1) spreads two copies apart.
+    Millis next(Millis now, double random01) {
+        while (!closes.empty() && now - closes.front() >= policy.replaced_window_ms) closes.pop_front();
+        closes.push_back(now);
+        if (level || static_cast<int>(closes.size()) >= policy.replaced_repeat) ++level;
+        double base = std::min(policy.replaced_max_ms / 2.0, policy.replaced_wait_ms * std::ldexp(1.0, std::min(level, 30)));
+        return static_cast<Millis>(base * (1.0 + std::clamp(random01, 0.0, 1.0)));
+    }
+};
+
 inline int run_session(Controller& controller, const Call& call, const Stream& stream,
-        const Json& environment, const Event& log, const std::function<bool()>& interrupted) {
+        const Json& environment, const Event& log, const std::function<bool()>& interrupted,
+        const ClosingPolicy& closing_policy = {}) {
     struct Update { Json event; Millis started, received; };
     std::atomic_bool stop(false), reconnect(false), denied(false);
     std::mutex mutex;
@@ -52,24 +88,51 @@ inline int run_session(Controller& controller, const Call& call, const Stream& s
     });
     std::thread stream_worker([&] {
         int backoff = 1;
+        ReplacedBackoff replaced(closing_policy);
+        std::mt19937 random(std::random_device{}());
+        std::uniform_real_distribution<double> unit(0.0, 1.0);
         while (!stop) {
             reconnect = false;
             auto began = now_ms();
             Millis retry = backoff * 1000;
-            Millis server_retry = 0;
+            Millis server_retry = 0, connected_at = 0;
+            std::string closing;
             try {
-                auto response = stream(stop, [&](const Json& event) { publish(event, began); }, reconnect);
+                auto response = stream(stop, [&](const Json& event) {
+                    const auto type = event.value("type", std::string());
+                    // The server closes the connection right after its closing line; only the reason is needed.
+                    if (type == "closing") { closing = closing_reason(event.value("reason", Json())); return; }
+                    if (type == "hello" && !connected_at) connected_at = now_ms();
+                    publish(event, began);
+                }, reconnect);
                 if (response.status == 401 || response.status == 403) { denied = true; stop = true; }
                 server_retry = response.retry_after;
                 retry = std::max(retry, response.retry_after);
             } catch (...) { if (!stop) log("stream_failed", Json::object(), true); }
             publish({{"type", "disconnected"}});
             if (stop) break;
-            if (now_ms() - began >= 30000) { backoff = 1; retry = std::max<Millis>(1000, server_retry); }
-            log("stream_retry", {{"retry_ms", retry}}, true);
-            std::unique_lock<std::mutex> lock(mutex);
-            wake.wait_for(lock, std::chrono::milliseconds(retry), [&] { return stop.load(); });
-            backoff = std::min(30, backoff * 2);
+            auto ended = now_ms();
+            replaced.connection_ended(connected_at ? ended - connected_at : 0);
+            if (closing == "replaced") {
+                retry = replaced.next(ended, unit(random));
+                backoff = 1;
+                log("stream_replaced", {{"retry_ms", retry}, {"recent_closes", replaced.recent_closes()},
+                    {"window_minutes", closing_policy.replaced_window_ms / 60000}}, true);
+            } else if (closing == "overflow" || closing == "server_shutdown") {
+                retry = closing_policy.resync_wait_ms;
+                backoff = 1;
+                log("stream_closing", {{"reason", closing}, {"retry_ms", retry}}, true);
+            } else {
+                if (ended - began >= 30000) { backoff = 1; retry = std::max<Millis>(1000, server_retry); }
+                Json fields = {{"retry_ms", retry}};
+                if (!closing.empty()) fields["reason"] = closing;
+                log("stream_retry", fields, true);
+            }
+            {
+                std::unique_lock<std::mutex> lock(mutex);
+                wake.wait_for(lock, std::chrono::milliseconds(retry), [&] { return stop.load(); });
+            }
+            if (closing != "replaced" && closing != "overflow" && closing != "server_shutdown") backoff = std::min(30, backoff * 2);
         }
     });
     bool awaiting_hello = true;

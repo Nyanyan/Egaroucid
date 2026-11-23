@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -43,6 +44,16 @@ inline Millis clock_ms(const Json& value) {
     if (!std::isfinite(number) || number >= static_cast<double>(std::numeric_limits<Millis>::max()) ||
             number < static_cast<double>(std::numeric_limits<Millis>::min())) throw std::runtime_error("Invalid FlipSight clock");
     return static_cast<Millis>(std::floor(number));
+}
+
+// The reason of the stream's closing line as short plain text for the log ("?" when missing or odd).
+inline std::string closing_reason(const Json& value) {
+    std::string result;
+    if (value.is_string()) {
+        for (unsigned char c : value.get<std::string>().substr(0, 40))
+            if (std::isalnum(c) || c == '_' || c == '-' || c == '.') result += static_cast<char>(c);
+    }
+    return result.empty() ? "?" : result;
 }
 
 inline bool same_id(const Json& a, const Json& b) {

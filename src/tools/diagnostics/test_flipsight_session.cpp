@@ -133,5 +133,57 @@ int main() try {
         while (!watchdog.cancelled && now_ms() < deadline) std::this_thread::sleep_for(std::chrono::milliseconds(1));
         require(watchdog.cancelled, "silent stream did not time out");
     }
-    std::cout << "PASS: v2 hello/state/match, stream admission, one environment report, reconnect recovery and revision ordering\n";
+    {
+        // The closing line (2026-11-22): "replaced" waits 30-60 s, then doubles from the third close in 10 minutes up
+        // to 15 minutes; a connection held for 10 minutes starts the count again.
+        ReplacedBackoff backoff;
+        require(backoff.next(0, 0.0) == 30000 && backoff.next(1000, 0.5) == 45000, "first replaced closes must wait 30-60 s");
+        require(backoff.next(2000, 0.0) == 60000 && backoff.next(3000, 0.0) == 120000, "repeated replaced closes must double the wait");
+        Millis wait = 0;
+        for (int i = 0; i < 10; ++i) wait = backoff.next(4000 + i, 0.999);
+        require(wait >= 450000 && wait < 900000, "replaced wait must stay under 15 minutes");
+        backoff.connection_ended(599999);
+        require(backoff.next(5000, 0.0) == 450000, "a short connection must keep the doubled wait");
+        backoff.connection_ended(600000);
+        require(backoff.next(700000, 0.0) == 30000, "a connection held for 10 minutes must reset the replaced count");
+        require(closing_reason("server_shutdown") == "server_shutdown" && closing_reason(Json()) == "?" &&
+            closing_reason("re placed\n") == "replaced", "closing reasons must be short plain text");
+
+        // run_session: after "replaced" the next connection waits; after "overflow" it comes at once.
+        ClosingPolicy policy; policy.replaced_wait_ms = 300; policy.resync_wait_ms = 20;
+        std::vector<Millis> opened, closed;
+        std::mutex times;
+        std::atomic<int> replaced_logs{0}, overflow_logs{0};
+        auto closing_stream = [&](std::atomic_bool& stop, const std::function<void(const Json&)>& consume, const std::atomic_bool&) {
+            int connection;
+            { std::lock_guard<std::mutex> lock(times); opened.push_back(now_ms()); connection = static_cast<int>(opened.size()); }
+            Millis server = 200000 + connection * 1000;
+            consume({{"type", "hello"}, {"api", 2}, {"bot_id", 1}, {"server_now_ms", server}});
+            consume({{"type", "state"}, {"view", "agent"}, {"ok", true}, {"bot", {{"id", 1}}},
+                {"matches", Json::array()}, {"server_now_ms", server + 1}});
+            if (connection <= 2) {
+                consume({{"type", "closing"}, {"reason", connection == 1 ? "replaced" : "overflow"}, {"server_now_ms", server + 2}});
+                std::lock_guard<std::mutex> lock(times); closed.push_back(now_ms());
+                return HttpResponse{200};
+            }
+            while (!stop) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            return HttpResponse{200};
+        };
+        auto ok_call = [](const Json&, std::atomic_bool&) { return Reply{200, {{"ok", true}}, now_ms(), now_ms(), {}}; };
+        auto closing_log = [&](const std::string& event, Json fields, bool) {
+            if (event == "stream_replaced") ++replaced_logs;
+            if (event == "stream_closing" && fields.value("reason", std::string()) == "overflow") ++overflow_logs;
+        };
+        Controller idle(1, -1, false, {}, ok_call, [](int, int) {});
+        auto started = now_ms();
+        int closing_result = run_session(idle, ok_call, closing_stream, {{"engine_threads", 1}}, closing_log, [&] {
+            std::lock_guard<std::mutex> lock(times); return opened.size() >= 3 || now_ms() - started > 5000;
+        }, policy);
+        require(closing_result == 0 && opened.size() == 3 && closed.size() == 2, "closing lines must end the stream and reconnect");
+        require(opened[1] - closed[0] >= 300, "a replaced stream reconnected before the replaced wait");
+        require(opened[2] - closed[1] < 250, "an overflow close must reconnect at once");
+        require(replaced_logs == 1 && overflow_logs == 1, "closing reasons must be logged");
+    }
+    std::cout << "PASS: v2 hello/state/match, stream admission, one environment report, reconnect recovery, revision ordering "
+        "and closing-line waits\n";
 } catch (const std::exception& error) { std::cerr << "FAIL: " << error.what() << '\n'; return 1; }
