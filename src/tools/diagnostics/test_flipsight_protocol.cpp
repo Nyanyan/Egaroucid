@@ -33,6 +33,13 @@ int main() {
     require(parse_match(fractional, 1, 12000, 50000)[0].deadline == 108000, "fractional millisecond clocks must round down conservatively");
     require(legs[0].legal == ((1ULL << 44) | (1ULL << 37) | (1ULL << 26) | (1ULL << 19)), "coordinate mask");
     require(legs[0].move_request(44)["move"] == 19 && legs[0].move_request(64)["move"] == -1, "coordinate conversion");
+    require(legs[0].move_request(44, -5)["eval"] == -5 && legs[0].move_request(44, 70)["eval"] == 64 &&
+            !legs[0].move_request(44).contains("eval") && !legs[0].move_request(64, 3).contains("eval"),
+        "bot-match moves carry the evaluation in -64..64; passes and moves without a value do not");
+    auto human_match = match; human_match["id"] = -8; human_match["round_no"] = 1; human_match["room_created_at"] = "2026-11-23 17:00:00";
+    human_match["state"]["legs"].erase(1);
+    require(!parse_match(human_match, 1, 12000, 50000)[0].move_request(44, 5).contains("eval"),
+        "games against people send only the move");
     require(same_line(legs), "initial shared line");
     legs[0].history = {{1, 19}}; legs[1].history = {{1, 26}};
     require(!same_line(legs), "diverged histories");

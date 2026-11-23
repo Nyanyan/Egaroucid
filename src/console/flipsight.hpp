@@ -71,11 +71,14 @@ inline MoveResult engine_search(const Leg& leg, bool pondering, int id, bool* se
         };
         result = stop < budget ? search_with_stop(stop, searching, timed) : timed();
     }
-    // An interrupted or extremely short search can finish before depth one.
+    // An interrupted or extremely short search can finish before depth one; its fallback move has no value.
+    bool has_value = true;
     if (!is_valid_policy(result.policy) || !(leg.legal & (1ULL << result.policy))) {
+        has_value = false;
         for (int i = 0; i < 64; ++i) if (leg.legal & (1ULL << i)) { result.policy = i; break; }
     }
-    return {result.policy, result.value, result.depth, result.nodes, static_cast<Millis>(result.time), result.probability};
+    return {result.policy, result.value, result.depth, result.nodes, static_cast<Millis>(result.time), result.probability,
+        has_value};
 }
 
 class TableAger {
@@ -140,7 +143,7 @@ inline int run(Options* options, const Event& log) {
         }
         if (!transport) transport = std::make_unique<HttpTransport>(options->flipsight_api, options->flipsight_token);
         Json fields = {{"action", body.at("action")}};
-        for (const auto* key : {"match_id", "leg", "revision", "move"}) if (body.contains(key)) fields[key] = body[key];
+        for (const auto* key : {"match_id", "leg", "revision", "move", "eval"}) if (body.contains(key)) fields[key] = body[key];
         log("api_request", fields, false);
         auto started = now_ms();
         auto reply = request(*transport, gate, body, cancel);

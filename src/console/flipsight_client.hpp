@@ -99,7 +99,11 @@ struct ClockSync {
     }
 };
 
-struct MoveResult { int policy = 64, value = 0, depth = 0; uint64_t nodes = 0; Millis elapsed = 0; double probability = 0; };
+// has_value: value is the search (or book) value of policy, so it may be sent as the move's evaluation.
+struct MoveResult {
+    int policy = 64, value = 0, depth = 0; uint64_t nodes = 0; Millis elapsed = 0; double probability = 0;
+    bool has_value = false;
+};
 // Search(leg, pondering, thread id, searching flag, budget, stop): budget is the clock the time allocation may use
 // (game clock minus a margin); the search must end within stop milliseconds (stop <= budget; the server's
 // first-move limit can make it shorter).
@@ -547,8 +551,10 @@ public:
             if (job.result && !job.sent && !job.refresh && !job.send.valid() && can_send && !job.cancel &&
                     now < job.leg.deadline && !(job.leg.match_id < 0 && job.result->policy == 64)) {
                 ++job.attempts;
-                auto body = job.leg.move_request(job.result->policy);
+                auto body = job.leg.move_request(job.result->policy,
+                    job.result->has_value ? std::optional<int>(job.result->value) : std::nullopt);
                 auto fields = job_fields(job); fields["move"] = body["move"]; fields["attempt"] = job.attempts;
+                if (body.contains("eval")) fields["eval"] = body["eval"];
                 log("move_sending", fields);
                 job.send = std::async(std::launch::async, [this, &job, body] { return call_fn(body, job.cancel); });
             }

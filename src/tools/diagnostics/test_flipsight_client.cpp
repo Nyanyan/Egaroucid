@@ -190,6 +190,28 @@ int main() {
         require(!controller.need_resync, "a healthy stream must not require HTTP clock samples every two minutes");
     }
     {
+        // A searched move carries its evaluation (discs, the bot's side) in agent_move.
+        auto data = fixture();
+        std::mutex sent_mutex;
+        Json sent;
+        auto capture = [&](const Json& body, std::atomic_bool&) {
+            std::lock_guard<std::mutex> lock(sent_mutex);
+            if (sent.is_null()) sent = body;
+            return Reply{200, {{"ok", true}}, now_ms(), now_ms(), {}};
+        };
+        auto valued = [](const Leg& leg, bool, int, bool*, Millis, Millis) {
+            auto result = first_move(leg); result.value = -5; result.has_value = true; return result;
+        };
+        Controller controller(2, -1, false, valued, capture, quota);
+        controller.update(data, now_ms(), now_ms());
+        settle(controller, [&] { std::lock_guard<std::mutex> lock(sent_mutex); return !sent.is_null(); });
+        {
+            std::lock_guard<std::mutex> lock(sent_mutex);
+            require(sent.value("eval", 0) == -5, "a searched bot-match move must carry its evaluation");
+        }
+        controller.stop();
+    }
+    {
         auto data = fixture();
         Json acknowledged;
         auto reply_with_clock = [match = data["matches"][0]](const Json& body, std::atomic_bool&) mutable {

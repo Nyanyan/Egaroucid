@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -84,12 +85,16 @@ struct Leg {
         return match_id == other.match_id && index == other.index && revision == other.revision &&
             round == other.round && room == other.room && same_position(other) && color == other.color;
     }
-    Json move_request(int engine_policy) const {
+    // value: the search value in discs from the mover's side, sent as "eval" (FlipSight API, 2026-11-21) with real
+    // moves in bot matches. Passes and games against people send only the move, as the official connector does.
+    Json move_request(int engine_policy, std::optional<int> value = std::nullopt) const {
         Json result = {{"action", "agent_move"}, {"match_id", match_id}, {"leg", index},
             {"revision", revision}, {"move", engine_policy == 64 ? -1 : 63 - engine_policy}};
         if (match_id < 0) {
             result["round_no"] = round;
             result["room_created_at"] = room;
+        } else if (value && engine_policy != 64) {
+            result["eval"] = std::clamp(*value, -64, 64);
         }
         return result;
     }
