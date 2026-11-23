@@ -146,6 +146,8 @@ int main() try {
         require(backoff.next(5000, 0.0) == 450000, "a short connection must keep the doubled wait");
         backoff.connection_ended(600000);
         require(backoff.next(700000, 0.0) == 30000, "a connection held for 10 minutes must reset the replaced count");
+        require(std::string(stream_path()) == "/flipsight_api/bot-stream?state=1",
+            "the stream must ask for ?state=1 like the official connector");
         require(closing_reason("server_shutdown") == "server_shutdown" && closing_reason(Json()) == "?" &&
             closing_reason("re placed\n") == "replaced", "closing reasons must be short plain text");
 
