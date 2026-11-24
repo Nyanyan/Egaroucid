@@ -185,7 +185,7 @@ inline int run_session(Controller& controller, const Call& call, const Stream& s
             std::deque<Update> updates;
             {
                 std::unique_lock<std::mutex> lock(mutex);
-                wake.wait_for(lock, std::chrono::milliseconds(10));
+                wake.wait_for(lock, std::chrono::milliseconds(10), [&] { return stop || !incoming.empty(); });
                 incoming.swap(updates);
             }
             for (const auto& update : updates) {
@@ -255,6 +255,7 @@ inline int run_session(Controller& controller, const Call& call, const Stream& s
                 }
             }
             controller.tick();
+            std::erase_if(accepted, [&](Millis id) { return !controller.pending(id); });
             if (!awaiting_hello && pending_books.empty()) {
                 auto challenge = controller.pending_challenge(accepted);
                 if (challenge && accepted.insert(integer(challenge->at("match_id"))).second) {

@@ -164,7 +164,9 @@ private:
         bool seen_running = false, completed = false;
         bool result_reported = false;
     };
+    // Only games that can still require an action belong in the scheduling loops.
     std::map<Millis, Match> matches;
+    std::map<Millis, Match> closed_matches;
     Json bot_info = Json::object();
     bool synchronized = true;
     std::map<std::pair<Millis, int>, std::unique_ptr<Job>> jobs;
@@ -179,6 +181,47 @@ private:
     int threads_per_board, level, allocated_threads;
     bool ponder;
     Millis transport_ms = 200;
+
+    const Match* last_match(Millis id) const {
+        auto live = matches.find(id);
+        if (live != matches.end()) return &live->second;
+        auto closed = closed_matches.find(id);
+        return closed == closed_matches.end() ? nullptr : &closed->second;
+    }
+
+    void close_match(Millis id, const Match& match, bool completed, const Match* previous = nullptr) {
+        // Keep ordering and result metadata for late events without retaining full boards or transcripts.
+        Json summary = Json::object();
+        for (const auto* key : {"round_no", "room_created_at"})
+            if (match.snapshot.contains(key)) summary[key] = match.snapshot[key];
+        const Json empty;
+        const auto& state = match.snapshot.contains("state") ? match.snapshot.at("state") : empty;
+        if (state.is_object() && state.contains("revision")) summary["state"]["revision"] = state["revision"];
+        if (match.seen_running && state.is_object() && state.contains("legs") && state["legs"].is_array()) {
+            auto scores = Json::array();
+            for (const auto& leg : state["legs"]) {
+                auto result = leg.is_object() && !active(leg) ? leg.value("result_discs", leg.value("discs", Json())) : Json();
+                scores.push_back({{"result_discs", std::move(result)}});
+            }
+            summary["state"]["legs"] = std::move(scores);
+        }
+        Match closed{std::move(summary), match.server_now, false, {}, match.board_count, match.seen_running,
+            completed, match.result_reported};
+        if (closed.seen_running && !closed.result_reported) {
+            Leg opening;
+            auto preserve_opening = [&](const Match& source) {
+                for (const auto& leg : source.legs) {
+                    if (leg.opening) opening.opening = leg.opening;
+                    if (!leg.initial_board.empty()) opening.initial_board = leg.initial_board;
+                }
+            };
+            if (previous) preserve_opening(*previous);
+            preserve_opening(match);
+            if (opening.opening || !opening.initial_board.empty()) closed.legs.push_back(std::move(opening));
+        }
+        closed_matches.insert_or_assign(id, std::move(closed));
+        matches.erase(id);
+    }
 
     void log(const std::string& event, Json fields = Json::object(), bool error = false) const {
         if (log_fn) log_fn(event, std::move(fields), error);
@@ -228,13 +271,14 @@ public:
     }
     ~Controller() { stop(); }
     size_t job_count() const { return jobs.size(); }
+    size_t live_match_count() const { return matches.size(); }
     const Job* job(Millis match_id, int leg) const {
         auto found = jobs.find({match_id, leg});
         return found == jobs.end() ? nullptr : found->second.get();
     }
     bool running() const {
         for (const auto& item : matches)
-            if (active(item.second.snapshot) && item.second.seen_running && !item.second.completed) return true;
+            if (active(item.second.snapshot) && item.second.seen_running) return true;
         return false;
     }
     static bool match_completed(const Json& snapshot) {
@@ -243,9 +287,9 @@ public:
             return status == "finished" || status == "aborted" || status == "timeout" || status == "stopped";
         };
         if (ended(snapshot)) return true;
-        const auto state = snapshot.value("state", Json());
-        if (!state.is_object() || !state.contains("legs") || !state["legs"].is_array() || state["legs"].empty()) return false;
-        return std::all_of(state["legs"].begin(), state["legs"].end(), ended);
+        if (!snapshot.contains("state") || !snapshot["state"].contains("legs")) return false;
+        const auto& legs = snapshot["state"]["legs"];
+        return legs.is_array() && !legs.empty() && std::all_of(legs.begin(), legs.end(), ended);
     }
     void update(const Json& payload, Millis started, Millis received, bool full = true,
             const FinishMatch& finish = {}, const Json& record = Json()) {
@@ -259,52 +303,54 @@ public:
         if (full) clock.observe(server, started, received);
         for (const auto& snapshot : payload.at("matches")) {
             auto match_id = integer(snapshot.at("id"));
-            auto found = matches.find(match_id);
-            if (found != matches.end() && found->second.server_now > server) {
+            const Match* previous = last_match(match_id);
+            if (previous && previous->server_now > server) {
                 log("stale_snapshot", {{"match_id", match_id}, {"server_now_ms", server},
-                    {"current_server_now_ms", found->second.server_now}}); continue;
+                    {"current_server_now_ms", previous->server_now}}); continue;
             }
-            if (found != matches.end()) {
-                const auto& previous = found->second.snapshot;
+            const Json empty;
+            const auto& state = snapshot.contains("state") ? snapshot.at("state") : empty;
+            bool same_game = false;
+            if (previous) {
+                const auto& old = previous->snapshot;
                 if (match_id < 0) {
-                    auto room = snapshot.value("room_created_at", Json()), old_room = previous.value("room_created_at", Json());
-                    if (room < old_room || (room == old_room && snapshot.value("round_no", 0) < previous.value("round_no", 0))) continue;
+                    auto room = snapshot.value("room_created_at", Json()), old_room = old.value("room_created_at", Json());
+                    if (room < old_room || (room == old_room && snapshot.value("round_no", 0) < old.value("round_no", 0))) continue;
                 }
-                bool same_round = snapshot.value("room_created_at", Json()) == previous.value("room_created_at", Json()) &&
-                    snapshot.value("round_no", Json()) == previous.value("round_no", Json());
-                auto state = snapshot.value("state", Json()), old_state = previous.value("state", Json());
-                if (same_round && state.is_object() && old_state.is_object() && state.contains("revision") &&
+                same_game = snapshot.value("room_created_at", Json()) == old.value("room_created_at", Json()) &&
+                    snapshot.value("round_no", Json()) == old.value("round_no", Json());
+                const auto& old_state = old.contains("state") ? old.at("state") : empty;
+                if (same_game && state.is_object() && old_state.is_object() && state.contains("revision") &&
                         old_state.contains("revision") && integer(state["revision"]) < integer(old_state["revision"])) continue;
             }
-            auto legs = parse_match(snapshot, bot_id, server, started);
-            bool same_game = found != matches.end() &&
-                found->second.snapshot.value("round_no", Json()) == snapshot.value("round_no", Json()) &&
-                found->second.snapshot.value("room_created_at", Json()) == snapshot.value("room_created_at", Json());
             bool ended = match_completed(snapshot);
-            if (same_game && found->second.completed && !ended) continue;
+            const auto status = snapshot.value("status", std::string());
+            bool completed = ended || status == "rejected" || status == "expired";
+            bool open = !completed && (active(snapshot) || status == "pending");
+            if (same_game && previous->completed && !ended) continue;
+            auto legs = parse_match(snapshot, bot_id, server, started);
             if (same_game && active(snapshot)) {
                 bool stale = false;
-                for (auto& leg : legs) for (const auto& previous : found->second.legs) {
-                    if (leg.index != previous.index) continue;
-                    if (leg.revision < previous.revision) stale = true;
-                    if (!leg.opening) leg.opening = previous.opening;
-                    if (leg.initial_board.empty()) leg.initial_board = previous.initial_board;
+                for (auto& leg : legs) for (const auto& old : previous->legs) {
+                    if (leg.index != old.index) continue;
+                    if (leg.revision < old.revision) stale = true;
+                    if (!leg.opening) leg.opening = old.opening;
+                    if (leg.initial_board.empty()) leg.initial_board = old.initial_board;
                 }
                 if (stale) continue;
             }
-            bool divided = same_game && found->second.divided;
+            bool divided = same_game && previous->divided;
             divided = divided || !same_line(legs);
             int board_count = static_cast<int>(legs.size());
             if (snapshot.contains("state") && snapshot["state"].is_object() && snapshot["state"].contains("legs"))
                 board_count = static_cast<int>(snapshot["state"]["legs"].size());
-            if (same_game) board_count = std::max(board_count, found->second.board_count);
-            bool previous_running = found != matches.end() && found->second.seen_running;
-            bool previous_completed = found != matches.end() && found->second.completed;
-            bool age_previous = previous_running && !previous_completed && (!same_game || ended);
+            if (same_game) board_count = std::max(board_count, previous->board_count);
+            bool previous_running = previous && previous->seen_running;
+            bool age_previous = previous_running && !previous->completed && (!same_game || completed);
             bool seen_running = (same_game && previous_running) || (!ended && active(snapshot) && !legs.empty());
             for (const auto& leg : legs) {
                 bool changed = true;
-                if (same_game) for (const auto& old : found->second.legs)
+                if (same_game) for (const auto& old : previous->legs)
                     if (old.index == leg.index && old.same_turn(leg) && old.published == leg.published) changed = false;
                 if (changed) log("leg_state", {{"match_id", match_id}, {"leg", leg.index}, {"revision", leg.revision},
                     {"turn", leg.turn}, {"color", leg.color}, {"published", leg.published},
@@ -313,7 +359,6 @@ public:
             }
             if (seen_running && (!same_game || !previous_running))
                 log("match_started", {{"match_id", match_id}, {"boards", board_count}, {"round_no", snapshot.value("round_no", Json())}});
-            auto state = snapshot.value("state", Json::object());
             if (seen_running && state.is_object() && state.contains("legs") && state["legs"].is_array()) {
                 const auto& sources = state["legs"];
                 for (size_t i = 0; i < sources.size(); ++i) {
@@ -322,7 +367,7 @@ public:
                     auto scores = source.value("result_discs", source.value("discs", Json()));
                     if (active(source) || !scores.is_array() || scores.size() != 2 ||
                             !scores[0].is_number_integer() || !scores[1].is_number_integer()) continue;
-                    auto old_state = same_game ? found->second.snapshot.value("state", Json()) : Json();
+                    const auto& old_state = same_game && previous->snapshot.contains("state") ? previous->snapshot.at("state") : empty;
                     if (old_state.is_object() && old_state.contains("legs") && old_state["legs"].is_array() &&
                             i < old_state["legs"].size() && !active(old_state["legs"][i]) &&
                             old_state["legs"][i].value("result_discs", old_state["legs"][i].value("discs", Json())) == scores) continue;
@@ -342,7 +387,7 @@ public:
                 }
                 log("match_finished", fields);
             }
-            bool result_reported = same_game && found->second.result_reported;
+            bool result_reported = same_game && previous->result_reported;
             if (finish && ended && !result_reported && snapshot.value("status", std::string()) != "aborted" && supported(snapshot)) {
                 int participant = same_id(snapshot.value("bot_a", Json()), bot_id) ? 0 :
                     same_id(snapshot.value("bot_b", Json()), bot_id) ? 1 : -1;
@@ -352,16 +397,20 @@ public:
                     result == "win" || result == "draw" || result == "loss";
                 if (participant >= 0 && result_known) {
                     FinishedMatch completed{snapshot, record, participant, {}, {}, match_lost(snapshot, state, record, participant)};
-                    if (same_game) for (const auto& leg : found->second.legs) {
+                    if (same_game) for (const auto& leg : previous->legs) {
                         if (!leg.initial_board.empty()) completed.initial_board = leg.initial_board;
                         if (leg.opening) completed.opening = leg.opening;
                     }
-                    finish(std::move(completed));
                     // A final match event can supply a record after a finished snapshot.
-                    result_reported = record.is_object() || match_lost(snapshot, state, record, participant);
+                    result_reported = record.is_object() || completed.lost;
+                    finish(std::move(completed));
                 }
             }
-            matches[match_id] = {snapshot, server, divided, legs, board_count, seen_running, ended, result_reported};
+            Match next{snapshot, server, divided, legs, board_count, seen_running, false, result_reported};
+            if (open) {
+                if (previous && !matches.contains(match_id)) closed_matches.erase(match_id);
+                matches.insert_or_assign(match_id, std::move(next));
+            } else close_match(match_id, next, completed, same_game ? previous : nullptr);
             if (age_previous) age_fn();
             for (const auto& leg : legs) {
                 if (!leg.published) log("leg_unpublished", {{"match_id", match_id}, {"leg", leg.index}, {"revision", leg.revision}});
@@ -377,22 +426,28 @@ public:
                 }
             }
         }
-        // Missing matches are retained until explicitly finished or their clocks expire.
     }
     void disconnected() { synchronized = false; }
+    bool pending(Millis match_id) const {
+        auto found = matches.find(match_id);
+        return found != matches.end() && found->second.snapshot.value("status", std::string()) == "pending";
+    }
     std::optional<Json> pending_challenge(const std::set<Millis>& accepted = {}) const {
         if (!synchronized) return {};
-        Json snapshots = Json::array();
-        int reserved = 0;
+        // Pending accepts reserve capacity until the stream acknowledges or removes the challenge.
+        int capacity = std::clamp(bot_info.value("max_games", 2), 1, 8);
+        const Json* candidate = nullptr;
         for (const auto& item : matches) {
-            if (accepted.count(item.first) && item.second.snapshot.value("status", std::string()) == "pending") ++reserved;
-            else snapshots.push_back(item.second.snapshot);
+            const auto& match = item.second.snapshot;
+            if (active(match) && (same_id(match.value("bot_a", Json()), bot_id) || same_id(match.value("bot_b", Json()), bot_id))) {
+                --capacity;
+            } else if (match.value("status", std::string()) == "pending") {
+                if (accepted.count(item.first)) --capacity;
+                else if (!candidate && supported(match) && same_id(match.value("bot_b", Json()), bot_id)) candidate = &match;
+            }
         }
-        auto bot = bot_info;
-        int capacity = std::clamp(bot.value("max_games", 2), 1, 8) - reserved;
-        if (capacity <= 0) return {};
-        bot["max_games"] = capacity;
-        return challenge({{"bot", bot}, {"matches", snapshots}});
+        if (capacity <= 0 || !candidate) return {};
+        return Json{{"action", "agent_accept"}, {"match_id", candidate->at("id")}};
     }
     void event(const Json& event, Millis received, Millis started = 0, const FinishMatch& finish = {}) {
         auto type = event.value("type", std::string());
@@ -413,10 +468,12 @@ public:
             update(event, *projected, received, true, finish);
             std::set<Millis> present;
             for (const auto& match : event.at("matches")) present.insert(integer(match.at("id")));
-            for (auto& entry : matches) if (!present.count(entry.first) && !entry.second.completed) {
-                if (entry.second.seen_running) age_fn();
-                entry.second.completed = true;
-                log("match_removed", {{"match_id", entry.first}});
+            for (auto it = matches.begin(); it != matches.end();) {
+                const auto& [id, match] = *it++;
+                if (present.count(id)) continue;
+                if (match.seen_running) age_fn();
+                log("match_removed", {{"match_id", id}});
+                close_match(id, match, true);
             }
             synchronized = true;
             return;
@@ -426,23 +483,6 @@ public:
             {"lag_ms", received - *projected}});
         update({{"matches", Json::array({event.at("match")})}, {"server_now_ms", event.at("server_now_ms")}},
             *projected, received, false, finish, event.value("record", Json()));
-    }
-    std::optional<Json> challenge(const Json& payload) const {
-        // A bot's website max_games setting remains the admission limit.
-        auto bot = payload.value("bot", Json::object());
-        int limit = std::clamp(bot.value("max_games", 2), 1, 8);
-        int load = 0;
-        for (const auto& match : payload.at("matches")) {
-            if (active(match) && (same_id(match.value("bot_a", Json()), bot_id) ||
-                    same_id(match.value("bot_b", Json()), bot_id))) ++load;
-        }
-        if (load >= limit) return {};
-        for (const auto& match : payload.at("matches")) {
-            if (match.value("status", std::string()) == "pending" && supported(match) &&
-                    same_id(match.value("bot_b", Json()), bot_id))
-                return Json{{"action", "agent_accept"}, {"match_id", match.at("id")}};
-        }
-        return {};
     }
     void tick(Millis now = now_ms()) {
         for (auto i = retired.begin(); i != retired.end();) {
@@ -460,9 +500,9 @@ public:
         if (!synchronized) return;
         std::map<std::pair<Millis, int>, std::pair<Leg, bool>> desired;
         int active_boards = 0;
-        for (auto& item : matches) {
-            auto& match = item.second;
-            if (!active(match.snapshot) || match.completed) continue;
+        for (const auto& item : matches) {
+            const auto& match = item.second;
+            if (!active(match.snapshot)) continue;
             // Keep the pair's allocation until the entire match finishes, including hidden legs.
             active_boards += match.board_count;
             std::vector<Leg> live;
@@ -513,6 +553,12 @@ public:
             jobs.emplace(entry.first, std::move(job));
         }
         for (const auto& allocation : ids) {
+            auto match = matches.find(allocation.first);
+            if (match == matches.end()) {
+                // A finished match can still own thread IDs while its cancelled workers exit.
+                for (int id : allocation.second) quota_fn(id, 0);
+                continue;
+            }
             std::array<bool, 2> thinking{}, pondering{};
             for (int i = 0; i < 2; ++i) {
                 auto entry = jobs.find({allocation.first, i});
@@ -520,8 +566,8 @@ public:
                     (entry->second->pondering ? pondering : thinking)[i] = true;
                 }
             }
-            bool shared = !matches.at(allocation.first).divided && !(thinking[0] && thinking[1]);
-            int boards = matches.at(allocation.first).board_count;
+            bool shared = !match->second.divided && !(thinking[0] && thinking[1]);
+            int boards = match->second.board_count;
             auto plan = thread_plan(threads_per_board * std::max(1, boards), shared, thinking, pondering);
             if (!shared && boards == 2) {
                 for (auto& count : plan) if (count) count = threads_per_board;

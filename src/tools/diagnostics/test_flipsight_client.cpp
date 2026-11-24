@@ -171,9 +171,11 @@ int main() {
         Controller controller(1, -1, false, instant, success, quota);
         controller.update(data, now_ms(), now_ms());
         data["matches"] = Json::array({{{"id", 124}, {"bot_a", 2}, {"bot_b", 1}, {"status", "pending"}, {"state", nullptr}}});
-        require(controller.challenge(data).has_value(), "standard pending challenge rejected");
+        controller.update(data, now_ms(), now_ms());
+        require(controller.pending_challenge().has_value(), "standard pending challenge rejected");
         data["matches"][0]["game_mode"] = "anti";
-        require(!controller.challenge(data), "unsupported challenge accepted");
+        controller.update(data, now_ms(), now_ms());
+        require(!controller.pending_challenge(), "unsupported challenge accepted");
         ClockSync clock; clock.observe(10000, 100, 300);
         require(clock.project(10500, 800) == 600, "stream clock did not retain network delay");
         require(!clock.project(200000, 1000), "future stream clock accepted");
@@ -337,6 +339,64 @@ int main() {
         controller.update(data, now_ms(), now_ms()); controller.tick();
         require(ages == 1 && running_job == controller.job(124, 0), "aging a completed match must preserve another active match");
         controller.stop();
+    }
+    {
+        auto data = fixture();
+        auto match = data["matches"][0];
+        const History opening{{1, 19}, {2, 18}};
+        match["state"]["opening_history"] = {{{"color", 1}, {"move", 19}}, {{"color", 2}, {"move", 18}}};
+        int ages = 0, losses = 0;
+        Controller controller(1, 1, false, instant, success, quota, [](int) {}, [&] { ++ages; });
+        const auto local = now_ms();
+        auto update = [&](const Json& snapshot, Millis server, const Json& record = Json()) {
+            data["matches"] = Json::array({snapshot});
+            data["server_now_ms"] = server;
+            controller.update(data, local, local, false, [&](FinishedMatch result) {
+                if (!result.lost) return;
+                require(result.opening == opening, "late result lost the cached opening");
+                ++losses;
+            }, record);
+        };
+        update(match, 100000);
+        auto finished = match;
+        finished["status"] = "finished";
+        finished["state"].erase("opening_history");
+        update(finished, 100001);
+        for (int id = 1000; id < 2024; ++id) {
+            auto other = match; other["id"] = id;
+            update(other, 100002 + id * 2);
+            other["status"] = "finished";
+            update(other, 100003 + id * 2);
+        }
+        require(controller.live_match_count() == 0 && ages == 1025, "finished games accumulated in the scheduling loop");
+        update(match, 105000);
+        require(!controller.running(), "old match became active again after many completions");
+        update(finished, 105001, {{"result", "loss"}});
+        update(finished, 105002, {{"result", "loss"}});
+        require(losses == 1 && ages == 1025, "late loss must be handled once without aging again");
+
+        auto pending = match; pending["id"] = 124; pending["bot_b"] = 1; pending["bot_a"] = 2; pending["status"] = "pending";
+        update(pending, 105003);
+        require(controller.pending(124) && controller.pending_challenge().has_value(), "history blocked a new challenge");
+        pending["status"] = "expired";
+        update(pending, 105004);
+        require(!controller.pending(124) && controller.live_match_count() == 0, "expired challenge remained in the scheduling loop");
+
+        match["id"] = 125;
+        for (auto& leg : match["state"]["legs"]) {
+            leg["clocks_ms"] = {310, 310};
+            leg["turn_started_ms"] = 105005;
+        }
+        update(match, 105005);
+        require(controller.live_match_count() == 1, "live game was lost after pruning history");
+        auto sent = [&] { auto job = controller.job(125, 0); return job && job->sent; };
+        const auto end = now_ms() + 3000;
+        // Keep the game clock at 310 ms while waiting for the asynchronous workers.
+        while (!sent() && now_ms() < end) {
+            controller.tick(local);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        require(sent(), "a low-level result with 310 ms left must be sent after many completions");
     }
     {
         auto data = fixture(); data["bot"]["id"] = 2;
