@@ -137,16 +137,16 @@ inline void generate_book(FlipSightBook& book, const FinishedMatch& loss, const 
         {"budget_ms", 240000}}, false);
     learner.seed(began + 25000);
     learner.deepen(std::min(began + 125000, now_ms() + 100000));
-    auto replacements = learner.compare(std::min(began + 190000, now_ms() + 65000));
-    std::erase_if(replacements, [&](const auto& replacement) {
-        Search_result existing;
-        return incumbent.get_search_result(replacement.first, &existing) && existing.policy == replacement.second.policy;
-    });
+    // Earlier phases often finish ahead of schedule. Leave their unused time
+    // available for move comparisons while reserving the replay and save windows.
+    auto replacements = learner.compare(began + 190000, &incumbent);
     Json totals = Json::object();
     auto verification = learner.verify(incumbent, replacements, std::min(began + 235000, now_ms() + 45000), totals);
     archive.add_analysis(learner.observations());
     if (interrupted) return;
     Json fields = {{"match_id", match_id}, {"searches", learner.searches()}, {"replays", learner.replays()},
+        {"incomplete_searches", learner.incomplete_searches()}, {"comparisons", learner.comparisons()},
+        {"completed_comparisons", learner.completed_comparisons()},
         {"positions", replacements.size()}, {"totals", totals}, {"elapsed_ms", now_ms() - began}};
     if (now_ms() >= began + 240000) {
         fields["reason"] = "Book generation time budget expired";
@@ -158,7 +158,16 @@ inline void generate_book(FlipSightBook& book, const FinishedMatch& loss, const 
         fields["path"] = book.publish(lesson, replacements, &incumbent).string();
         log("book_generation_finished", fields, false);
     } else {
-        fields["reason"] = replacements.empty() ? "No verified improvement at a played move" : "Replay did not qualify the book for play";
+        if (!replacements.empty()) {
+            fields["reason"] = verification == BookVerification::incomplete ?
+                "Match replay did not complete" : "Replay did not qualify the book for play";
+        } else if (learner.comparisons() == 0) {
+            fields["reason"] = "No played-move comparisons were started";
+        } else if (learner.completed_comparisons() == 0) {
+            fields["reason"] = "No played-move comparison completed";
+        } else {
+            fields["reason"] = "Completed comparisons found no better move";
+        }
         log("book_generation_skipped", fields, false);
     }
 }

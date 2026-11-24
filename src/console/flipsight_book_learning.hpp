@@ -1,6 +1,7 @@
 /* Egaroucid Project: FlipSight opening book learning. GPL-3.0-or-later. */
 #pragma once
 #include "flipsight_book.hpp"
+#include <tuple>
 #include <unordered_set>
 
 namespace flipsight {
@@ -156,11 +157,14 @@ class BookGraph {
         return value;
     }
 
-    std::optional<std::pair<Board, int>> leaf(const Board& board, std::unordered_set<Board, Contest_book_hash>& seen) {
+    using Positions = std::unordered_set<Board, Contest_book_hash>;
+
+    std::optional<std::pair<Board, int>> leaf(const Board& board, Positions& seen, const Positions& deferred) {
         if (!seen.insert(board).second) return {};
         auto it = nodes.find(board);
         if (it == nodes.end() || it->second.terminal || book_terminal(board)) return {};
-        auto& node = it->second;
+        const auto& node = it->second;
+        const bool unavailable = deferred.contains(board);
         std::vector<std::pair<int, int>> ranked;
         for (const auto& [policy, edge] : node.edges) {
             int value = edge_value(board, policy, edge);
@@ -168,11 +172,14 @@ class BookGraph {
         }
         std::stable_sort(ranked.begin(), ranked.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
         for (const auto& [value, policy] : ranked) {
-            if (!node.edges.at(policy).expanded) return std::pair{board, policy};
-            auto next = leaf(representative_board(book_after(board, policy)), seen);
-            if (next) return next;
+            if (node.edges.at(policy).expanded) {
+                auto next = leaf(representative_board(book_after(board, policy)), seen, deferred);
+                if (next) return next;
+            } else if (!unavailable) {
+                return std::pair{board, policy};
+            }
         }
-        if (unexplored(board)) return std::pair{board, MOVE_UNDEFINED};
+        if (!unavailable && unexplored(board)) return std::pair{board, MOVE_UNDEFINED};
         return {};
     }
 
@@ -265,22 +272,25 @@ public:
 
     const Json& observations() const { return changes; }
 
-    std::optional<std::pair<Board, int>> expansion(const Board& start) {
-        std::unordered_set<Board, Contest_book_hash> seen;
-        return leaf(representative_board(start), seen);
+    std::optional<std::pair<Board, int>> expansion(const Board& start, const Positions& deferred) {
+        Positions seen;
+        return leaf(representative_board(start), seen, deferred);
     }
 
     Board orientation(const Board& canonical) const { return nodes.at(canonical).orientation.value_or(canonical); }
 
-    std::pair<int, int> best(const Board& oriented) {
+    std::pair<int, int> best(const Board& oriented, uint64_t allowed) {
         int symmetry;
         auto board = representative_board(oriented, &symmetry);
         auto found = nodes.find(board);
         int best_policy = MOVE_UNDEFINED, best_value = -SCORE_MAX - 1;
         if (found != nodes.end()) for (const auto& [policy, edge] : found->second.edges) {
+            if (!is_valid_policy(policy)) continue;
+            int oriented_policy = convert_coord_from_representative_board(policy, symmetry);
+            if (!(allowed & (1ULL << oriented_policy))) continue;
             int value = edge_value(board, policy, edge);
-            if (is_valid_policy(policy) && is_valid_score(value) && value > best_value) {
-                best_policy = convert_coord_from_representative_board(policy, symmetry);
+            if (is_valid_score(value) && value > best_value) {
+                best_policy = oriented_policy;
                 best_value = value;
             }
         }
@@ -309,6 +319,7 @@ using BookMoves = std::vector<std::pair<Board, Search_result>>;
 enum class BookVerification { incomplete, loss, rejected, approved };
 
 class BookLearner {
+    static constexpr int max_searches = 88;
     BookLesson lesson;
     const BookSearch& search;
     const std::function<bool()>& stopping;
@@ -316,12 +327,15 @@ class BookLearner {
     std::vector<ReplayLine> lost_lines;
     std::unordered_map<Board, int, Contest_book_hash> replay_cache;
     int search_count = 0, replay_count = 0;
+    int incomplete_search_count = 0, comparison_count = 0, completed_comparison_count = 0;
 
     std::optional<Search_result> analyze(const Board& board, uint64_t legal, int depth, Millis limit, Millis deadline) {
         limit = std::min(limit, deadline - now_ms());
-        if (!legal || limit <= 0 || stopping()) return {};
+        if (!legal || limit <= 0 || stopping() || search_count >= max_searches) return {};
         ++search_count;
-        return search(board, legal, depth, limit);
+        auto result = search(board, legal, depth, limit);
+        if (!result) ++incomplete_search_count;
+        return result;
     }
 
     bool deviation(const Board& board, int depth, Millis limit, Millis deadline, bool expand) {
@@ -415,8 +429,9 @@ public:
 
     void deepen(Millis deadline) {
         auto start = opening_position(lesson.start).board;
+        std::unordered_set<Board, Contest_book_hash> deferred;
         for (int i = 0; i < 16 && !stopping() && now_ms() < deadline; ++i) {
-            auto expansion = graph.expansion(start);
+            auto expansion = graph.expansion(start, deferred);
             if (!expansion) break;
             auto [board, policy] = *expansion;
             auto parent = graph.orientation(board);
@@ -429,46 +444,68 @@ public:
             if (!next.get_legal() && !next.is_end()) next.pass();
             bool expanded = deviation(next, 19, 2000, deadline, true);
             if (expanded) deviation(next, 19, 2000, deadline, false);
+            else deferred.insert(representative_board(next));
             if (is_valid_policy(policy)) deviation(parent, 19, 2000, deadline, false);
-            else if (!expanded) break;
         }
     }
 
-    BookMoves compare(Millis deadline) {
-        BookMoves result;
-        std::unordered_set<Board, Contest_book_hash> seen;
+    BookMoves compare(Millis deadline, const Contest_book* incumbent = nullptr) {
         struct Difference {
-            ReplayPly ply;
-            int candidate, gain;
+            const ReplayPly* ply;
+            uint64_t alternatives;
+            int gain;
             bool table_hint;
         };
+        std::vector<std::vector<Difference>> by_leg(lost_lines.size());
+        auto priority = [](const Difference& choice) {
+            const int discs = choice.ply->board.n_discs();
+            return std::tuple{choice.gain > 0, discs >= HW2 - 22, choice.gain, choice.table_hint, discs};
+        };
         for (size_t i = 0; i < lost_lines.size(); ++i) {
-            std::vector<Difference> possible;
+            auto& possible = by_leg[i];
             for (const auto& ply : lost_lines[i].moves) {
                 if (ply.turn != lesson.lines[i].own || !is_valid_policy(ply.policy)) continue;
-                const auto [candidate, value] = graph.best(ply.board);
-                if (!is_valid_policy(candidate) || candidate == ply.policy) continue;
+                uint64_t alternatives = ply.board.get_legal() & ~(1ULL << ply.policy);
+                Search_result current;
+                if (incumbent && incumbent->get_search_result(ply.board, &current)) alternatives &= ~(1ULL << current.policy);
+                if (!alternatives) continue;
+                const auto [candidate, value] = graph.best(ply.board, alternatives);
                 int old = graph.score(ply.board, ply.policy);
-                if (is_valid_score(old)) possible.push_back({ply, candidate, value - old,
-                    (ply.table_moves & (1ULL << candidate)) != 0});
+                const bool estimated = is_valid_policy(candidate) && is_valid_score(old);
+                possible.push_back({&ply, alternatives, estimated ? value - old : -2 * SCORE_MAX - 1,
+                    (ply.table_moves & alternatives) != 0});
             }
-            std::stable_sort(possible.begin(), possible.end(), [](const auto& a, const auto& b) {
-                return std::pair{a.gain, a.table_hint} > std::pair{b.gain, b.table_hint};
+            std::stable_sort(possible.begin(), possible.end(), [&](const auto& a, const auto& b) {
+                return priority(a) > priority(b);
             });
-            int attempts = 0;
-            for (const auto& [ply, candidate, gain, table_hint] : possible) {
-                if (stopping() || now_ms() >= deadline || attempts == 2) break;
-                if (!seen.insert(representative_board(ply.board)).second) continue;
-                ++attempts;
-                auto played = analyze(ply.board, 1ULL << ply.policy, 22, 8000, deadline);
-                auto alternative = analyze(ply.board, 1ULL << candidate, 22, 8000, deadline);
-                if (played) graph.observe(ply.board, played->policy, played->value, played->depth, false);
-                if (alternative) graph.observe(ply.board, alternative->policy, alternative->value, alternative->depth, false);
-                if (played && alternative && alternative->value > played->value)
-                    result.emplace_back(ply.board, *alternative);
-            }
         }
-        return result;
+        BookMoves result;
+        std::unordered_set<Board, Contest_book_hash> seen;
+        std::vector<int> improvements(by_leg.size());
+        for (size_t rank = 0;; ++rank) {
+            bool pending = false;
+            for (size_t i = 0; i < by_leg.size(); ++i) {
+                if (stopping() || now_ms() >= deadline || search_count + 2 > max_searches) return result;
+                if (improvements[i] == 2 || rank >= by_leg[i].size()) continue;
+                pending = true;
+                const auto& choice = by_leg[i][rank];
+                const auto& ply = *choice.ply;
+                if (!seen.insert(representative_board(ply.board)).second) continue;
+                ++comparison_count;
+                auto played = analyze(ply.board, 1ULL << ply.policy, 22, 8000, deadline);
+                if (!played) continue;
+                graph.observe(ply.board, played->policy, played->value, played->depth, false);
+                auto alternative = analyze(ply.board, choice.alternatives, 22, 8000, deadline);
+                if (!alternative) continue;
+                graph.observe(ply.board, alternative->policy, alternative->value, alternative->depth, false);
+                ++completed_comparison_count;
+                if (alternative->value > played->value) {
+                    ++improvements[i];
+                    result.emplace_back(ply.board, *alternative);
+                }
+            }
+            if (!pending) return result;
+        }
     }
 
     BookVerification verify(const Contest_book& incumbent, const BookMoves& replacements, Millis deadline, Json& totals) {
@@ -501,6 +538,9 @@ public:
     const Json& observations() const { return graph.observations(); }
     int searches() const { return search_count; }
     int replays() const { return replay_count; }
+    int incomplete_searches() const { return incomplete_search_count; }
+    int comparisons() const { return comparison_count; }
+    int completed_comparisons() const { return completed_comparison_count; }
 };
 
 } // namespace flipsight

@@ -99,8 +99,15 @@ class SessionLog {
             " at " + f.at("path").get<std::string>() + ".";
         if (event == "book_generation_question") return "Saved losing FlipSight book candidate for match " + std::to_string(id) +
             " at " + f.at("path").get<std::string>() + ".";
-        if (event == "book_generation_skipped") return "Skipped FlipSight book generation for match " + std::to_string(id) +
-            " (" + f.at("reason").get<std::string>() + ").";
+        if (event == "book_generation_skipped") {
+            auto message = "Skipped FlipSight book generation for match " + std::to_string(id) +
+                " (" + f.at("reason").get<std::string>() + ").";
+            if (f.contains("elapsed_ms")) message += " " + std::to_string(f.at("elapsed_ms").get<Millis>()) +
+                " ms, " + std::to_string(f.at("searches").get<int>()) + " searches, " +
+                std::to_string(f.at("completed_comparisons").get<int>()) + "/" +
+                std::to_string(f.at("comparisons").get<int>()) + " completed comparisons.";
+            return message;
+        }
         if (event == "command_retry") return "API request interrupted (HTTP " + std::to_string(f.value("http_status", 0)) +
             "); retrying in " + std::to_string(f.value("retry_ms", Millis(0))) + " ms.";
         if (event == "stopped") return "Stopped (exit " + std::to_string(f.value("exit_code", 0)) + ").";

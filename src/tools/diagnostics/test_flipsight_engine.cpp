@@ -126,6 +126,35 @@ void check_nonlosing_replays() {
     }
 }
 
+void check_learning_continues_after_incomplete_searches() {
+    using namespace flipsight;
+    const std::string start = "OOOOOOO-OOOOXXX-OOOXOXOOOOXXXXOOOOOOOXOOXOOX-OOOX-XOOOOO-X-OO--- O";
+    const History moves{{2, 49}, {1, 62}, {2, 63}, {1, 58}, {2, 7}, {1, 15}, {2, 44}, {1, 61}, {2, 56}};
+    BookLesson lesson{start, {}, {{moves, 2, {}}}, 1, 1};
+    std::unordered_map<Board, int, Contest_book_hash> played;
+    for (const auto& ply : replay_line(start, moves).moves) played.emplace(ply.board, ply.policy);
+    int expansion_searches = 0, comparison_searches = 0;
+    const BookSearch search = [&](const Board& board, uint64_t legal, int depth, Millis) -> std::optional<Search_result> {
+        if (depth == 19 && ++expansion_searches == 1) return {};
+        if (depth == 22 && ++comparison_searches <= 2) return {};
+        Search_result result;
+        result.policy = std::countr_zero(legal);
+        auto previous = played.find(board);
+        result.value = previous != played.end() && previous->second == result.policy ? -8 : 2;
+        result.depth = std::min(depth, HW2 - board.n_discs());
+        return result;
+    };
+    const std::function<bool()> stopping = [] { return false; };
+    BookLearner learner(lesson, search, stopping);
+    learner.load({{"records", Json::object()}, {"analysis", Json::object()}});
+    auto deadline = now_ms() + 1000;
+    learner.deepen(deadline);
+    if (expansion_searches < 2) throw std::runtime_error("One unfinished branch stopped all book expansion");
+    if (learner.compare(deadline).empty() || learner.comparisons() <= 2 || learner.completed_comparisons() == 0 ||
+            learner.incomplete_searches() != 3 || learner.searches() > 88)
+        throw std::runtime_error("Unfinished comparisons exhausted the book's improvement quota");
+}
+
 int main(int argc, char** argv) {
     const bool book_only = argc == 3 && std::string(argv[2]) == "--book-only";
     if (argc != 2 && !book_only) {
@@ -154,7 +183,8 @@ int main(int argc, char** argv) {
     if (book_only) {
         check_loss_learning();
         check_nonlosing_replays();
-        std::cout << "PASS: FlipSight loss learning, non-losing replay acceptance and isolated question books\n";
+        check_learning_continues_after_incomplete_searches();
+        std::cout << "PASS: FlipSight loss learning, replay acceptance, question books and incomplete-search recovery\n";
         return 0;
     }
     if (thread_pool.size() != 3) throw std::runtime_error("FlipSight must start with 2M search threads");
@@ -251,6 +281,7 @@ int main(int argc, char** argv) {
     }
     check_loss_learning();
     check_nonlosing_replays();
+    check_learning_continues_after_incomplete_searches();
     transposition_table.init();
     options.level = 10;
     auto level10_start = flipsight::now_ms();
