@@ -98,7 +98,8 @@ class SessionLog {
         if (event == "book_generation_finished") return "Updated FlipSight book for match " + std::to_string(id) +
             " at " + f.at("path").get<std::string>() + ".";
         if (event == "book_generation_question") return "Saved losing FlipSight book candidate for match " + std::to_string(id) +
-            " at " + f.at("path").get<std::string>() + ".";
+            " after testing " + std::to_string(f.at("candidates").get<int>()) + " candidate(s) in " +
+            std::to_string(f.at("elapsed_ms").get<Millis>()) + " ms. " + f.at("path").get<std::string>();
         if (event == "book_generation_skipped") {
             auto message = "Skipped FlipSight book generation for match " + std::to_string(id) +
                 " (" + f.at("reason").get<std::string>() + ").";

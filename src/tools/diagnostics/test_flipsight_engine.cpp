@@ -69,7 +69,7 @@ void check_loss_learning() {
     other_move.policy = std::countr_zero(unrelated.get_legal()); other_move.value = 0;
     incumbent.set_search_result(unrelated, other_move);
     if (learner.verify(incumbent, replacements, deadline, totals) != BookVerification::loss ||
-            totals.at("record") != Json::array({-10, -2}) || learner.searches() > 88)
+            totals.at("record") != Json::array({-10, -2}))
         throw std::runtime_error("An improved score that still loses must stay out of the playing book");
     archive.add_analysis(learner.observations());
     if (archive.add(lesson).at("analysis").empty())
@@ -151,8 +151,40 @@ void check_learning_continues_after_incomplete_searches() {
     learner.deepen(deadline);
     if (expansion_searches < 2) throw std::runtime_error("One unfinished branch stopped all book expansion");
     if (learner.compare(deadline).empty() || learner.comparisons() <= 2 || learner.completed_comparisons() == 0 ||
-            learner.incomplete_searches() != 3 || learner.searches() > 88)
+            learner.incomplete_searches() != 3)
         throw std::runtime_error("Unfinished comparisons exhausted the book's improvement quota");
+}
+
+void check_learning_continues_after_a_losing_candidate() {
+    using namespace flipsight;
+    const std::string start = "O-OOOOOOOOOOOOO-OOXOXOXXOOOXXOXXOOXXXXXOOOXXXXO-OXOOXOX-XXXXXX-X O";
+    const History moves{{2, 55}, {1, 47}, {2, 15}, {1, 62}, {2, -1}, {1, 1}};
+    BookLesson lesson{start, {}, {{moves, 2, 16}}, 1, 1};
+    auto root = opening_position(start).board;
+    const int losing_alternative = 63 - 15, drawing_alternative = 63 - 62;
+    bool first_alternative = true;
+    const BookSearch search = [&](const Board& board, uint64_t legal, int depth, Millis limit) {
+        if (first_alternative && depth == 22 && board == root &&
+                (legal & (1ULL << losing_alternative)) && (legal & (1ULL << drawing_alternative))) {
+            first_alternative = false;
+            return exact_test_search(board, 1ULL << losing_alternative, depth, limit);
+        }
+        return exact_test_search(board, legal, depth, limit);
+    };
+    const std::function<bool()> stopping = [] { return false; };
+    BookLearner learner(lesson, search, stopping);
+    learner.load({{"records", Json::object()}, {"analysis", Json::object()}});
+    Contest_book incumbent;
+    Search_result original;
+    original.policy = 63 - 55; original.value = -16;
+    incumbent.set_search_result(root, original);
+    std::vector<BookVerification> checked;
+    auto selection = learner.improve(incumbent, now_ms() + 3000, [&](const BookTrial& trial) {
+        checked.push_back(trial.verdict);
+    });
+    if (first_alternative || checked.size() < 2 || checked.front() != BookVerification::loss ||
+            selection.verdict != BookVerification::approved || selection.totals.at("record") != Json::array({-16, 0}))
+        throw std::runtime_error("A losing candidate ended learning before the drawing alternative could be tried");
 }
 
 int main(int argc, char** argv) {
@@ -184,7 +216,8 @@ int main(int argc, char** argv) {
         check_loss_learning();
         check_nonlosing_replays();
         check_learning_continues_after_incomplete_searches();
-        std::cout << "PASS: FlipSight loss learning, replay acceptance, question books and incomplete-search recovery\n";
+        check_learning_continues_after_a_losing_candidate();
+        std::cout << "PASS: FlipSight loss learning, replay acceptance, question books and multi-candidate recovery\n";
         return 0;
     }
     if (thread_pool.size() != 3) throw std::runtime_error("FlipSight must start with 2M search threads");
@@ -282,6 +315,7 @@ int main(int argc, char** argv) {
     check_loss_learning();
     check_nonlosing_replays();
     check_learning_continues_after_incomplete_searches();
+    check_learning_continues_after_a_losing_candidate();
     transposition_table.init();
     options.level = 10;
     auto level10_start = flipsight::now_ms();

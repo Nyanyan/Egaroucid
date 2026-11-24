@@ -136,31 +136,34 @@ inline void generate_book(FlipSightBook& book, const FinishedMatch& loss, const 
     log("book_generation_started", {{"match_id", match_id}, {"boards", lesson.lines.size()}, {"threads", threads},
         {"budget_ms", 240000}}, false);
     learner.seed(began + 25000);
-    learner.deepen(std::min(began + 125000, now_ms() + 100000));
-    // Earlier phases often finish ahead of schedule. Leave their unused time
-    // available for move comparisons while reserving the replay and save windows.
-    auto replacements = learner.compare(began + 190000, &incumbent);
-    Json totals = Json::object();
-    auto verification = learner.verify(incumbent, replacements, std::min(began + 235000, now_ms() + 45000), totals);
+    auto trial = learner.improve(incumbent, began + 235000, [&](const BookTrial& candidate) {
+        const auto verdict = candidate.verdict == BookVerification::approved ? "approved" :
+            candidate.verdict == BookVerification::loss ? "loss" :
+            candidate.verdict == BookVerification::rejected ? "rejected" : "incomplete";
+        log("book_candidate_checked", {{"match_id", match_id}, {"candidate", learner.trials()},
+            {"verdict", verdict}, {"totals", candidate.totals}, {"positions", candidate.moves.size()},
+            {"elapsed_ms", now_ms() - began}}, false);
+    });
     archive.add_analysis(learner.observations());
     if (interrupted) return;
     Json fields = {{"match_id", match_id}, {"searches", learner.searches()}, {"replays", learner.replays()},
         {"incomplete_searches", learner.incomplete_searches()}, {"comparisons", learner.comparisons()},
         {"completed_comparisons", learner.completed_comparisons()},
-        {"positions", replacements.size()}, {"totals", totals}, {"elapsed_ms", now_ms() - began}};
+        {"positions", trial.moves.size()}, {"totals", trial.totals}, {"candidates", learner.trials()},
+        {"candidates_exhausted", learner.candidates_exhausted()},
+        {"elapsed_ms", now_ms() - began}};
     if (now_ms() >= began + 240000) {
         fields["reason"] = "Book generation time budget expired";
         log("book_generation_skipped", fields, false);
-    } else if (verification == BookVerification::loss) {
-        fields["path"] = book.save_question(lesson, replacements, incumbent).string();
+    } else if (trial.verdict == BookVerification::loss) {
+        fields["path"] = book.save_question(lesson, trial.moves, incumbent).string();
         log("book_generation_question", fields, false);
-    } else if (verification == BookVerification::approved) {
-        fields["path"] = book.publish(lesson, replacements, &incumbent).string();
+    } else if (trial.verdict == BookVerification::approved) {
+        fields["path"] = book.publish(lesson, trial.moves, &incumbent).string();
         log("book_generation_finished", fields, false);
     } else {
-        if (!replacements.empty()) {
-            fields["reason"] = verification == BookVerification::incomplete ?
-                "Match replay did not complete" : "Replay did not qualify the book for play";
+        if (learner.trials() > 0) {
+            fields["reason"] = "No tested candidate qualified for play";
         } else if (learner.comparisons() == 0) {
             fields["reason"] = "No played-move comparisons were started";
         } else if (learner.completed_comparisons() == 0) {
