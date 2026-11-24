@@ -110,7 +110,7 @@ inline bool move_list_evaluate_pv(Search *search, Flip_value *list, int n, uint_
     }
 #endif
     return move_list_evaluate(search, list, n, moves, depth, alpha, beta, end, searching
-#ifdef EGAROUCID_MO_NNUE_PV_ONLY
+#ifdef EGAROUCID_MO_TRACK_PV_NODE
         , pv
 #endif
     );

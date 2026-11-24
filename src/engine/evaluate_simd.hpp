@@ -380,7 +380,7 @@ inline bool reorder_nnue_feature_rows() {
         return true;
     };
     if (!add_network(nnue::weights)) return false;
-#ifdef EGAROUCID_NNUE_LEAF_LARGE
+#ifdef EGAROUCID_NNUE_HAS_LARGE
     if (!add_network(nnue::weights_large)) return false;
 #endif
 #ifdef EGAROUCID_NNUE_MPC_UNCERTAINTY
@@ -920,13 +920,19 @@ inline bool evaluate_init(const char* file, const char* mo_end_nws_file, bool sh
 #endif
 #ifdef EGAROUCID_NNUE
     if (!nnue::init(nnue::default_path(file), show_log)) return false;
-#ifdef EGAROUCID_NNUE_LEAF_LARGE
+#ifdef EGAROUCID_NNUE_HAS_LARGE
     if (!nnue::init_weights(nnue::weights_large, nnue::default_path(file, EGAROUCID_NNUE_LARGE_FILENAME, "EGAROUCID_NNUE_LARGE_FILE"), show_log) ||
         nnue::weights_large.mode != nnue::MODE_RESIDUAL || !nnue::weights_large.ft8 || nnue::weights_large.input_squares ||
         nnue::weights.mode != nnue::MODE_RESIDUAL) {
         std::cerr << "[ERROR] [FATAL] large NNUE for the leaves not loaded (main and large networks must be int8 residual pattern networks)" << std::endl;
         return false;
     }
+#if defined(EGAROUCID_NNUE_LARGE_PV) || defined(EGAROUCID_NNUE_LARGE_NWS)
+    if (nnue::weights_large.W != 512 || nnue::weights_large.H != 32) {
+        std::cerr << "[ERROR] [FATAL] expected a W512/H32 large NNUE" << std::endl;
+        return false;
+    }
+#endif
 #endif
 #ifdef EGAROUCID_EVAL_NNUE_PATTERNS
     // the rows arrive in feature-lane order: only the int8 first layer sums them exactly in any order
@@ -1321,9 +1327,9 @@ inline int mid_evaluate_nnue(Search *search, int raw_pattern = INT_MIN, Nnue_laz
 #endif
 }
 
-#ifdef EGAROUCID_NNUE_LEAF_LARGE
+#ifdef EGAROUCID_NNUE_HAS_LARGE
 #ifdef EGAROUCID_NNUE_OWN_LANES
-#error "EGAROUCID_NNUE_LEAF_LARGE needs the shared pattern rows (EGAROUCID_NNUE_REUSE16)"
+#error "Large NNUE leaves need the shared pattern rows (EGAROUCID_NNUE_REUSE16)"
 #endif
 // the large network's value (pattern value + its correction); raw_pattern: mid_evaluate_raw of this node
 template<int Scale = 1>

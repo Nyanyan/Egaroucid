@@ -684,6 +684,8 @@ inline bool move_list_evaluate(Search *search, std::vector<Flip_value> &move_lis
     Mo_ordering_scope mo_scope(true, is_end_search, depth, moves
 #ifdef EGAROUCID_MO_NNUE_PV_ONLY
         , mo_pv_node
+#elif defined(EGAROUCID_MO_NNUE_PV_ALL)
+        , false  // This overload orders moves for clog search and human-like play.
 #endif
     );
 #endif
@@ -732,13 +734,13 @@ inline bool move_list_evaluate(Search *search, std::vector<Flip_value> &move_lis
     @param searching            flag for terminating this search
 */
 inline bool move_list_evaluate(Search *search, Flip_value move_list[], int canput, uint_fast8_t moves[], int depth, int alpha, int beta, bool is_end_search, bool *searching
-#ifdef EGAROUCID_MO_NNUE_PV_ONLY
+#ifdef EGAROUCID_MO_TRACK_PV_NODE
     , bool mo_pv_node = true
 #endif
 ) {
 #ifdef EGAROUCID_MO_METADATA
     Mo_ordering_scope mo_scope(true, is_end_search, depth, moves
-#ifdef EGAROUCID_MO_NNUE_PV_ONLY
+#ifdef EGAROUCID_MO_TRACK_PV_NODE
         , mo_pv_node
 #endif
     );

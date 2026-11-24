@@ -16,6 +16,8 @@ struct Mo_ordering_scope {
 #endif
 #ifdef EGAROUCID_MO_NNUE_PV_ONLY
         allowed &= pv && pv_node;
+#elif defined(EGAROUCID_MO_NNUE_PV_ALL)
+        allowed = pv ? (!end && pv_node) : allowed;
 #else
         allowed &= !pv;
 #endif

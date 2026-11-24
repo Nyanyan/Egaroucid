@@ -93,7 +93,10 @@ static_assert(EGAROUCID_MO_END_NNUE_MIN_DEPTH >= 0);
 static_assert(EGAROUCID_MO_END_NNUE_MAX_DEPTH >= EGAROUCID_MO_END_NNUE_MIN_DEPTH);
 static_assert(EGAROUCID_MO_END_NNUE_CLOSE_M == 2 || EGAROUCID_MO_END_NNUE_CLOSE_M == 3);
 static_assert(EGAROUCID_MO_END_NNUE_CLOSE_DELTA >= -1);
-#if EGAROUCID_MO_NNUE_MIN_DEPTH > 0 || EGAROUCID_MO_END_NNUE_MIN_DEPTH > 0 || defined(EGAROUCID_MO_STATS)
+#if defined(EGAROUCID_MO_NNUE_PV_ONLY) || defined(EGAROUCID_MO_NNUE_PV_ALL)
+#define EGAROUCID_MO_TRACK_PV_NODE
+#endif
+#if EGAROUCID_MO_NNUE_MIN_DEPTH > 0 || EGAROUCID_MO_END_NNUE_MIN_DEPTH > 0 || defined(EGAROUCID_MO_STATS) || defined(EGAROUCID_MO_NNUE_PV_ALL)
 #define EGAROUCID_MO_METADATA
 #ifndef EGAROUCID_NNUE
 #error "NNUE move ordering and diagnostics require EGAROUCID_NNUE"
@@ -104,6 +107,21 @@ static_assert(EGAROUCID_MO_NNUE_CLOSE_M == 0 || EGAROUCID_MO_NNUE_CLOSE_M == 2 |
 static_assert(EGAROUCID_MO_NNUE_CLOSE_DELTA >= 0);
 #if defined(EGAROUCID_MO_NNUE_PV_ONLY) && EGAROUCID_MO_NNUE_CLOSE_M != 0
 #error "PV_ONLY supports R1 only"
+#endif
+#if defined(EGAROUCID_MO_NNUE_PV_ALL) && (defined(EGAROUCID_MO_NNUE_PV_ONLY) || EGAROUCID_MO_NNUE_CLOSE_M != 0 || defined(EGAROUCID_MO_NNUE_ONLY_NO_TT_MOVE))
+#error "PV_ALL requires unrestricted R1 ordering at PV nodes"
+#endif
+
+// A PV leaf can always use the large network. NWS leaves retain a separate
+// optional distance threshold. LEAF_LARGE is the historical symmetric policy.
+#if defined(EGAROUCID_NNUE_LEAF_LARGE) || defined(EGAROUCID_NNUE_LARGE_PV) || defined(EGAROUCID_NNUE_LARGE_NWS)
+#define EGAROUCID_NNUE_HAS_LARGE
+#endif
+#if defined(EGAROUCID_NNUE_LEAF_LARGE) && (defined(EGAROUCID_NNUE_LARGE_PV) || defined(EGAROUCID_NNUE_LARGE_NWS))
+#error "Choose either the symmetric leaf policy or separate PV/NWS policies"
+#endif
+#ifdef EGAROUCID_NNUE_LARGE_NWS
+static_assert(EGAROUCID_NNUE_LARGE_NWS >= 0);
 #endif
 
 // MPC and null-window leaves keep the historical shared threshold by default.

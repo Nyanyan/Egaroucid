@@ -344,12 +344,29 @@ inline int mid_evaluate_for_search(Search *search, Nnue_lazy_site site = Nnue_la
 #endif
 }
 
-// Leaf value of this node for a search with lower bound alpha (this node's view). With
-// EGAROUCID_NNUE_LEAF_LARGE = C, the large network replaces the main network when the pattern
-// value lies within C discs of alpha; otherwise (and for the auxiliary ordering and dim0 MPC
-// evaluations) the value is mid_evaluate_for_search's.
+#ifdef EGAROUCID_NNUE_HAS_LARGE
+template<bool Pv>
+inline bool use_large_leaf(int pattern_value, int alpha) {
+#ifdef EGAROUCID_NNUE_LEAF_LARGE
+    return std::abs(pattern_value - alpha) <= EGAROUCID_NNUE_LEAF_LARGE * SEARCH_SCORE_SCALE;
+#else
+#ifdef EGAROUCID_NNUE_LARGE_PV
+    if constexpr (Pv) return true;
+#endif
+#ifdef EGAROUCID_NNUE_LARGE_NWS
+    return !Pv && std::abs(pattern_value - alpha) <= EGAROUCID_NNUE_LARGE_NWS * SEARCH_SCORE_SCALE;
+#else
+    return false;
+#endif
+#endif
+}
+#endif
+
+// Pattern value and alpha use this node's perspective. Callers in the
+// full-window search mark both depth-zero and depth-one child evaluations.
+template<bool Pv = false>
 inline int mid_evaluate_for_search_near(Search *search, int alpha, Nnue_lazy_site site = Nnue_lazy_site::other_leaf) {
-#if defined(EGAROUCID_NNUE) && defined(EGAROUCID_NNUE_LEAF_LARGE)
+#if defined(EGAROUCID_NNUE) && defined(EGAROUCID_NNUE_HAS_LARGE)
     bool main_network = true;
 #if EGAROUCID_PV_MO_SHALLOW || defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES) || defined(EGAROUCID_PV_MO_SCORED)
     if (pv_auxiliary_active && search->n_discs == HW2) main_network = false;
@@ -363,7 +380,7 @@ inline int mid_evaluate_for_search_near(Search *search, int alpha, Nnue_lazy_sit
     if (main_network) {
         const int raw = mid_evaluate_raw(search);
         const int pattern_value = mid_evaluate_round<SEARCH_SCORE_SCALE>(raw);
-        if (std::abs(pattern_value - alpha) <= EGAROUCID_NNUE_LEAF_LARGE * SEARCH_SCORE_SCALE) {
+        if (use_large_leaf<Pv>(pattern_value, alpha)) {
             return mid_evaluate_nnue_large<SEARCH_SCORE_SCALE>(search, raw);
         }
         return mid_evaluate_nnue<SEARCH_SCORE_SCALE>(search, raw, site);
@@ -382,7 +399,7 @@ inline int mid_evaluate_for_search_nws_leaf(Search *search, int alpha) {
 #if EGAROUCID_PV_MO_SHALLOW || defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES) || defined(EGAROUCID_PV_MO_SCORED)
     if (pv_auxiliary_active && search->n_discs == HW2) return -search_score_from_disc(end_evaluate(&search->board));
 #endif
-#if defined(EGAROUCID_NNUE) && (defined(EGAROUCID_NNUE_LAZY) || defined(EGAROUCID_NNUE_LAZY_LEAF_ALWAYS) || defined(EGAROUCID_NNUE_LAZY_STATS))
+#if defined(EGAROUCID_NNUE) && (defined(EGAROUCID_NNUE_LAZY) || defined(EGAROUCID_NNUE_LAZY_LEAF_ALWAYS) || defined(EGAROUCID_NNUE_LAZY_STATS) || defined(EGAROUCID_NNUE_LARGE_NWS))
 #if USE_SEPARATE_MID_MOVE_ORDERING_EVALUATION
     if (search->use_separate_shallow_evaluation) {
         return -mid_evaluate_for_search(search, Nnue_lazy_site::nws_leaf);
@@ -390,8 +407,8 @@ inline int mid_evaluate_for_search_nws_leaf(Search *search, int alpha) {
 #endif
     const int raw = mid_evaluate_raw(search);
     const int pattern_value = -mid_evaluate_round<SEARCH_SCORE_SCALE>(raw);
-#ifdef EGAROUCID_NNUE_LEAF_LARGE
-    if (std::abs(pattern_value - alpha) <= EGAROUCID_NNUE_LEAF_LARGE * SEARCH_SCORE_SCALE) {
+#if defined(EGAROUCID_NNUE_LEAF_LARGE) || defined(EGAROUCID_NNUE_LARGE_NWS)
+    if (use_large_leaf<false>(pattern_value, alpha)) {
         return -mid_evaluate_nnue_large<SEARCH_SCORE_SCALE>(search, raw);
     }
 #endif

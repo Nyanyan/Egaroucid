@@ -97,9 +97,8 @@ struct Weights {
 };
 inline Weights weights;
 inline Weights uncertainty_weights;  // optional second network (per-position uncertainty for MPC)
-#ifdef EGAROUCID_NNUE_LEAF_LARGE
-// EGAROUCID_NNUE_LEAF_LARGE = C: a second, larger residual network that replaces the main network at
-// leaves whose pattern value lies within C discs of alpha (evaluate_move_ordering.hpp)
+#ifdef EGAROUCID_NNUE_HAS_LARGE
+// Second residual network for the leaves selected in evaluate_move_ordering.hpp.
 inline Weights weights_large;
 #endif
 #ifdef EGAROUCID_NNUE_PATTERNS16
