@@ -168,13 +168,17 @@ inline void move_ordering_init() {
 
 #include "mo_nnue.hpp"
 
-// Weight of the static-evaluation term of midgame move ordering, in percent of the tuned weight
-// (EGAROUCID_MO_NNUE_W_MUL when the NNUE value is used, EGAROUCID_MO_PATTERN_W_MUL otherwise; both 100 by default).
-inline int mo_static_value_weight(int w) {
+// Percent of the original ordering coefficient. Callers pass !is_end_search
+// for midgame; table hits retain their original coefficient at every depth.
+inline int mo_static_value_weight(int w, bool midgame, int midgame_pattern_percent = EGAROUCID_MO_PATTERN_W_MUL) {
 #ifdef EGAROUCID_MO_METADATA
     if (Mo_ordering_scope::use_r1) return w * EGAROUCID_MO_NNUE_W_MUL / 100;
 #endif
-    return w * EGAROUCID_MO_PATTERN_W_MUL / 100;
+    return w * (midgame ? midgame_pattern_percent : EGAROUCID_MO_END_PATTERN_W_MUL) / 100;
+}
+
+inline int mo_shallow_nws_value_weight(bool midgame) {
+    return mo_static_value_weight(W_NWS_VALUE, midgame, EGAROUCID_MO_SHALLOW_NWS_PATTERN_W_MUL);
 }
 
 inline int move_ordering_mid_evaluate(
@@ -328,14 +332,14 @@ inline void move_evaluate(Search *search, Flip_value *flip_value, int alpha, int
 #endif
         switch (depth) {
             case 0:
-                flip_value->value += (SEARCH_SCORE_MAX - move_ordering_mid_evaluate(search, flip_value, use_dynamic_ordering)) * mo_static_value_weight(W_VALUE) / SEARCH_SCORE_SCALE;
+                flip_value->value += (SEARCH_SCORE_MAX - move_ordering_mid_evaluate(search, flip_value, use_dynamic_ordering)) * mo_static_value_weight(W_VALUE, use_dynamic_ordering) / SEARCH_SCORE_SCALE;
                 break;
             case 1:
                 if (has_tt_value) {
                     flip_value->value += W_TT_BONUS;
                     flip_value->value += (SEARCH_SCORE_MAX - child_value) * (W_VALUE + W_VALUE_DEEP_ADDITIONAL) / SEARCH_SCORE_SCALE;
                 } else {
-                    flip_value->value += (SEARCH_SCORE_MAX - move_ordering_mid_evaluate(search, flip_value, use_dynamic_ordering)) * mo_static_value_weight((W_VALUE + W_VALUE_DEEP_ADDITIONAL)) / SEARCH_SCORE_SCALE;
+                    flip_value->value += (SEARCH_SCORE_MAX - move_ordering_mid_evaluate(search, flip_value, use_dynamic_ordering)) * mo_static_value_weight(W_VALUE + W_VALUE_DEEP_ADDITIONAL, use_dynamic_ordering) / SEARCH_SCORE_SCALE;
                 }
                 break;
             default:
@@ -343,7 +347,7 @@ inline void move_evaluate(Search *search, Flip_value *flip_value, int alpha, int
                     flip_value->value += W_TT_BONUS;
                     flip_value->value += (SEARCH_SCORE_MAX - child_value) * (W_VALUE + depth * W_VALUE_DEEP_ADDITIONAL) / SEARCH_SCORE_SCALE;
                 } else {
-                    flip_value->value += (SEARCH_SCORE_MAX - move_ordering_mid_evaluate(search, flip_value, use_dynamic_ordering)) * mo_static_value_weight((W_VALUE + depth * W_VALUE_DEEP_ADDITIONAL)) / SEARCH_SCORE_SCALE;
+                    flip_value->value += (SEARCH_SCORE_MAX - move_ordering_mid_evaluate(search, flip_value, use_dynamic_ordering)) * mo_static_value_weight(W_VALUE + depth * W_VALUE_DEEP_ADDITIONAL, use_dynamic_ordering) / SEARCH_SCORE_SCALE;
                 }
                 break;
         }
@@ -383,14 +387,14 @@ inline void move_evaluate_nws(Search *search, Flip_value *flip_value, int alpha,
 #endif
         switch (depth) {
             case 0:
-                flip_value->value += (SEARCH_SCORE_MAX - move_ordering_mid_evaluate(search, flip_value, cache_static_eval)) * mo_static_value_weight(W_NWS_VALUE) / SEARCH_SCORE_SCALE;
+                flip_value->value += (SEARCH_SCORE_MAX - move_ordering_mid_evaluate(search, flip_value, cache_static_eval)) * mo_shallow_nws_value_weight(use_dynamic_ordering) / SEARCH_SCORE_SCALE;
                 break;
             case 1:
                 if (has_tt_value) {
                     flip_value->value += W_NWS_TT_BONUS;
                     flip_value->value += (SEARCH_SCORE_MAX - child_value) * (W_NWS_VALUE + W_NWS_VALUE_DEEP_ADDITIONAL) / SEARCH_SCORE_SCALE;
                 } else {
-                    flip_value->value += (SEARCH_SCORE_MAX - move_ordering_mid_evaluate(search, flip_value, cache_static_eval)) * mo_static_value_weight((W_NWS_VALUE + W_NWS_VALUE_DEEP_ADDITIONAL)) / SEARCH_SCORE_SCALE;
+                    flip_value->value += (SEARCH_SCORE_MAX - move_ordering_mid_evaluate(search, flip_value, cache_static_eval)) * mo_static_value_weight(W_NWS_VALUE + W_NWS_VALUE_DEEP_ADDITIONAL, use_dynamic_ordering) / SEARCH_SCORE_SCALE;
                 }
                 break;
             default:
@@ -398,7 +402,7 @@ inline void move_evaluate_nws(Search *search, Flip_value *flip_value, int alpha,
                     flip_value->value += W_NWS_TT_BONUS;
                     flip_value->value += (SEARCH_SCORE_MAX - child_value) * (W_NWS_VALUE + depth * W_NWS_VALUE_DEEP_ADDITIONAL) / SEARCH_SCORE_SCALE;
                 } else {
-                    flip_value->value += (SEARCH_SCORE_MAX - move_ordering_mid_evaluate(search, flip_value, cache_static_eval)) * mo_static_value_weight((W_NWS_VALUE + depth * W_NWS_VALUE_DEEP_ADDITIONAL)) / SEARCH_SCORE_SCALE;
+                    flip_value->value += (SEARCH_SCORE_MAX - move_ordering_mid_evaluate(search, flip_value, cache_static_eval)) * mo_static_value_weight(W_NWS_VALUE + depth * W_NWS_VALUE_DEEP_ADDITIONAL, use_dynamic_ordering) / SEARCH_SCORE_SCALE;
                 }
                 break;
         }
@@ -443,14 +447,14 @@ inline void move_evaluate_nws_from_sibling_base(
 #endif
         switch (depth) {
             case 0:
-                flip_value->value += (SEARCH_SCORE_MAX - move_ordering_mid_evaluate(search, flip_value, cache_static_eval)) * mo_static_value_weight(W_NWS_VALUE) / SEARCH_SCORE_SCALE;
+                flip_value->value += (SEARCH_SCORE_MAX - move_ordering_mid_evaluate(search, flip_value, cache_static_eval)) * mo_shallow_nws_value_weight(use_dynamic_ordering) / SEARCH_SCORE_SCALE;
                 break;
             case 1:
                 if (has_tt_value) {
                     flip_value->value += W_NWS_TT_BONUS;
                     flip_value->value += (SEARCH_SCORE_MAX - child_value) * (W_NWS_VALUE + W_NWS_VALUE_DEEP_ADDITIONAL) / SEARCH_SCORE_SCALE;
                 } else {
-                    flip_value->value += (SEARCH_SCORE_MAX - move_ordering_mid_evaluate(search, flip_value, cache_static_eval)) * mo_static_value_weight((W_NWS_VALUE + W_NWS_VALUE_DEEP_ADDITIONAL)) / SEARCH_SCORE_SCALE;
+                    flip_value->value += (SEARCH_SCORE_MAX - move_ordering_mid_evaluate(search, flip_value, cache_static_eval)) * mo_static_value_weight(W_NWS_VALUE + W_NWS_VALUE_DEEP_ADDITIONAL, use_dynamic_ordering) / SEARCH_SCORE_SCALE;
                 }
                 break;
             default:
@@ -458,7 +462,7 @@ inline void move_evaluate_nws_from_sibling_base(
                     flip_value->value += W_NWS_TT_BONUS;
                     flip_value->value += (SEARCH_SCORE_MAX - child_value) * (W_NWS_VALUE + depth * W_NWS_VALUE_DEEP_ADDITIONAL) / SEARCH_SCORE_SCALE;
                 } else {
-                    flip_value->value += (SEARCH_SCORE_MAX - move_ordering_mid_evaluate(search, flip_value, cache_static_eval)) * mo_static_value_weight((W_NWS_VALUE + depth * W_NWS_VALUE_DEEP_ADDITIONAL)) / SEARCH_SCORE_SCALE;
+                    flip_value->value += (SEARCH_SCORE_MAX - move_ordering_mid_evaluate(search, flip_value, cache_static_eval)) * mo_static_value_weight(W_NWS_VALUE + depth * W_NWS_VALUE_DEEP_ADDITIONAL, use_dynamic_ordering) / SEARCH_SCORE_SCALE;
                 }
                 break;
         }
