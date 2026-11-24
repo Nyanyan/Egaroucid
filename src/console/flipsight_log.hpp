@@ -94,7 +94,7 @@ class SessionLog {
             "); reconnecting in " + std::to_string(f.value("retry_ms", Millis(0))) + " ms to refresh state.";
         if (event == "stream_connected") return "Event stream connected.";
         if (event == "book_generation_started") return "Generating FlipSight book for match " + std::to_string(id) +
-            " (" + std::to_string(f.at("positions").get<size_t>()) + " positions).";
+            " (" + std::to_string(f.value("threads", 1)) + " threads).";
         if (event == "book_generation_finished") return "Updated FlipSight book for match " + std::to_string(id) +
             " at " + f.at("path").get<std::string>() + ".";
         if (event == "book_generation_skipped") return "Skipped FlipSight book generation for match " + std::to_string(id) +

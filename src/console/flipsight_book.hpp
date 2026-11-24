@@ -4,7 +4,6 @@
 #include "../engine/contest_book.hpp"
 #include <map>
 #include <mutex>
-#include <unordered_set>
 #ifndef _WIN32
 #include <fcntl.h>
 #include <sys/file.h>
@@ -81,12 +80,17 @@ inline std::optional<History> record_history(const Json& squares, const Json& co
 }
 
 struct BookLesson {
-    std::string start;
-    std::vector<Board> positions;
+    struct Line {
+        History moves;
+        int own;
+        std::optional<int> black_score;
+    };
+    std::string start, match_key;
+    std::vector<Line> lines;
     size_t records_seen = 0, records_used = 0;
 };
 
-inline BookLesson book_lesson(const LostMatch& loss) {
+inline BookLesson book_lesson(const FinishedMatch& loss) {
     auto state = loss.snapshot.value("state", Json::object());
     if (!state.is_object()) state = Json::object();
     auto opening = parse_history(state.value("opening_history", Json()));
@@ -115,9 +119,10 @@ inline BookLesson book_lesson(const LostMatch& loss) {
     }
 
     if (!legs.is_array() || legs.empty() || legs.size() > 2) return {};
-    constexpr int max_discs = HW2 - 30;
-    BookLesson result{start.text(), {}, legs.size()};
-    std::unordered_set<Board, Contest_book_hash> seen;
+    const auto& snapshot = loss.snapshot;
+    auto key = Json::array({snapshot.at("id"), snapshot.value("room_created_at", Json()),
+        snapshot.value("round_no", Json()), snapshot.value("bot_a", Json()), snapshot.value("bot_b", Json())}).dump();
+    BookLesson result{start.text(), std::move(key), {}, legs.size()};
     for (size_t i = 0; i < legs.size(); ++i) {
         const auto& leg = legs[i];
         if (!leg.is_object()) continue;
@@ -131,22 +136,30 @@ inline BookLesson book_lesson(const LostMatch& loss) {
             own = color == "B" ? 1 : 2;
         }
         BookPosition current = start;
-        std::vector<Board> line;
+        History moves;
         bool valid = true;
         for (auto [color, square] : *history) {
-            if (!current.align(color)) { valid = false; break; }
-            if (color == own && square >= 0 && current.board.n_discs() <= max_discs)
-                line.push_back(current.board);
+            if (current.board.is_end()) {
+                if (square == -1) continue;
+                valid = false; break;
+            }
+            if (current.turn != color) moves.emplace_back(current.turn, -1);
             if (!current.play(color, square)) { valid = false; break; }
+            moves.emplace_back(color, square);
         }
-        if (!valid) continue;
-        // Include a bot turn that timed out before a move was recorded.
-        if (current.turn == own && current.board.n_discs() <= max_discs && current.board.get_legal())
-            line.push_back(current.board);
-        if (!line.empty()) ++result.records_used;
-        for (const Board& board : line)
-            if (seen.insert(representative_board(board)).second) result.positions.push_back(board);
+        if (!valid || moves.empty()) continue;
+        std::optional<int> black_score;
+        const auto scores = leg.value("result_discs", leg.value("discs", Json()));
+        if (current.board.is_end()) {
+            black_score = (current.turn == 1 ? 1 : -1) * (current.board.count_player() - current.board.count_opponent());
+            if (scores.is_array() && scores.size() == 2 && scores[0].is_number_integer() && scores[1].is_number_integer()) {
+                auto black = integer(scores[0]), white = integer(scores[1]);
+                if (black >= 0 && white >= 0 && black <= HW2 && white <= HW2) black_score = static_cast<int>(black - white);
+            }
+        }
+        result.lines.push_back({std::move(moves), own, black_score});
     }
+    result.records_used = result.lines.size();
     return result;
 }
 
@@ -196,6 +209,16 @@ class FlipSightBook {
 public:
     FlipSightBook(std::string directory, bool show_log) : directory(std::move(directory)), show_log(show_log) {}
 
+    const std::string& root() const { return directory; }
+
+    Contest_book load(const std::string& start) const {
+        Contest_book book;
+        auto path = contest_book_path_for_start(directory, start);
+        if (std::filesystem::exists(path) && !book.init(path.string(), show_log))
+            throw std::runtime_error("Cannot read the existing FlipSight book");
+        return book;
+    }
+
     bool find(const Leg& leg, const Board& board, Search_result* result) {
         auto start = book_start(leg);
         if (start.empty()) return false;
@@ -211,7 +234,8 @@ public:
         return found->second.get_search_result(board, result);
     }
 
-    std::filesystem::path publish(const BookLesson& lesson, const std::vector<std::pair<Board, Search_result>>& results) {
+    std::filesystem::path publish(const BookLesson& lesson, const std::vector<std::pair<Board, Search_result>>& results,
+            const Contest_book* incumbent = nullptr) {
         std::filesystem::create_directories(directory);
         BookWriteLock lock(std::filesystem::path(directory) / ".flipsight.lock");
         const auto& start = lesson.start;
@@ -228,6 +252,13 @@ public:
         const auto filename = path.filename().string();
         const auto& initial = filename == exact_name || filename.ends_with("_" + exact_name) ? start : representative;
         for (const auto& [board, result] : results) {
+            if (incumbent) {
+                Search_result before, now;
+                bool had_move = incumbent->get_search_result(board, &before);
+                bool has_move = updated.get_search_result(board, &now);
+                if (had_move != has_move || (had_move && (before.policy != now.policy || before.value != now.value)))
+                    throw std::runtime_error("FlipSight book changed during match verification");
+            }
             if (!updated.set_search_result(board, result)) throw std::runtime_error("Invalid FlipSight book move");
         }
         auto temp = path;

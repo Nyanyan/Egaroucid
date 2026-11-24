@@ -11,7 +11,7 @@
 #include <unistd.h>
 #endif
 #include "flipsight_session.hpp"
-#include "flipsight_book.hpp"
+#include "flipsight_book_learning.hpp"
 #include "option.hpp"
 #include "info.hpp"
 
@@ -84,41 +84,84 @@ inline MoveResult engine_search(const Leg& leg, bool pondering, int id, bool* se
         has_value};
 }
 
-inline void generate_book(FlipSightBook& book, const LostMatch& loss, const Options& options, const Event& log) {
+inline constexpr int FLIPSIGHT_BOOK_THREAD_ID = 16; // Live matches use IDs 0 through 15.
+
+inline void generate_book(FlipSightBook& book, const FinishedMatch& loss, const Event& log) {
+    const auto began = now_ms();
     auto match_id = loss.snapshot.at("id");
     auto lesson = book_lesson(loss);
-    if (lesson.positions.empty()) {
-        log("book_generation_skipped", {{"match_id", match_id}, {"reason", "No usable opening moves"}}, false);
+    if (lesson.lines.empty()) {
+        log("book_generation_skipped", {{"match_id", match_id}, {"reason", "No usable game record"}}, false);
         return;
     }
-    log("book_generation_started", {{"match_id", match_id}, {"positions", lesson.positions.size()}}, false);
-    constexpr int level = 19;
-    constexpr Millis position_limit_ms = 2000;
-    std::vector<std::pair<Board, Search_result>> results;
-    for (const auto& board : lesson.positions) {
-        if (interrupted) return;
+    BookArchive archive(book, lesson.start);
+    if (integer(match_id) > 0 && lesson.lines.size() != 2) {
+        archive.add(lesson);
+        log("book_generation_skipped", {{"match_id", match_id}, {"reason", "Paired replay requires both boards"}}, false);
+        return;
+    }
+    const int threads = static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
+    const BookSearch search = [&](const Board& board, uint64_t legal, int depth, Millis limit) -> std::optional<Search_result> {
         bool searching = true;
-        auto result = search_with_stop(position_limit_ms, &searching, [&] {
-            return ai_searching_thread_id(board, level, false, 0, options.n_threads > 1, false, THREAD_ID_NONE, &searching);
+        const int empties = HW2 - board.n_discs();
+        depth = std::min(depth, empties);
+        const bool exact = depth == empties;
+        const int selectivity = exact || depth <= 14 ? MPC_100_LEVEL : depth >= 22 ? MPC_98_LEVEL : MPC_88_LEVEL;
+        const bool parallel = threads > 1;
+        auto result = search_with_stop(limit, &searching, [&] {
+            auto copy = board;
+            ::Search search_state(&copy, selectivity, parallel, false);
+            search_state.thread_id = FLIPSIGHT_BOOK_THREAD_ID;
+            auto [value, policy] = first_nega_scout_legal(&search_state, -SCORE_MAX, SCORE_MAX, depth,
+                exact, {}, legal, tim(), &searching);
+            Search_result result;
+            if (searching && is_valid_score(value) && is_valid_policy(policy) && (legal & (1ULL << policy))) {
+                result.value = value;
+                result.policy = policy;
+                result.depth = depth;
+                result.is_end_search = exact;
+                result.probability = SELECTIVITY_PERCENTAGE[selectivity];
+            }
+            return result;
         });
-        if (result.depth > 0 && is_valid_policy(result.policy) && (board.get_legal() & (1ULL << result.policy)) &&
-                is_valid_score(result.value))
-            results.emplace_back(board, result);
-    }
+        if (result.depth != depth) return {};
+        return result;
+    };
+    const std::function<bool()> stopping = [] { return interrupted != 0; };
+    BookLearner learner(lesson, search, stopping);
+    thread_pool.grow(threads - 1);
+    thread_pool.set_max_thread_size(FLIPSIGHT_BOOK_THREAD_ID, threads - 1);
+    auto incumbent = book.load(lesson.start);
+    learner.load(archive.add(lesson));
+    log("book_generation_started", {{"match_id", match_id}, {"boards", lesson.lines.size()}, {"threads", threads},
+        {"budget_ms", 240000}}, false);
+    learner.seed(began + 25000);
+    learner.deepen(std::min(began + 125000, now_ms() + 100000));
+    auto replacements = learner.compare(std::min(began + 190000, now_ms() + 65000));
+    std::erase_if(replacements, [&](const auto& replacement) {
+        Search_result existing;
+        return incumbent.get_search_result(replacement.first, &existing) && existing.policy == replacement.second.policy;
+    });
+    Json totals = Json::object();
+    bool accepted = learner.verify(incumbent, replacements, std::min(began + 235000, now_ms() + 45000), totals);
+    archive.add_analysis(learner.observations());
     if (interrupted) return;
-    if (results.empty()) {
-        log("book_generation_skipped", {{"match_id", match_id}, {"reason", "No completed opening searches"}}, false);
+    Json fields = {{"match_id", match_id}, {"searches", learner.searches()}, {"replays", learner.replays()},
+        {"positions", replacements.size()}, {"totals", totals}, {"elapsed_ms", now_ms() - began}};
+    if (!accepted || now_ms() >= began + 240000) {
+        fields["reason"] = replacements.empty() ? "No verified improvement at a played move" : "Replay did not confirm an improvement";
+        log("book_generation_skipped", fields, false);
         return;
     }
-    auto path = book.publish(lesson, results);
-    log("book_generation_finished", {{"match_id", match_id}, {"positions", results.size()}, {"path", path.string()}}, false);
+    fields["path"] = book.publish(lesson, replacements, &incumbent).string();
+    log("book_generation_finished", fields, false);
 }
 
 class TableAger {
     std::mutex mutex;
     std::condition_variable wake;
     size_t pending = 0;
-    bool stopping = false;
+    bool stopping = false, held = false, aging = false;
     bool previous_auto_reset;
     std::thread worker;
 public:
@@ -130,12 +173,18 @@ public:
                 while (true) {
                     {
                         std::unique_lock<std::mutex> lock(mutex);
-                        wake.wait(lock, [&] { return stopping || pending; });
+                        wake.wait(lock, [&] { return stopping || (pending && !held); });
                         if (!pending) return;
                         --pending;
+                        aging = true;
                     }
                     auto started = now_ms();
                     transposition_table.reset_importance_concurrent();
+                    {
+                        std::lock_guard<std::mutex> lock(mutex);
+                        aging = false;
+                    }
+                    wake.notify_all();
                     if (log) log("table_aged", {{"elapsed_ms", now_ms() - started}}, false);
                     else if (show_log) std::cerr << "[FlipSight] transposition table aged after match completion\n";
                 }
@@ -145,6 +194,12 @@ public:
     void enqueue() {
         { std::lock_guard<std::mutex> lock(mutex); ++pending; }
         wake.notify_all();
+    }
+    void hold(bool value) {
+        std::unique_lock<std::mutex> lock(mutex);
+        held = value;
+        if (held) wake.wait(lock, [&] { return !aging; });
+        else wake.notify_all();
     }
     ~TableAger() {
         { std::lock_guard<std::mutex> lock(mutex); stopping = true; }
@@ -231,9 +286,16 @@ inline int run(Options* options, const Event& log) {
     configuration["hash_level"] = options->hash_level;
 #endif
     log("ready", configuration, false);
-    Learn learn;
-    if (!options->flipsight_no_new_book) learn = [&](const LostMatch& loss) { generate_book(book, loss, *options, log); };
-    int result = run_session(controller, call, stream, environment, log, [] { return interrupted != 0; }, {}, learn);
+    Learn learn, archive;
+    if (!options->flipsight_no_new_book) {
+        learn = [&](const FinishedMatch& loss) { generate_book(book, loss, log); };
+        archive = [&](const FinishedMatch& match) {
+            auto lesson = book_lesson(match);
+            if (!lesson.lines.empty()) BookArchive(book, lesson.start).add(lesson);
+        };
+    }
+    int result = run_session(controller, call, stream, environment, log, [] { return interrupted != 0; }, {}, learn, archive,
+        [&](bool held) { ager.hold(held); });
     std::signal(SIGINT, old_int);
     std::signal(SIGTERM, old_term);
     return result;

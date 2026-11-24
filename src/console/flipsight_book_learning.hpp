@@ -1,0 +1,503 @@
+/* Egaroucid Project: FlipSight opening book learning. GPL-3.0-or-later. */
+#pragma once
+#include "flipsight_book.hpp"
+#include <unordered_set>
+
+namespace flipsight {
+
+// The archive is keyed by the same opening symmetry as the playing book.
+class BookArchive {
+    std::filesystem::path directory, path;
+
+    Json read() const {
+        if (!std::filesystem::exists(path)) return {{"records", Json::object()}, {"analysis", Json::object()}};
+        std::ifstream input(path);
+        auto data = Json::parse(input);
+        if (!data.at("records").is_object() || !data.at("analysis").is_object())
+            throw std::runtime_error("Invalid FlipSight book learning file");
+        return data;
+    }
+
+    void save(const Json& data) const {
+        auto temp = path;
+        temp += ".tmp";
+        try {
+            std::ofstream output(temp);
+            output << data << '\n';
+            output.close();
+            if (!output) throw std::runtime_error("Cannot write the FlipSight book learning file");
+            std::filesystem::rename(temp, path);
+        } catch (...) {
+            std::error_code ignored;
+            std::filesystem::remove(temp, ignored);
+            throw;
+        }
+    }
+
+public:
+    BookArchive(const FlipSightBook& book, const std::string& start) : directory(book.root()) {
+        std::string representative;
+        if (!contest_book_representative_start(start, &representative)) throw std::runtime_error("Invalid FlipSight book start");
+        path = directory / (contest_book_sanitize_name(representative) + ".learning.json");
+    }
+
+    Json add(const BookLesson& lesson) const {
+        std::filesystem::create_directories(directory);
+        BookWriteLock lock(directory / ".flipsight.lock");
+        auto data = read();
+        Json lines = Json::array();
+        for (const auto& line : lesson.lines) lines.push_back({{"moves", line.moves},
+            {"score", line.black_score ? Json(*line.black_score) : Json()}});
+        Json record = {{"start", lesson.start}, {"lines", lines}};
+        auto& previous = data["records"][lesson.match_key];
+        if (previous != record) {
+            previous = std::move(record);
+            save(data);
+        }
+        return data;
+    }
+
+    void add_analysis(const Json& observations) const {
+        if (observations.empty()) return;
+        BookWriteLock lock(directory / ".flipsight.lock");
+        auto data = read();
+        for (const auto& [board, moves] : observations.items()) {
+            for (const auto& [policy, sample] : moves.items()) {
+                auto& old = data["analysis"][board][policy];
+                bool expanded = sample.at("expanded") == true || (old.is_object() && old.at("expanded") == true);
+                if (old.is_null() || sample.at("depth") >= old.at("depth")) old = sample;
+                old["expanded"] = expanded;
+            }
+        }
+        save(data);
+    }
+};
+
+struct ReplayPly {
+    Board board;
+    int turn, policy;
+    uint64_t table_moves = 0;
+};
+
+struct ReplayLine {
+    std::vector<ReplayPly> moves;
+    BookPosition final;
+};
+
+inline BookPosition opening_position(const std::string& start) {
+    BookPosition position;
+    if (!position.board.from_str(start)) throw std::runtime_error("Invalid FlipSight replay start");
+    position.turn = start.back() == 'X' ? 1 : 2;
+    return position;
+}
+
+inline ReplayLine replay_line(const std::string& start, const History& moves) {
+    ReplayLine line{{}, opening_position(start)};
+    for (const auto& [color, square] : moves) {
+        auto& position = line.final;
+        if (position.board.is_end() || position.turn != color) throw std::runtime_error("Invalid FlipSight replay move order");
+        line.moves.push_back({position.board, color, 63 - square});
+        if (!position.play(color, square)) throw std::runtime_error("Illegal FlipSight replay move");
+    }
+    return line;
+}
+
+inline Board book_after(Board board, int policy) {
+    if (policy == HW2) board.pass();
+    else {
+        Flip flip;
+        calc_flip(&flip, &board, policy);
+        board.move_board(&flip);
+    }
+    return board;
+}
+
+inline bool book_terminal(const Board& board) {
+    return !board.get_legal() && !Board{board.opponent, board.player}.get_legal();
+}
+
+class BookGraph {
+    struct Edge {
+        bool expanded = false;
+        int value = SCORE_UNDEFINED, depth = -1;
+    };
+    struct Node {
+        std::map<int, Edge> edges;
+        std::optional<int> terminal, estimate;
+        std::optional<Board> orientation;
+    };
+    using Scores = std::unordered_map<Board, int, Contest_book_hash>;
+    std::unordered_map<Board, Node, Contest_book_hash> nodes;
+    Json changes = Json::object();
+    Scores scores;
+
+    int edge_value(const Board& board, int policy, const Edge& edge) {
+        if (edge.expanded) {
+            auto child = representative_board(book_after(board, policy));
+            auto value = backed_value(child);
+            if (value != SCORE_UNDEFINED) return -value;
+        }
+        return edge.value;
+    }
+
+    int backed_value(const Board& board) {
+        auto cached = scores.find(board);
+        if (cached != scores.end()) return cached->second;
+        auto found = nodes.find(board);
+        if (found == nodes.end()) return SCORE_UNDEFINED;
+        const auto& node = found->second;
+        int value = node.terminal.value_or(SCORE_UNDEFINED);
+        if (!node.terminal) for (const auto& [policy, edge] : node.edges) {
+            int candidate = edge_value(board, policy, edge);
+            if (is_valid_score(candidate) && (!is_valid_score(value) || candidate > value)) value = candidate;
+        }
+        if (!is_valid_score(value) && node.estimate) value = *node.estimate;
+        scores.emplace(board, value);
+        return value;
+    }
+
+    std::optional<std::pair<Board, int>> leaf(const Board& board, std::unordered_set<Board, Contest_book_hash>& seen) {
+        if (!seen.insert(board).second) return {};
+        auto it = nodes.find(board);
+        if (it == nodes.end() || it->second.terminal || book_terminal(board)) return {};
+        auto& node = it->second;
+        std::vector<std::pair<int, int>> ranked;
+        for (const auto& [policy, edge] : node.edges) {
+            int value = edge_value(board, policy, edge);
+            ranked.emplace_back(is_valid_score(value) ? value : -SCORE_MAX - 1, policy);
+        }
+        std::stable_sort(ranked.begin(), ranked.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+        for (const auto& [value, policy] : ranked) {
+            if (!node.edges.at(policy).expanded) return std::pair{board, policy};
+            auto next = leaf(representative_board(book_after(board, policy)), seen);
+            if (next) return next;
+        }
+        if (unexplored(board)) return std::pair{board, MOVE_UNDEFINED};
+        return {};
+    }
+
+    void add_child(const Board& board, int policy) {
+        auto child = representative_board(book_after(board, policy));
+        auto& node = nodes[child];
+        if (child.is_end()) {
+            if (!node.terminal) node.terminal = child.count_player() - child.count_opponent();
+        }
+        else if (!child.get_legal()) {
+            node.edges[HW2].expanded = true;
+            nodes.try_emplace(representative_board(book_after(child, HW2)));
+        }
+    }
+
+public:
+    void add_line(const ReplayLine& line, const Json& black_score, bool current = false) {
+        for (const auto& ply : line.moves) {
+            int symmetry;
+            auto board = representative_board(ply.board, &symmetry);
+            int policy = ply.policy == HW2 ? HW2 : convert_coord_to_representative_board(ply.policy, symmetry);
+            auto& node = nodes[board];
+            if (current || !node.orientation) node.orientation = ply.board;
+            node.edges[policy].expanded = true;
+        }
+        auto board = representative_board(line.final.board);
+        auto& node = nodes[board];
+        if (current || !node.orientation) node.orientation = line.final.board;
+        if (book_terminal(line.final.board)) {
+            auto raw = board.count_player() - board.count_opponent();
+            node.terminal = black_score.is_number_integer() ?
+                (line.final.turn == 1 ? 1 : -1) * black_score.get<int>() : raw;
+        } else {
+            ::Search search(&board, MPC_100_LEVEL, false, false);
+            node.estimate = search_score_to_disc(mid_evaluate_diff(&search));
+        }
+    }
+
+    void load_analysis(const Json& analysis) {
+        for (const auto& [text, moves] : analysis.items()) {
+            Board board;
+            if (!board.from_str(text) || !(board == representative_board(board)) || board.is_end())
+                throw std::runtime_error("Invalid stored FlipSight analysis position");
+            auto legal = board.get_legal();
+            for (const auto& [name, sample] : moves.items()) {
+                int policy = std::stoi(name);
+                int value = sample.at("value").get<int>();
+                int depth = sample.at("depth").get<int>();
+                if (!is_valid_policy(policy) || !(legal & (1ULL << policy)) || !is_valid_score(value) || depth < 1 || depth > HW2)
+                    throw std::runtime_error("Invalid stored FlipSight analysis move");
+                auto& edge = nodes[board].edges[policy];
+                edge.value = value;
+                edge.depth = depth;
+                edge.expanded |= sample.at("expanded").get<bool>();
+                if (edge.expanded) add_child(board, policy);
+            }
+        }
+    }
+
+    bool has_deviation(const Board& oriented, int depth) const {
+        auto found = nodes.find(representative_board(oriented));
+        return found != nodes.end() && std::any_of(found->second.edges.begin(), found->second.edges.end(),
+            [depth](const auto& item) { return !item.second.expanded && item.second.depth >= depth; });
+    }
+
+    uint64_t unexplored(const Board& oriented) const {
+        int symmetry;
+        auto board = representative_board(oriented, &symmetry);
+        uint64_t legal = oriented.get_legal();
+        auto found = nodes.find(board);
+        if (found != nodes.end()) for (const auto& [policy, edge] : found->second.edges) {
+            if (edge.expanded && is_valid_policy(policy))
+                legal &= ~(1ULL << convert_coord_from_representative_board(policy, symmetry));
+        }
+        return legal;
+    }
+
+    void observe(const Board& oriented, int policy, int value, int depth, bool expanded) {
+        int symmetry;
+        auto board = representative_board(oriented, &symmetry);
+        auto canonical_policy = convert_coord_to_representative_board(policy, symmetry);
+        auto& edge = nodes[board].edges[canonical_policy];
+        if (depth >= edge.depth) { edge.value = value; edge.depth = depth; }
+        edge.expanded |= expanded;
+        if (edge.expanded) add_child(oriented, policy);
+        changes[board.to_str()][std::to_string(canonical_policy)] =
+            {{"value", edge.value}, {"depth", edge.depth}, {"expanded", edge.expanded}};
+        scores.clear();
+    }
+
+    const Json& observations() const { return changes; }
+
+    std::optional<std::pair<Board, int>> expansion(const Board& start) {
+        std::unordered_set<Board, Contest_book_hash> seen;
+        return leaf(representative_board(start), seen);
+    }
+
+    Board orientation(const Board& canonical) const { return nodes.at(canonical).orientation.value_or(canonical); }
+
+    std::pair<int, int> best(const Board& oriented) {
+        int symmetry;
+        auto board = representative_board(oriented, &symmetry);
+        auto found = nodes.find(board);
+        int best_policy = MOVE_UNDEFINED, best_value = -SCORE_MAX - 1;
+        if (found != nodes.end()) for (const auto& [policy, edge] : found->second.edges) {
+            int value = edge_value(board, policy, edge);
+            if (is_valid_policy(policy) && is_valid_score(value) && value > best_value) {
+                best_policy = convert_coord_from_representative_board(policy, symmetry);
+                best_value = value;
+            }
+        }
+        return {best_policy, best_value};
+    }
+
+    int score(const Board& oriented, int policy) {
+        int symmetry;
+        auto board = representative_board(oriented, &symmetry);
+        auto found = nodes.find(board);
+        if (found == nodes.end() || !is_valid_policy(policy)) return SCORE_UNDEFINED;
+        policy = convert_coord_to_representative_board(policy, symmetry);
+        auto edge = found->second.edges.find(policy);
+        return edge == found->second.edges.end() ? SCORE_UNDEFINED : edge_value(board, policy, edge->second);
+    }
+
+    void promote(const Board& board, int policy) {
+        const auto& edge = nodes.at(board).edges.at(policy);
+        observe(board, policy, edge.value, edge.depth, true);
+    }
+};
+
+// A search returns a result only after completing the requested depth.
+using BookSearch = std::function<std::optional<Search_result>(const Board&, uint64_t, int, Millis)>;
+using BookMoves = std::vector<std::pair<Board, Search_result>>;
+
+class BookLearner {
+    BookLesson lesson;
+    const BookSearch& search;
+    const std::function<bool()>& stopping;
+    BookGraph graph;
+    std::vector<ReplayLine> lost_lines;
+    std::unordered_map<Board, int, Contest_book_hash> replay_cache;
+    int search_count = 0, replay_count = 0;
+
+    std::optional<Search_result> analyze(const Board& board, uint64_t legal, int depth, Millis limit, Millis deadline) {
+        limit = std::min(limit, deadline - now_ms());
+        if (!legal || limit <= 0 || stopping()) return {};
+        ++search_count;
+        return search(board, legal, depth, limit);
+    }
+
+    bool deviation(const Board& board, int depth, Millis limit, Millis deadline, bool expand) {
+        auto result = analyze(board, graph.unexplored(board), depth, limit, deadline);
+        if (!result) return false;
+        graph.observe(board, result->policy, result->value, result->depth, expand);
+        return true;
+    }
+
+    std::optional<int> replay(size_t index, const Contest_book& incumbent, const Contest_book& candidate,
+            bool use_candidate, bool follow_record, Millis deadline) {
+        const auto& line = lost_lines[index];
+        const auto& source = lesson.lines[index];
+        std::unordered_map<Board, int, Contest_book_hash> recorded;
+        for (const auto& ply : line.moves) recorded.emplace(ply.board, ply.policy);
+        auto position = opening_position(lesson.start);
+        while (!position.board.is_end()) {
+            if (stopping() || now_ms() >= deadline) return {};
+            const auto& board = position.board;
+            auto legal = board.get_legal();
+            int policy = HW2;
+            if (legal) {
+                bool ours = position.turn == source.own;
+                Search_result result;
+                auto known = recorded.find(board);
+                if (ours && use_candidate && candidate.get_search_result(board, &result)) policy = result.policy;
+                else if (follow_record && known != recorded.end()) policy = known->second;
+                else if (ours && incumbent.get_search_result(board, &result)) policy = result.policy;
+                else if (std::has_single_bit(legal)) policy = std::countr_zero(legal);
+                else {
+                    auto cached = replay_cache.find(board);
+                    if (cached != replay_cache.end()) policy = cached->second;
+                    else {
+                        Millis limit = std::min<Millis>(80, deadline - now_ms());
+                        if (limit <= 0) return {};
+                        auto move = search(board, legal, 10, limit);
+                        if (!move) return {};
+                        policy = move->policy;
+                        replay_cache.emplace(board, policy);
+                    }
+                }
+            }
+            if (!position.play(position.turn, 63 - policy)) return {};
+        }
+        ++replay_count;
+        if (position.board == line.final.board && position.turn == line.final.turn && source.black_score)
+            return source.own == 1 ? *source.black_score : -*source.black_score;
+        auto difference = position.board.count_player() - position.board.count_opponent();
+        return position.turn == source.own ? difference : -difference;
+    }
+
+public:
+    BookLearner(BookLesson lesson, const BookSearch& search, const std::function<bool()>& stopping)
+        : lesson(std::move(lesson)), search(search), stopping(stopping) {
+        for (const auto& line : this->lesson.lines) lost_lines.push_back(replay_line(this->lesson.start, line.moves));
+        // Capture move hints before the learning searches can displace the match entries.
+        for (auto& line : lost_lines) for (auto ply = line.moves.rbegin(); ply != line.moves.rend(); ++ply) {
+            uint_fast8_t moves[N_TRANSPOSITION_MOVES] = {MOVE_UNDEFINED, MOVE_UNDEFINED};
+            transposition_table.get_moves_any_level(&ply->board, ply->board.hash(), moves);
+            for (const auto move : moves) if (is_valid_policy(move)) ply->table_moves |= 1ULL << move;
+        }
+    }
+
+    void load(const Json& data) {
+        for (const auto& record : data.at("records")) {
+            const auto start = record.at("start").get<std::string>();
+            for (const auto& line : record.at("lines")) {
+                graph.add_line(replay_line(start, line.at("moves").get<History>()), line.at("score"));
+            }
+        }
+        for (size_t i = 0; i < lost_lines.size(); ++i) {
+            auto score = lesson.lines[i].black_score;
+            graph.add_line(lost_lines[i], score ? Json(*score) : Json(), true);
+        }
+        graph.load_analysis(data.at("analysis"));
+    }
+
+    void seed(Millis deadline) {
+        std::unordered_set<Board, Contest_book_hash> seen;
+        for (const auto& line : lost_lines) {
+            int placements = 0;
+            for (const auto& ply : line.moves) {
+                if (stopping() || now_ms() >= deadline || placements == 16) break;
+                if (!is_valid_policy(ply.policy)) continue;
+                ++placements;
+                if (seen.insert(representative_board(ply.board)).second && !graph.has_deviation(ply.board, 14))
+                    deviation(ply.board, 14, 750, deadline, false);
+            }
+        }
+    }
+
+    void deepen(Millis deadline) {
+        auto start = opening_position(lesson.start).board;
+        for (int i = 0; i < 16 && !stopping() && now_ms() < deadline; ++i) {
+            auto expansion = graph.expansion(start);
+            if (!expansion) break;
+            auto [board, policy] = *expansion;
+            auto parent = graph.orientation(board);
+            auto next = parent;
+            if (is_valid_policy(policy)) {
+                graph.promote(board, policy);
+                next = book_after(board, policy);
+            }
+            // A forced pass introduces a child rather than consuming a root search.
+            if (!next.get_legal() && !next.is_end()) next.pass();
+            bool expanded = deviation(next, 19, 2000, deadline, true);
+            if (expanded) deviation(next, 19, 2000, deadline, false);
+            if (is_valid_policy(policy)) deviation(parent, 19, 2000, deadline, false);
+            else if (!expanded) break;
+        }
+    }
+
+    BookMoves compare(Millis deadline) {
+        BookMoves result;
+        std::unordered_set<Board, Contest_book_hash> seen;
+        struct Difference {
+            ReplayPly ply;
+            int candidate, gain;
+            bool table_hint;
+        };
+        for (size_t i = 0; i < lost_lines.size(); ++i) {
+            std::vector<Difference> possible;
+            for (const auto& ply : lost_lines[i].moves) {
+                if (ply.turn != lesson.lines[i].own || !is_valid_policy(ply.policy)) continue;
+                const auto [candidate, value] = graph.best(ply.board);
+                if (!is_valid_policy(candidate) || candidate == ply.policy) continue;
+                int old = graph.score(ply.board, ply.policy);
+                if (is_valid_score(old)) possible.push_back({ply, candidate, value - old,
+                    (ply.table_moves & (1ULL << candidate)) != 0});
+            }
+            std::stable_sort(possible.begin(), possible.end(), [](const auto& a, const auto& b) {
+                return std::pair{a.gain, a.table_hint} > std::pair{b.gain, b.table_hint};
+            });
+            int attempts = 0;
+            for (const auto& [ply, candidate, gain, table_hint] : possible) {
+                if (stopping() || now_ms() >= deadline || attempts == 2) break;
+                if (!seen.insert(representative_board(ply.board)).second) continue;
+                ++attempts;
+                auto played = analyze(ply.board, 1ULL << ply.policy, 22, 8000, deadline);
+                auto alternative = analyze(ply.board, 1ULL << candidate, 22, 8000, deadline);
+                if (played) graph.observe(ply.board, played->policy, played->value, played->depth, false);
+                if (alternative) graph.observe(ply.board, alternative->policy, alternative->value, alternative->depth, false);
+                if (played && alternative && alternative->value > played->value)
+                    result.emplace_back(ply.board, *alternative);
+            }
+        }
+        return result;
+    }
+
+    bool verify(const Contest_book& incumbent, const BookMoves& replacements, Millis deadline, Json& totals) {
+        if (replacements.empty()) return false;
+        Contest_book candidate;
+        for (const auto& [board, result] : replacements) if (!candidate.set_search_result(board, result)) return false;
+        for (bool follow_record : {true, false}) {
+            std::array<int, 2> total{};
+            bool changed = false;
+            for (size_t i = 0; i < lost_lines.size(); ++i) {
+                for (int version = 0; version < 2; ++version) {
+                    auto value = replay(i, incumbent, candidate, version != 0, follow_record, deadline);
+                    if (!value) return false;
+                    total[version] += *value;
+                }
+                for (const auto& ply : lost_lines[i].moves) {
+                    Search_result move;
+                    if (ply.turn == lesson.lines[i].own && candidate.get_search_result(ply.board, &move) &&
+                            move.policy != ply.policy) changed = true;
+                }
+            }
+            totals[follow_record ? "record" : "search"] = total;
+            if (follow_record ? !changed || total[1] <= total[0] : total[1] < total[0]) return false;
+        }
+        return true;
+    }
+
+    const Json& observations() const { return graph.observations(); }
+    int searches() const { return search_count; }
+    int replays() const { return replay_count; }
+};
+
+} // namespace flipsight

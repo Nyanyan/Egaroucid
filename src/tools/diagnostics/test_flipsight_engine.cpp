@@ -4,8 +4,89 @@
 #undef main
 #include <cassert>
 
+int exact_test_score(Board board) {
+    auto legal = board.get_legal();
+    if (!legal) {
+        if (board.is_end()) return board.count_player() - board.count_opponent();
+        return -exact_test_score(flipsight::book_after(board, HW2));
+    }
+    int value = -SCORE_MAX;
+    while (legal) {
+        int move = std::countr_zero(legal);
+        legal &= legal - 1;
+        value = std::max(value, -exact_test_score(flipsight::book_after(board, move)));
+    }
+    return value;
+}
+
+void check_loss_learning() {
+    using namespace flipsight;
+    // Five empties, White to move. a2 loses by 10, while b5 holds the loss to 2.
+    const std::string start = "-XXXXXXX-XXOXXXXOOXOXXXX-OOXOOXXO-XOXXOXOXOOOOOOO-OOOOOOOOOOOOOO O";
+    FinishedMatch match{{{"id", -123}, {"state", Json::object()}},
+        {{"result", "loss"}, {"legs", {{{"my_color", "W"}, {"squares", {8, 0, 33, 49, -1, 24}},
+            {"colors", "WBWBWB"}, {"result_discs", {37, 27}}}}}}, 1, start, {}, true};
+    const auto lesson = book_lesson(match);
+    if (lesson.lines.size() != 1 || lesson.lines[0].black_score != 10 || lesson.lines[0].moves.size() != 6)
+        throw std::runtime_error("FlipSight did not replay the full loss, including the pass");
+    const auto dir = std::filesystem::current_path() / ("flipsight_learning_" + std::to_string(now_ms()));
+    FlipSightBook book(dir.string(), false);
+    BookArchive archive(book, lesson.start);
+    archive.add(lesson);
+    const auto data = archive.add(lesson);
+    if (data.at("records").size() != 1) throw std::runtime_error("Repeated final event duplicated a training record");
+    const BookSearch search = [](const Board& board, uint64_t legal, int depth, Millis) -> std::optional<Search_result> {
+        Search_result result;
+        while (legal) {
+            int move = std::countr_zero(legal);
+            legal &= legal - 1;
+            int value = -exact_test_score(book_after(board, move));
+            if (!is_valid_policy(result.policy) || value > result.value) {
+                result.policy = move;
+                result.value = value;
+            }
+        }
+        result.depth = std::min(depth, HW2 - board.n_discs());
+        return result;
+    };
+    const std::function<bool()> stopping = [] { return false; };
+    BookLearner learner(lesson, search, stopping);
+    learner.load(data);
+    auto deadline = now_ms() + 3000;
+    learner.seed(deadline);
+    learner.deepen(deadline);
+    const auto replacements = learner.compare(deadline);
+    Contest_book incumbent;
+    Json totals;
+    auto root = opening_position(start).board;
+    Search_result played;
+    played.policy = 63 - 8; played.value = -10;
+    incumbent.set_search_result(root, played);
+    Json unchanged;
+    if (learner.verify(incumbent, {{root, played}}, deadline, unchanged) ||
+            !learner.verify(incumbent, replacements, deadline, totals) ||
+            totals.at("record") != Json::array({-10, -2}) || learner.searches() > 88)
+        throw std::runtime_error("FlipSight must reject the losing move and verify the improved branch");
+    archive.add_analysis(learner.observations());
+    if (archive.add(lesson).at("analysis").empty())
+        throw std::runtime_error("FlipSight did not retain explored deviations");
+    // Save and load the incumbent first so publication checks exactly the book tested in replay.
+    auto path = book.publish(lesson, {{root, played}});
+    if (book.publish(lesson, replacements, &incumbent) != path)
+        throw std::runtime_error("FlipSight did not update the existing book path");
+    const auto reloaded = book.load(lesson.start);
+    Search_result revised;
+    if (!reloaded.get_search_result(root, &revised) || revised.policy != 63 - 33 || revised.value != -2)
+        throw std::runtime_error("Revised FlipSight book did not choose the verified alternative");
+    for (const auto& file : std::filesystem::directory_iterator(dir)) std::filesystem::remove(file.path());
+    std::filesystem::remove(dir);
+}
+
 int main(int argc, char** argv) {
-    if (argc != 2) { std::cerr << "Usage: test_flipsight_engine <directory-containing-resources>\n"; return 1; }
+    const bool book_only = argc == 3 && std::string(argv[2]) == "--book-only";
+    if (argc != 2 && !book_only) {
+        std::cerr << "Usage: test_flipsight_engine <directory-containing-resources> [--book-only]\n"; return 1;
+    }
     std::string binary_path = std::filesystem::absolute(argv[1]).string() + "/";
     if (!std::filesystem::exists(binary_path + "resources/eval.egev2") ||
             !std::filesystem::exists(binary_path + "resources/eval_move_ordering_end.egev"))
@@ -26,6 +107,11 @@ int main(int argc, char** argv) {
     if (!disabled.flipsight_no_book || !disabled.flipsight_no_new_book || disabled.flipsight_book_dir != "custom book directory")
         throw std::runtime_error("FlipSight book overrides must be parsed independently");
     init_console(options, binary_path);
+    if (book_only) {
+        check_loss_learning();
+        std::cout << "PASS: FlipSight loss learning, replay acceptance and persisted deviations\n";
+        return 0;
+    }
     if (thread_pool.size() != 3) throw std::runtime_error("FlipSight must start with 2M search threads");
     thread_pool.set_max_thread_size(0, 2);
     std::promise<void> started_work, release_work;
@@ -85,31 +171,16 @@ int main(int argc, char** argv) {
         if (selected.depth != SEARCH_BOOK || selected.policy != policy || !selected.has_value || selected.value != 12 ||
                 disabled.depth == SEARCH_BOOK) throw std::runtime_error("FlipSight contest book lookup or -fsnobook failed");
 
-        // The final stream event carries a game record with separate opening and leg histories.
-        using flipsight::Json;
-        flipsight::LostMatch loss{{{"id", 123}, {"state", Json::object()}},
-            {{"opening_squares", {19, 18}}, {"opening_colors", "BW"}, {"legs", {
-                {{"my_color", "B"}, {"squares", {63 - move}}, {"colors", "B"}},
-                {{"my_color", "W"}, {"squares", {63 - move}}, {"colors", "B"}}
-            }}}, 0, {}, {}};
-        const auto lesson = flipsight::book_lesson(loss);
-        if (lesson.start != opening.text() || lesson.positions.size() != 2 || !(lesson.positions[0] == opening.board) ||
-                !(lesson.positions[1] == later.board)) throw std::runtime_error("could not replay FlipSight's final record");
-        // Keep a separate existing entry through two publications and read the result through Contest_book.
+        flipsight::BookLesson lesson{opening.text(), {}, {}, 2, 2};
         Search_result unrelated;
         unrelated.policy = first.policy;
         unrelated.value = -64;
         if (book.publish(lesson, {{board, unrelated}}) != path)
             throw std::runtime_error("generation did not update the existing book path");
-        bool generated = false;
-        flipsight::generate_book(book, loss, options, [&](const std::string& event, Json fields, bool) {
-            if (event == "book_generation_finished") generated = fields["positions"] == 2;
-        });
         Contest_book reloaded;
         Search_result stored;
-        const bool published = generated && reloaded.init(path.string(), false) && reloaded.size() == 3 &&
-            reloaded.get_search_result(board, &stored) && stored.value == -64 &&
-            reloaded.get_search_result(opening.board, &stored);
+        const bool published = reloaded.init(path.string(), false) && reloaded.size() == 2 &&
+            reloaded.get_search_result(board, &stored) && stored.value == -64;
         auto updated = flipsight::engine_search(random_leg, false, 0, &searching[0], 1000, 1000, options, &book);
         std::filesystem::remove(path);
         const auto new_path = book.publish(lesson, {{board, unrelated}});
@@ -133,6 +204,7 @@ int main(int argc, char** argv) {
                 updated.policy != stored.policy || updated.value != stored.value)
             throw std::runtime_error("generated book did not reload or preserve existing entries");
     }
+    check_loss_learning();
     transposition_table.init();
     options.level = 10;
     auto level10_start = flipsight::now_ms();

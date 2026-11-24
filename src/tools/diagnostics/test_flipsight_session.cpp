@@ -15,7 +15,8 @@ Json match_fixture() {
 void check_book_pause() {
     std::atomic_int connections{0}, accepts{0}, reports{0};
     std::atomic_bool first_closed{false};
-    int lessons = 0;
+    int lessons = 0, archived = 0;
+    bool aging_held = false;
     bool failed = false;
     auto call = [&](const Json& body, std::atomic_bool&) {
         if (body.at("action") == "agent_accept") ++accepts;
@@ -56,16 +57,18 @@ void check_book_pause() {
         if (connection == 1) first_closed = true;
         return HttpResponse{200};
     };
-    const auto learn = [&](const LostMatch& loss) {
+    const auto learn = [&](const FinishedMatch& loss) {
         ++lessons;
-        if (!first_closed || connections != 1 || accepts || reports != 2 || loss.participant != 1 ||
+        if (!first_closed || connections != 1 || accepts || reports != 2 || !aging_held || loss.participant != 1 ||
                 loss.snapshot.at("id") != 123 || loss.initial_board.empty()) return;
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
         if (connections == 1 && !accepts) throw std::runtime_error("simulated generation failure");
     };
     int result = run_session(controller, call, stream, Json::object(), logger,
-        [&] { return accepts > 0 || now_ms() - start > 4000; }, {}, learn);
-    require(result == 0 && lessons == 1 && failed && accepts == 1 && connections == 2,
+        [&] { return accepts > 0 || now_ms() - start > 4000; }, {}, learn,
+        [&](const FinishedMatch& match) { if (match.record == Json{{"result", "draw"}}) ++archived; },
+        [&](bool held) { aging_held = held; });
+    require(result == 0 && lessons == 1 && archived == 1 && !aging_held && failed && accepts == 1 && connections == 2,
         "a loss must block new admissions, drain existing matches, close the stream, learn once and reconnect after failure");
 }
 

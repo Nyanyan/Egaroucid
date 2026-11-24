@@ -112,13 +112,14 @@ using Quota = std::function<void(int, int)>;
 using Grow = std::function<void(int)>;
 using Age = std::function<void()>;
 
-struct LostMatch {
+struct FinishedMatch {
     Json snapshot, record;
     int participant;
     std::string initial_board;
     std::optional<History> opening;
+    bool lost = false;
 };
-using Loss = std::function<void(LostMatch)>;
+using FinishMatch = std::function<void(FinishedMatch)>;
 
 inline bool match_lost(const Json& snapshot, const Json& state, const Json& record, int participant) {
     if (snapshot.value("status", std::string()) == "aborted" || !supported(snapshot)) return false;
@@ -161,7 +162,7 @@ private:
         std::vector<Leg> legs;
         int board_count = 0;
         bool seen_running = false, completed = false;
-        bool loss_reported = false;
+        bool result_reported = false;
     };
     std::map<Millis, Match> matches;
     Json bot_info = Json::object();
@@ -247,7 +248,7 @@ public:
         return std::all_of(state["legs"].begin(), state["legs"].end(), ended);
     }
     void update(const Json& payload, Millis started, Millis received, bool full = true,
-            const Loss& loss = {}, const Json& record = Json()) {
+            const FinishMatch& finish = {}, const Json& record = Json()) {
         if (payload.contains("bot")) {
             bot_info = payload.at("bot");
             auto id = payload.at("bot").at("id");
@@ -341,21 +342,26 @@ public:
                 }
                 log("match_finished", fields);
             }
-            bool loss_reported = same_game && found->second.loss_reported;
-            if (loss && ended && !loss_reported) {
+            bool result_reported = same_game && found->second.result_reported;
+            if (finish && ended && !result_reported && snapshot.value("status", std::string()) != "aborted" && supported(snapshot)) {
                 int participant = same_id(snapshot.value("bot_a", Json()), bot_id) ? 0 :
                     same_id(snapshot.value("bot_b", Json()), bot_id) ? 1 : -1;
-                if (participant >= 0 && match_lost(snapshot, state, record, participant)) {
-                    LostMatch lost{snapshot, record, participant, {}, {}};
+                const auto result = record.is_object() ? record.value("result", Json()) : Json();
+                bool result_known = result.is_null() ? snapshot.value("status", std::string()) == "finished" ||
+                    (state.is_object() && state.value("status", std::string()) == "finished") :
+                    result == "win" || result == "draw" || result == "loss";
+                if (participant >= 0 && result_known) {
+                    FinishedMatch completed{snapshot, record, participant, {}, {}, match_lost(snapshot, state, record, participant)};
                     if (same_game) for (const auto& leg : found->second.legs) {
-                        if (!leg.initial_board.empty()) lost.initial_board = leg.initial_board;
-                        if (leg.opening) lost.opening = leg.opening;
+                        if (!leg.initial_board.empty()) completed.initial_board = leg.initial_board;
+                        if (leg.opening) completed.opening = leg.opening;
                     }
-                    loss(std::move(lost));
-                    loss_reported = true;
+                    finish(std::move(completed));
+                    // A final match event can supply a record after a finished snapshot.
+                    result_reported = record.is_object() || match_lost(snapshot, state, record, participant);
                 }
             }
-            matches[match_id] = {snapshot, server, divided, legs, board_count, seen_running, ended, loss_reported};
+            matches[match_id] = {snapshot, server, divided, legs, board_count, seen_running, ended, result_reported};
             if (age_previous) age_fn();
             for (const auto& leg : legs) {
                 if (!leg.published) log("leg_unpublished", {{"match_id", match_id}, {"leg", leg.index}, {"revision", leg.revision}});
@@ -388,7 +394,7 @@ public:
         bot["max_games"] = capacity;
         return challenge({{"bot", bot}, {"matches", snapshots}});
     }
-    void event(const Json& event, Millis received, Millis started = 0, const Loss& loss = {}) {
+    void event(const Json& event, Millis received, Millis started = 0, const FinishMatch& finish = {}) {
         auto type = event.value("type", std::string());
         if (type == "hello") {
             if (event.value("api", 0) != 2) throw std::runtime_error("FlipSight API v2 is required");
@@ -404,7 +410,7 @@ public:
         auto projected = clock.project(integer(event.at("server_now_ms")), received);
         if (!projected) { log("stream_clock_refresh"); need_resync = true; return; }
         if (type == "state") {
-            update(event, *projected, received, true, loss);
+            update(event, *projected, received, true, finish);
             std::set<Millis> present;
             for (const auto& match : event.at("matches")) present.insert(integer(match.at("id")));
             for (auto& entry : matches) if (!present.count(entry.first) && !entry.second.completed) {
@@ -419,7 +425,7 @@ public:
         log("stream_match", {{"match_id", event.at("match").value("id", Json())}, {"server_now_ms", event.at("server_now_ms")},
             {"lag_ms", received - *projected}});
         update({{"matches", Json::array({event.at("match")})}, {"server_now_ms", event.at("server_now_ms")}},
-            *projected, received, false, loss, event.value("record", Json()));
+            *projected, received, false, finish, event.value("record", Json()));
     }
     std::optional<Json> challenge(const Json& payload) const {
         // A bot's website max_games setting remains the admission limit.

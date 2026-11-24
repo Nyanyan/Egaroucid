@@ -5,7 +5,7 @@
 
 namespace flipsight {
 using Stream = std::function<HttpResponse(std::atomic_bool&, const std::function<void(const Json&)>&, const std::atomic_bool&)>;
-using Learn = std::function<void(const LostMatch&)>;
+using Learn = std::function<void(const FinishedMatch&)>;
 
 // Waits after the server's closing line, the last line before it closes the stream (FlipSight API, 2026-11-22).
 // "replaced": another connector opened a stream with this bot token and the server closed this one. Reconnecting at
@@ -43,7 +43,8 @@ public:
 
 inline int run_session(Controller& controller, const Call& call, const Stream& stream,
         const Json& environment, const Event& log, const std::function<bool()>& interrupted,
-        const ClosingPolicy& closing_policy = {}, const Learn& learn = {}) {
+        const ClosingPolicy& closing_policy = {}, const Learn& learn = {}, const Learn& archive = {},
+        const std::function<void(bool)>& hold_aging = {}) {
     struct Update { Json event; Millis started, received; };
     std::atomic_bool stop(false), reconnect(false), denied(false);
     std::atomic_bool accept_cancel(false);
@@ -52,14 +53,22 @@ inline int run_session(Controller& controller, const Call& call, const Stream& s
     bool accepting = false, stream_open = false, stream_paused = false;
     std::deque<Update> incoming;
     std::deque<Json> commands{Json{{"action", "agent_environment"}, {"environment", environment}}};
-    std::deque<LostMatch> pending_books;
-    Loss queue_book;
-    if (learn) queue_book = [&](LostMatch loss) {
-        pending_books.push_back(std::move(loss));
-        std::lock_guard<std::mutex> lock(mutex);
-        accept_cancel = true;
-        std::erase_if(commands, [](const Json& command) { return command.at("action") == "agent_accept"; });
-        wake.notify_all();
+    std::deque<FinishedMatch> pending_books;
+    FinishMatch completed;
+    if (learn || archive) completed = [&](FinishedMatch match) {
+        if (learn && match.lost) {
+            if (pending_books.empty() && hold_aging) hold_aging(true);
+            pending_books.push_back(std::move(match));
+            std::lock_guard<std::mutex> lock(mutex);
+            accept_cancel = true;
+            std::erase_if(commands, [](const Json& command) { return command.at("action") == "agent_accept"; });
+            wake.notify_all();
+        } else if (archive) {
+            try { archive(match); }
+            catch (const std::exception& error) {
+                log("book_record_failed", {{"match_id", match.snapshot.at("id")}, {"reason", error.what()}}, true);
+            }
+        }
     };
     auto publish = [&](Json event, Millis started = 0) {
         std::lock_guard<std::mutex> lock(mutex);
@@ -191,7 +200,7 @@ inline int run_session(Controller& controller, const Call& call, const Stream& s
                 }
                 if (awaiting_hello && type != "hello") continue;
                 try {
-                    controller.event(update.event, update.received, update.started, queue_book);
+                    controller.event(update.event, update.received, update.started, completed);
                     if (type == "hello") { awaiting_hello = false; log("stream_connected", {{"api", 2}}, false); }
                 } catch (const Json::exception& error) {
                     log("invalid_server_state", {{"source", "stream"}, {"json_error_id", error.id}}, true);
@@ -227,6 +236,7 @@ inline int run_session(Controller& controller, const Call& call, const Stream& s
                     }
                 }
                 pending_books.clear();
+                if (hold_aging) hold_aging(false);
                 std::lock_guard<std::mutex> lock(mutex);
                 accepted.clear();
                 accept_cancel = false;
@@ -258,6 +268,7 @@ inline int run_session(Controller& controller, const Call& call, const Stream& s
     stop = true; reconnect = true; accept_cancel = true; wake.notify_all();
     controller.stop();
     command_worker.join(); stream_worker.join();
+    if (!pending_books.empty() && hold_aging) hold_aging(false);
     if (denied) { log("authentication_denied", Json::object(), true); result = 1; }
     log("stopped", {{"exit_code", result}}, false);
     return result;
