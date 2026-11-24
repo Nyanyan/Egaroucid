@@ -49,6 +49,15 @@ CMakeでビルドしたコンソール版は、Release構成でも `bin/` 直下
 | `-flipsightapi <https_url>` | 接続するAPIのURLを変更する |
 | `-fslogfile <file>` | FlipSightのログファイルを指定する。`-fslogdir`より優先する |
 | `-fslogdir <directory>` | FlipSightのログ保存先ディレクトリを指定する |
+| `-fsbookdir <directory>` | FlipSight専用Bookの読み込み先と生成先を指定する（既定は実行ファイルの隣の `resources/cbook`） |
+| `-fsnobook` | FlipSight専用Bookを着手に使わない |
+| `-fsnonewbook` | 敗戦時のFlipSight専用Bookの自動生成を無効にする |
+
+## FlipSight専用Book
+
+実行ファイルの隣の `resources/cbook` から、開始局面に対応するGGSと同形式の `.egcb` を読み込みます。Bookに合法手があればその手を使い、見つからなければ通常どおり着手を選びます。`-fsnobook` と `-fsnonewbook` は独立しています。通常の定石ブック `book.egbk3` の利用は `-nobook` で制御します。
+
+対局全体の敗戦が確定すると、新規の申し込みの承諾を止めます。他の対局が進行中なら終了まで待ち、イベントストリームを閉じてから専用Bookを生成します。敗戦棋譜の自分の手番を30空きまで調べ、各局面をレベル19、最大2秒で再探索します。生成した手を同じ開始局面のBookに保存し、再接続します。生成に失敗した場合も再接続します。
 
 ## ログ
 
