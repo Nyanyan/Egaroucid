@@ -24,15 +24,27 @@
 #include <string>
 #include "pv_ordering_config.hpp"
 
-// Experimental deep move ordering. Zero keeps the historical search.
+// Midgame move ordering. Pattern-only builds keep their original coefficients.
 #ifndef EGAROUCID_MO_NNUE_MIN_DEPTH
+#ifdef EGAROUCID_NNUE
+#define EGAROUCID_MO_NNUE_MIN_DEPTH 9
+#else
 #define EGAROUCID_MO_NNUE_MIN_DEPTH 0
 #endif
+#endif
 #ifndef EGAROUCID_MO_NNUE_W_MUL
+#ifdef EGAROUCID_NNUE
+#define EGAROUCID_MO_NNUE_W_MUL 800
+#else
 #define EGAROUCID_MO_NNUE_W_MUL 100
 #endif
+#endif
 #ifndef EGAROUCID_MO_PATTERN_W_MUL
+#ifdef EGAROUCID_NNUE
+#define EGAROUCID_MO_PATTERN_W_MUL 800
+#else
 #define EGAROUCID_MO_PATTERN_W_MUL 100
+#endif
 #endif
 // Pattern term at midgame NWS nodes with zero move-ordering search depth.
 #ifndef EGAROUCID_MO_SHALLOW_NWS_PATTERN_W_MUL
