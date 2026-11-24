@@ -112,6 +112,33 @@ using Quota = std::function<void(int, int)>;
 using Grow = std::function<void(int)>;
 using Age = std::function<void()>;
 
+struct LostMatch {
+    Json snapshot, record;
+    int participant;
+    std::string initial_board;
+    std::optional<History> opening;
+};
+using Loss = std::function<void(LostMatch)>;
+
+inline bool match_lost(const Json& snapshot, const Json& state, const Json& record, int participant) {
+    if (!state.is_object() || snapshot.value("status", std::string()) == "aborted" || !supported(snapshot)) return false;
+    if (record.is_object() && record.contains("result")) return record["result"] == "loss";
+    if (snapshot.value("status", std::string()) != "finished" && state.value("status", std::string()) != "finished") return false;
+    const auto winner = state.value("winner", Json());
+    if (winner.is_number_integer()) return winner == 1 - participant;
+    const auto totals = state.value("totals", Json());
+    if (totals.is_array() && totals.size() == 2 && totals[0].is_number_integer() && totals[1].is_number_integer())
+        return integer(totals[participant]) < integer(totals[1 - participant]);
+    // Human matches may have only one board's score.
+    const auto legs = state.value("legs", Json());
+    if (integer(snapshot.at("id")) > 0 || !legs.is_array() || legs.size() != 1 || !legs[0].is_object() || active(legs[0]))
+        return false;
+    const auto scores = legs[0].value("result_discs", legs[0].value("discs", Json()));
+    int own = legs[0].value("black_participant", 0) == participant ? 0 : 1;
+    return scores.is_array() && scores.size() == 2 && scores[0].is_number_integer() && scores[1].is_number_integer() &&
+        integer(scores[own]) < integer(scores[1 - own]);
+}
+
 class Controller {
 public:
     struct Job {
@@ -133,6 +160,7 @@ private:
         std::vector<Leg> legs;
         int board_count = 0;
         bool seen_running = false, completed = false;
+        bool loss_reported = false;
     };
     std::map<Millis, Match> matches;
     Json bot_info = Json::object();
@@ -203,7 +231,8 @@ public:
         return found == jobs.end() ? nullptr : found->second.get();
     }
     bool running() const {
-        for (const auto& item : matches) if (active(item.second.snapshot) && !item.second.completed) return true;
+        for (const auto& item : matches)
+            if (item.second.seen_running && !item.second.completed) return true;
         return false;
     }
     static bool match_completed(const Json& snapshot) {
@@ -216,7 +245,8 @@ public:
         if (!state.is_object() || !state.contains("legs") || !state["legs"].is_array() || state["legs"].empty()) return false;
         return std::all_of(state["legs"].begin(), state["legs"].end(), ended);
     }
-    void update(const Json& payload, Millis started, Millis received, bool full = true) {
+    void update(const Json& payload, Millis started, Millis received, bool full = true,
+            const Loss& loss = {}, const Json& record = Json()) {
         if (payload.contains("bot")) {
             bot_info = payload.at("bot");
             auto id = payload.at("bot").at("id");
@@ -309,7 +339,21 @@ public:
                 }
                 log("match_finished", fields);
             }
-            matches[match_id] = {snapshot, server, divided, legs, board_count, seen_running, ended};
+            bool loss_reported = same_game && found->second.loss_reported;
+            if (loss && ended && !loss_reported) {
+                int participant = same_id(snapshot.value("bot_a", Json()), bot_id) ? 0 :
+                    same_id(snapshot.value("bot_b", Json()), bot_id) ? 1 : -1;
+                if (participant >= 0 && match_lost(snapshot, state, record, participant)) {
+                    LostMatch lost{snapshot, record, participant, {}, {}};
+                    if (same_game) for (const auto& leg : found->second.legs) {
+                        if (!leg.initial_board.empty()) lost.initial_board = leg.initial_board;
+                        if (leg.opening) lost.opening = leg.opening;
+                    }
+                    loss(std::move(lost));
+                    loss_reported = true;
+                }
+            }
+            matches[match_id] = {snapshot, server, divided, legs, board_count, seen_running, ended, loss_reported};
             if (age_previous) age_fn();
             for (const auto& leg : legs) {
                 if (!leg.published) log("leg_unpublished", {{"match_id", match_id}, {"leg", leg.index}, {"revision", leg.revision}});
@@ -342,7 +386,7 @@ public:
         bot["max_games"] = capacity;
         return challenge({{"bot", bot}, {"matches", snapshots}});
     }
-    void event(const Json& event, Millis received, Millis started = 0) {
+    void event(const Json& event, Millis received, Millis started = 0, const Loss& loss = {}) {
         auto type = event.value("type", std::string());
         if (type == "hello") {
             if (event.value("api", 0) != 2) throw std::runtime_error("FlipSight API v2 is required");
@@ -358,7 +402,7 @@ public:
         auto projected = clock.project(integer(event.at("server_now_ms")), received);
         if (!projected) { log("stream_clock_refresh"); need_resync = true; return; }
         if (type == "state") {
-            update(event, *projected, received);
+            update(event, *projected, received, true, loss);
             std::set<Millis> present;
             for (const auto& match : event.at("matches")) present.insert(integer(match.at("id")));
             for (auto& entry : matches) if (!present.count(entry.first) && !entry.second.completed) {
@@ -373,7 +417,7 @@ public:
         log("stream_match", {{"match_id", event.at("match").value("id", Json())}, {"server_now_ms", event.at("server_now_ms")},
             {"lag_ms", received - *projected}});
         update({{"matches", Json::array({event.at("match")})}, {"server_now_ms", event.at("server_now_ms")}},
-            *projected, received, false);
+            *projected, received, false, loss, event.value("record", Json()));
     }
     std::optional<Json> challenge(const Json& payload) const {
         // A bot's website max_games setting remains the admission limit.

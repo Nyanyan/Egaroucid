@@ -11,7 +11,66 @@ Json match_fixture() {
     return {{"id", 123}, {"bot_a", 2}, {"bot_b", 1}, {"status", "pending"},
         {"state", {{"version", 1}, {"revision", 1}, {"status", "active"}, {"legs", {leg, leg}}}}};
 }
+
+void check_book_pause() {
+    std::atomic_int connections{0}, accepts{0}, reports{0};
+    std::atomic_bool first_closed{false};
+    int lessons = 0;
+    bool failed = false;
+    auto call = [&](const Json& body, std::atomic_bool&) {
+        if (body.at("action") == "agent_accept") ++accepts;
+        return Reply{200, {{"ok", true}}, now_ms(), now_ms(), {}};
+    };
+    auto logger = [&](const std::string& event, Json, bool) {
+        if (event == "match_finished") ++reports;
+        if (event == "book_generation_failed") failed = true;
+    };
+    Controller controller(1, -1, false, [](const Leg&, bool, int, bool*, Millis, Millis) {
+        return MoveResult{44, 0, 1};
+    }, call, [](int, int) {}, [](int) {}, [] {}, logger);
+    auto start = now_ms();
+    auto stream = [&](std::atomic_bool& stop, const std::function<void(const Json&)>& consume, const std::atomic_bool& reconnect) {
+        int connection = ++connections;
+        auto server_time = [&] { return 100000 + now_ms() - start; };
+        auto running = match_fixture(); running["status"] = "running";
+        auto other = running; other["id"] = 124;
+        auto pending = match_fixture(); pending["id"] = 125;
+        auto lost = running; lost["status"] = "finished";
+        consume({{"type", "hello"}, {"api", 2}, {"bot_id", 1}, {"server_now_ms", server_time()}});
+        consume({{"type", "state"}, {"view", "agent"}, {"bot", {{"id", 1}, {"max_games", 3}}},
+            {"matches", connection == 1 ? Json::array({running, other}) : Json::array({lost, pending})},
+            {"server_now_ms", server_time()}});
+        auto publish_match = [&](const Json& match, const Json& record = Json()) {
+            consume({{"type", "match"}, {"view", "agent"}, {"match", match}, {"record", record}, {"server_now_ms", server_time()}});
+        };
+        if (connection == 1) {
+            publish_match(lost, {{"result", "loss"}});
+            publish_match(lost, {{"result", "loss"}});
+            publish_match(pending);
+            while (!stop && !reconnect && reports < 1) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            other["status"] = "finished";
+            publish_match(other, {{"result", "draw"}});
+        }
+        while (!stop && !reconnect) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        if (connection == 1) first_closed = true;
+        return HttpResponse{200};
+    };
+    const auto learn = [&](const LostMatch& loss) {
+        ++lessons;
+        if (!first_closed || connections != 1 || accepts || reports != 2 || loss.participant != 1 ||
+                loss.snapshot.at("id") != 123 || loss.initial_board.empty()) return;
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        if (connections == 1 && !accepts) throw std::runtime_error("simulated generation failure");
+    };
+    int result = run_session(controller, call, stream, Json::object(), logger,
+        [&] { return accepts > 0 || now_ms() - start > 4000; }, {}, learn);
+    require(result == 0 && lessons == 1 && failed && accepts == 1 && connections == 2,
+        "a loss must block new admissions, drain existing matches, close the stream, learn once and reconnect after failure");
+}
+
 int main() try {
+    check_book_pause();
     std::atomic<int> environments{0}, accepts{0}, moves{0}, connections{0}, searches{0};
     std::atomic_bool finished(false);
     Json original;
@@ -41,7 +100,7 @@ int main() try {
         } else {
             while (!stop && moves < 2) std::this_thread::sleep_for(std::chrono::milliseconds(1));
             match["status"] = "finished"; match["state"]["revision"] = 2;
-            consume({{"type", "match"}, {"view", "agent"}, {"match", match}, {"server_now_ms", server + 2}});
+            consume({{"type", "match"}, {"view", "agent"}, {"match", match}, {"record", {{"result", "loss"}}}, {"server_now_ms", server + 2}});
             while (!stop) std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
         return HttpResponse{200};
