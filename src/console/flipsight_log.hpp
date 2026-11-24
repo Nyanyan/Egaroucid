@@ -97,6 +97,8 @@ class SessionLog {
             " (" + std::to_string(f.value("threads", 1)) + " threads).";
         if (event == "book_generation_finished") return "Updated FlipSight book for match " + std::to_string(id) +
             " at " + f.at("path").get<std::string>() + ".";
+        if (event == "book_generation_question") return "Saved losing FlipSight book candidate for match " + std::to_string(id) +
+            " at " + f.at("path").get<std::string>() + ".";
         if (event == "book_generation_skipped") return "Skipped FlipSight book generation for match " + std::to_string(id) +
             " (" + f.at("reason").get<std::string>() + ").";
         if (event == "command_retry") return "API request interrupted (HTTP " + std::to_string(f.value("http_status", 0)) +

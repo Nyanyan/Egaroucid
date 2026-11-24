@@ -19,6 +19,21 @@ int exact_test_score(Board board) {
     return value;
 }
 
+std::optional<Search_result> exact_test_search(const Board& board, uint64_t legal, int depth, flipsight::Millis) {
+    Search_result result;
+    while (legal) {
+        int move = std::countr_zero(legal);
+        legal &= legal - 1;
+        int value = -exact_test_score(flipsight::book_after(board, move));
+        if (!is_valid_policy(result.policy) || value > result.value) {
+            result.policy = move;
+            result.value = value;
+        }
+    }
+    result.depth = std::min(depth, HW2 - board.n_discs());
+    return result;
+}
+
 void check_loss_learning() {
     using namespace flipsight;
     // Five empties, White to move. a2 loses by 10, while b5 holds the loss to 2.
@@ -35,20 +50,7 @@ void check_loss_learning() {
     archive.add(lesson);
     const auto data = archive.add(lesson);
     if (data.at("records").size() != 1) throw std::runtime_error("Repeated final event duplicated a training record");
-    const BookSearch search = [](const Board& board, uint64_t legal, int depth, Millis) -> std::optional<Search_result> {
-        Search_result result;
-        while (legal) {
-            int move = std::countr_zero(legal);
-            legal &= legal - 1;
-            int value = -exact_test_score(book_after(board, move));
-            if (!is_valid_policy(result.policy) || value > result.value) {
-                result.policy = move;
-                result.value = value;
-            }
-        }
-        result.depth = std::min(depth, HW2 - board.n_discs());
-        return result;
-    };
+    const BookSearch search = exact_test_search;
     const std::function<bool()> stopping = [] { return false; };
     BookLearner learner(lesson, search, stopping);
     learner.load(data);
@@ -62,24 +64,66 @@ void check_loss_learning() {
     Search_result played;
     played.policy = 63 - 8; played.value = -10;
     incumbent.set_search_result(root, played);
-    Json unchanged;
-    if (learner.verify(incumbent, {{root, played}}, deadline, unchanged) ||
-            !learner.verify(incumbent, replacements, deadline, totals) ||
+    Board unrelated; unrelated.reset();
+    Search_result other_move;
+    other_move.policy = std::countr_zero(unrelated.get_legal()); other_move.value = 0;
+    incumbent.set_search_result(unrelated, other_move);
+    if (learner.verify(incumbent, replacements, deadline, totals) != BookVerification::loss ||
             totals.at("record") != Json::array({-10, -2}) || learner.searches() > 88)
-        throw std::runtime_error("FlipSight must reject the losing move and verify the improved branch");
+        throw std::runtime_error("An improved score that still loses must stay out of the playing book");
     archive.add_analysis(learner.observations());
     if (archive.add(lesson).at("analysis").empty())
         throw std::runtime_error("FlipSight did not retain explored deviations");
-    // Save and load the incumbent first so publication checks exactly the book tested in replay.
-    auto path = book.publish(lesson, {{root, played}});
-    if (book.publish(lesson, replacements, &incumbent) != path)
-        throw std::runtime_error("FlipSight did not update the existing book path");
-    const auto reloaded = book.load(lesson.start);
+    auto question = book.save_question(lesson, replacements, incumbent);
+    if (question.parent_path() != dir / "question" || !question.filename().string().ends_with("_question.egcb") ||
+            book.load(lesson.start).is_loaded() || FlipSightBook(question.parent_path().string(), false).load(lesson.start).is_loaded())
+        throw std::runtime_error("FlipSight must keep question books out of automatic lookup");
+    book.publish(lesson, {{root, played}, {unrelated, other_move}});
+    auto another = book.save_question(lesson, replacements, incumbent);
+    Contest_book review;
     Search_result revised;
-    if (!reloaded.get_search_result(root, &revised) || revised.policy != 63 - 33 || revised.value != -2)
-        throw std::runtime_error("Revised FlipSight book did not choose the verified alternative");
+    if (another == question || !review.init(question.string(), false) ||
+            !review.get_search_result(root, &revised) || revised.policy != 63 - 33 || revised.value != -2 ||
+            !review.get_search_result(unrelated, &revised) || revised.policy != other_move.policy ||
+            !book.load(lesson.start).get_search_result(root, &revised) || revised.policy != played.policy)
+        throw std::runtime_error("Question storage must retain the whole candidate and preserve the playing book");
+    std::filesystem::remove(question);
+    std::filesystem::remove(another);
+    std::filesystem::remove(question.parent_path());
     for (const auto& file : std::filesystem::directory_iterator(dir)) std::filesystem::remove(file.path());
     std::filesystem::remove(dir);
+}
+
+void check_nonlosing_replays() {
+    using namespace flipsight;
+    struct Example {
+        const char* start;
+        History recorded;
+        int black_score, new_square, new_score;
+    };
+    const Example examples[] = {
+        {"O-OOOOOOOOOOOOO-OOXOXOXXOOOXXOXXOOXXXXXOOOXXXXO-OXOOXOX-XXXXXX-X O",
+            {{2,55},{1,47},{2,15},{1,62},{2,-1},{1,1}}, 16, 62, 0},
+        {"XXXXOOO-XXXOOOXXXXOOXXXXXOOOXXXOXOOOOOOOXXXXXXOO-X-XOOOO--XOOOOO O",
+            {{2,57},{1,7},{2,50},{1,48},{2,-1},{1,56}}, 6, 7, 16}
+    };
+    const BookSearch search = exact_test_search;
+    const std::function<bool()> stopping = [] { return false; };
+    for (const auto& example : examples) {
+        BookLesson lesson{example.start, {}, {{example.recorded, 2, example.black_score}}, 1, 1};
+        BookLearner learner(lesson, search, stopping);
+        auto root = opening_position(lesson.start).board;
+        Search_result result;
+        result.policy = 63 - example.recorded.front().second; result.value = -example.black_score;
+        Contest_book incumbent;
+        incumbent.set_search_result(root, result);
+        result.policy = 63 - example.new_square; result.value = example.new_score;
+        Json totals;
+        if (learner.verify(incumbent, {{root, result}}, now_ms() + 1000, totals) != BookVerification::approved ||
+                totals.at("record") != Json::array({-example.black_score, example.new_score}) ||
+                totals.at("search")[1] != example.new_score)
+            throw std::runtime_error("FlipSight must approve a loss converted to a draw or win");
+    }
 }
 
 int main(int argc, char** argv) {
@@ -109,7 +153,8 @@ int main(int argc, char** argv) {
     init_console(options, binary_path);
     if (book_only) {
         check_loss_learning();
-        std::cout << "PASS: FlipSight loss learning, replay acceptance and persisted deviations\n";
+        check_nonlosing_replays();
+        std::cout << "PASS: FlipSight loss learning, non-losing replay acceptance and isolated question books\n";
         return 0;
     }
     if (thread_pool.size() != 3) throw std::runtime_error("FlipSight must start with 2M search threads");
@@ -205,6 +250,7 @@ int main(int argc, char** argv) {
             throw std::runtime_error("generated book did not reload or preserve existing entries");
     }
     check_loss_learning();
+    check_nonlosing_replays();
     transposition_table.init();
     options.level = 10;
     auto level10_start = flipsight::now_ms();

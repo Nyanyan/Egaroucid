@@ -306,6 +306,7 @@ public:
 // A search returns a result only after completing the requested depth.
 using BookSearch = std::function<std::optional<Search_result>(const Board&, uint64_t, int, Millis)>;
 using BookMoves = std::vector<std::pair<Board, Search_result>>;
+enum class BookVerification { incomplete, loss, rejected, approved };
 
 class BookLearner {
     BookLesson lesson;
@@ -470,17 +471,18 @@ public:
         return result;
     }
 
-    bool verify(const Contest_book& incumbent, const BookMoves& replacements, Millis deadline, Json& totals) {
-        if (replacements.empty()) return false;
+    BookVerification verify(const Contest_book& incumbent, const BookMoves& replacements, Millis deadline, Json& totals) {
+        if (replacements.empty()) return BookVerification::incomplete;
         Contest_book candidate;
-        for (const auto& [board, result] : replacements) if (!candidate.set_search_result(board, result)) return false;
+        for (const auto& [board, result] : replacements)
+            if (!candidate.set_search_result(board, result)) return BookVerification::rejected;
         for (bool follow_record : {true, false}) {
             std::array<int, 2> total{};
             bool changed = false;
             for (size_t i = 0; i < lost_lines.size(); ++i) {
                 for (int version = 0; version < 2; ++version) {
                     auto value = replay(i, incumbent, candidate, version != 0, follow_record, deadline);
-                    if (!value) return false;
+                    if (!value) return BookVerification::incomplete;
                     total[version] += *value;
                 }
                 for (const auto& ply : lost_lines[i].moves) {
@@ -490,9 +492,10 @@ public:
                 }
             }
             totals[follow_record ? "record" : "search"] = total;
-            if (follow_record ? !changed || total[1] <= total[0] : total[1] < total[0]) return false;
+            if (total[1] < 0) return BookVerification::loss;
+            if (follow_record ? !changed || total[0] >= 0 : total[1] < total[0]) return BookVerification::rejected;
         }
-        return true;
+        return BookVerification::approved;
     }
 
     const Json& observations() const { return graph.observations(); }

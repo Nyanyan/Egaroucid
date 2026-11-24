@@ -143,18 +143,24 @@ inline void generate_book(FlipSightBook& book, const FinishedMatch& loss, const 
         return incumbent.get_search_result(replacement.first, &existing) && existing.policy == replacement.second.policy;
     });
     Json totals = Json::object();
-    bool accepted = learner.verify(incumbent, replacements, std::min(began + 235000, now_ms() + 45000), totals);
+    auto verification = learner.verify(incumbent, replacements, std::min(began + 235000, now_ms() + 45000), totals);
     archive.add_analysis(learner.observations());
     if (interrupted) return;
     Json fields = {{"match_id", match_id}, {"searches", learner.searches()}, {"replays", learner.replays()},
         {"positions", replacements.size()}, {"totals", totals}, {"elapsed_ms", now_ms() - began}};
-    if (!accepted || now_ms() >= began + 240000) {
-        fields["reason"] = replacements.empty() ? "No verified improvement at a played move" : "Replay did not confirm an improvement";
+    if (now_ms() >= began + 240000) {
+        fields["reason"] = "Book generation time budget expired";
         log("book_generation_skipped", fields, false);
-        return;
+    } else if (verification == BookVerification::loss) {
+        fields["path"] = book.save_question(lesson, replacements, incumbent).string();
+        log("book_generation_question", fields, false);
+    } else if (verification == BookVerification::approved) {
+        fields["path"] = book.publish(lesson, replacements, &incumbent).string();
+        log("book_generation_finished", fields, false);
+    } else {
+        fields["reason"] = replacements.empty() ? "No verified improvement at a played move" : "Replay did not qualify the book for play";
+        log("book_generation_skipped", fields, false);
     }
-    fields["path"] = book.publish(lesson, replacements, &incumbent).string();
-    log("book_generation_finished", fields, false);
 }
 
 class TableAger {

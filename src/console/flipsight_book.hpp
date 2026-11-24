@@ -206,6 +206,28 @@ class FlipSightBook {
     std::mutex mutex;
     std::map<std::string, Contest_book> books;
 
+    static void set_move(Contest_book& book, const Board& board, const Search_result& result) {
+        if (!book.set_search_result(board, result)) throw std::runtime_error("Invalid FlipSight book move");
+    }
+
+    static void write_book(const std::filesystem::path& path, const Contest_book& book,
+            const std::string& initial, const BookLesson& lesson) {
+        auto temp = path;
+        temp += ".tmp";
+        try {
+            std::ofstream output(temp);
+            if (!output) throw std::runtime_error("Cannot create the FlipSight book file");
+            book.write(output, initial, lesson.records_seen, lesson.records_used);
+            output.close();
+            if (!output) throw std::runtime_error("Cannot write the FlipSight book");
+            std::filesystem::rename(temp, path);
+        } catch (...) {
+            std::error_code ignored;
+            std::filesystem::remove(temp, ignored);
+            throw;
+        }
+    }
+
 public:
     FlipSightBook(std::string directory, bool show_log) : directory(std::move(directory)), show_log(show_log) {}
 
@@ -259,24 +281,30 @@ public:
                 if (had_move != has_move || (had_move && (before.policy != now.policy || before.value != now.value)))
                     throw std::runtime_error("FlipSight book changed during match verification");
             }
-            if (!updated.set_search_result(board, result)) throw std::runtime_error("Invalid FlipSight book move");
+            set_move(updated, board, result);
         }
-        auto temp = path;
-        temp += ".tmp";
-        try {
-            std::ofstream output(temp);
-            if (!output) throw std::runtime_error("Cannot create the FlipSight book file");
-            updated.write(output, initial, lesson.records_seen, lesson.records_used);
-            output.close();
-            if (!output) throw std::runtime_error("Cannot write the FlipSight book");
-            std::filesystem::rename(temp, path);
-        } catch (...) {
-            std::error_code ignored;
-            std::filesystem::remove(temp, ignored);
-            throw;
-        }
+        write_book(path, updated, initial, lesson);
         std::lock_guard<std::mutex> guard(mutex);
         books.clear();
+        return path;
+    }
+
+    std::filesystem::path save_question(const BookLesson& lesson, const std::vector<std::pair<Board, Search_result>>& results,
+            const Contest_book& incumbent) const {
+        std::string representative;
+        if (!contest_book_representative_start(lesson.start, &representative)) throw std::runtime_error("Invalid FlipSight book start");
+        auto question = std::filesystem::path(directory) / "question";
+        std::filesystem::create_directories(question);
+        BookWriteLock lock(std::filesystem::path(directory) / ".flipsight.lock");
+        auto stamp = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count();
+        auto stem = contest_book_sanitize_name(representative) + "_" + std::to_string(stamp);
+        auto path = question / (stem + "_question" + CONTEST_BOOK_EXTENSION);
+        for (size_t n = 2; std::filesystem::exists(path); ++n)
+            path = question / (stem + "_" + std::to_string(n) + "_question" + CONTEST_BOOK_EXTENSION);
+        auto candidate = incumbent;
+        for (const auto& [board, result] : results) set_move(candidate, board, result);
+        write_book(path, candidate, representative, lesson);
         return path;
     }
 };
