@@ -17,6 +17,14 @@ int main(int argc, char** argv) {
     auto options = get_options(get_commandline_options(static_cast<int>(raw.size()), raw.data()), binary_path);
     if (options.flipsight_threads != 2 || options.n_threads != 4)
         throw std::runtime_error("-fsthread must control FlipSight startup independently of -thread");
+    if (options.flipsight_book_dir != binary_path + "resources/cbook" || options.flipsight_no_book || options.flipsight_no_new_book)
+        throw std::runtime_error("FlipSight books must be enabled in resources/cbook by default");
+    arguments.insert(arguments.end(), {"-fsnobook", "-fsnonewbook", "-fsbookdir", "custom book directory"});
+    raw.clear();
+    for (auto& text : arguments) raw.push_back(text.data());
+    const auto disabled = get_options(get_commandline_options(static_cast<int>(raw.size()), raw.data()), binary_path);
+    if (!disabled.flipsight_no_book || !disabled.flipsight_no_new_book || disabled.flipsight_book_dir != "custom book directory")
+        throw std::runtime_error("FlipSight book overrides must be parsed independently");
     init_console(options, binary_path);
     if (thread_pool.size() != 3) throw std::runtime_error("FlipSight must start with 2M search threads");
     thread_pool.set_max_thread_size(0, 2);
@@ -65,7 +73,7 @@ int main(int argc, char** argv) {
         random_leg.legal = later.board.get_legal();
         random_leg.opening = history;
         random_leg.start_empties = 58;
-        auto dir = std::filesystem::temp_directory_path() / ("flipsight_book_" + std::to_string(flipsight::now_ms()));
+        auto dir = std::filesystem::current_path() / ("flipsight_book_" + std::to_string(flipsight::now_ms()));
         std::filesystem::create_directory(dir);
         auto path = contest_book_path_for_start(dir.string(), opening.text());
         std::ofstream(path) << "# contest_book_v1\n" << later.text() << " 12 " << idx_to_coord(policy) << ":12\n";
@@ -74,10 +82,56 @@ int main(int argc, char** argv) {
         options.flipsight_no_book = true;
         auto disabled = flipsight::engine_search(random_leg, false, 0, &searching[0], 1000, 1000, options, &book);
         options.flipsight_no_book = false;
-        std::filesystem::remove(path);
-        std::filesystem::remove(dir);
         if (selected.depth != SEARCH_BOOK || selected.policy != policy || !selected.has_value || selected.value != 12 ||
                 disabled.depth == SEARCH_BOOK) throw std::runtime_error("FlipSight contest book lookup or -fsnobook failed");
+
+        // The final stream event carries a game record with separate opening and leg histories.
+        using flipsight::Json;
+        flipsight::LostMatch loss{{{"id", 123}, {"state", Json::object()}},
+            {{"opening_squares", {19, 18}}, {"opening_colors", "BW"}, {"legs", {
+                {{"my_color", "B"}, {"squares", {63 - move}}, {"colors", "B"}},
+                {{"my_color", "W"}, {"squares", {63 - move}}, {"colors", "B"}}
+            }}}, 0, {}, {}};
+        const auto lesson = flipsight::book_lesson(loss);
+        if (lesson.start != opening.text() || lesson.positions.size() != 2 || !(lesson.positions[0] == opening.board) ||
+                !(lesson.positions[1] == later.board)) throw std::runtime_error("could not replay FlipSight's final record");
+        // Keep a separate existing entry through two publications and read the result through Contest_book.
+        Search_result unrelated;
+        unrelated.policy = first.policy;
+        unrelated.value = -64;
+        if (book.publish(lesson, {{board, unrelated}}) != path)
+            throw std::runtime_error("generation did not update the existing book path");
+        bool generated = false;
+        flipsight::generate_book(book, loss, options, [&](const std::string& event, Json fields, bool) {
+            if (event == "book_generation_finished") generated = fields["positions"] == 2;
+        });
+        Contest_book reloaded;
+        Search_result stored;
+        const bool published = generated && reloaded.init(path.string(), false) && reloaded.size() == 3 &&
+            reloaded.get_search_result(board, &stored) && stored.value == -64 &&
+            reloaded.get_search_result(opening.board, &stored);
+        auto updated = flipsight::engine_search(random_leg, false, 0, &searching[0], 1000, 1000, options, &book);
+        std::filesystem::remove(path);
+        const auto new_path = book.publish(lesson, {{board, unrelated}});
+        std::string representative;
+        const bool named_for_start = contest_book_representative_start(lesson.start, &representative) &&
+            new_path.filename().string() == contest_book_sanitize_name(representative) + CONTEST_BOOK_EXTENSION;
+        bool valid_headers;
+        {
+            std::ifstream input(new_path);
+            std::string type, initial, seen, used, cutoff;
+            std::getline(input, type); std::getline(input, initial); std::getline(input, seen);
+            std::getline(input, used); std::getline(input, cutoff);
+            valid_headers = type == "# contest_book_v1" && initial == "# initial " + representative &&
+                seen == "# records_seen 2" && used == "# records_used 2" && cutoff == "# cut_empty 59";
+        }
+        std::filesystem::remove(new_path);
+        std::filesystem::remove(dir / ".flipsight.lock");
+        std::filesystem::remove(dir);
+        if (!published || !named_for_start || !valid_headers || updated.depth != SEARCH_BOOK ||
+                !reloaded.get_search_result(later.board, &stored) ||
+                updated.policy != stored.policy || updated.value != stored.value)
+            throw std::runtime_error("generated book did not reload or preserve existing entries");
     }
     transposition_table.init();
     options.level = 10;

@@ -75,7 +75,7 @@ struct Options {
     bool flipsight, flipsight_fixed_level, flipsight_no_stream, flipsight_no_ponder;
     std::string flipsight_token, flipsight_api;
     std::string flipsight_log_file, flipsight_log_dir;
-    bool flipsight_no_book;
+    bool flipsight_no_book, flipsight_no_new_book;
     std::string flipsight_book_dir;
     int flipsight_threads;
 #endif
@@ -485,6 +485,7 @@ Options get_options(std::vector<Commandline_option> commandline_options, std::st
     res.flipsight_no_stream = find_commandline_option(commandline_options, ID_FLIPSIGHT_NO_STREAM);
     res.flipsight_no_ponder = find_commandline_option(commandline_options, ID_FLIPSIGHT_NO_PONDER);
     res.flipsight_no_book = find_commandline_option(commandline_options, ID_FLIPSIGHT_NO_BOOK);
+    res.flipsight_no_new_book = find_commandline_option(commandline_options, ID_FLIPSIGHT_NO_NEW_BOOK);
     res.flipsight_book_dir = binary_path + "resources/cbook";
     if (find_commandline_option(commandline_options, ID_FLIPSIGHT_BOOKDIR))
         res.flipsight_book_dir = get_commandline_option_arg(commandline_options, ID_FLIPSIGHT_BOOKDIR)[0];

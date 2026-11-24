@@ -20,7 +20,7 @@
     #define N_COMMANDLINE_OPTIONS_GGS 0
 #endif
 #ifdef INCLUDE_FLIPSIGHT
-    #define N_COMMANDLINE_OPTIONS_FLIPSIGHT 9
+    #define N_COMMANDLINE_OPTIONS_FLIPSIGHT 10
 #else
     #define N_COMMANDLINE_OPTIONS_FLIPSIGHT 0
 #endif
@@ -97,6 +97,7 @@
     #define ID_FLIPSIGHT_LOGDIR (ID_FLIPSIGHT + 6)
     #define ID_FLIPSIGHT_NO_BOOK (ID_FLIPSIGHT + 7)
     #define ID_FLIPSIGHT_BOOKDIR (ID_FLIPSIGHT + 8)
+    #define ID_FLIPSIGHT_NO_NEW_BOOK (ID_FLIPSIGHT + 9)
 #endif
 
 struct Commandline_option_info{
@@ -178,5 +179,6 @@ const Commandline_option_info commandline_option_data[N_COMMANDLINE_OPTIONS] = {
     {ID_FLIPSIGHT_LOGDIR,   {"-fslogdir", "-flipsightlogdir"},                  1, "<directory>",       "Set FlipSight log directory (default: flipsight/log beside executable)"},
     {ID_FLIPSIGHT_NO_BOOK,  {"-fsnobook"},                                     0, "",                  "Do not use the FlipSight contest book for moves"},
     {ID_FLIPSIGHT_BOOKDIR,  {"-fsbookdir"},                                    1, "<directory>",       "Set FlipSight contest book directory (default: resources/cbook beside executable)"},
+    {ID_FLIPSIGHT_NO_NEW_BOOK, {"-fsnonewbook"},                                0, "",                  "Disable FlipSight contest book generation after losses"},
 #endif
 };

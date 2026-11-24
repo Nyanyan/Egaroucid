@@ -125,6 +125,11 @@ inline bool supported(const Json& match) {
         (!state.contains("blocked_squares") || state["blocked_squares"].empty());
 }
 
+inline int black_participant(const Json& leg, int index) {
+    const auto value = leg.value("black_participant", Json());
+    return value == 0 ? 0 : value == 1 ? 1 : index;
+}
+
 inline uint64_t legal_moves(uint64_t black, uint64_t white, int turn) {
     uint64_t own = turn == 1 ? black : white, enemy = turn == 1 ? white : black, legal = 0;
     for (int square = 0; square < 64; ++square) {
@@ -186,7 +191,7 @@ inline std::vector<Leg> parse_match(const Json& match, const Json& bot_id,
         // v2 snapshots carry authoritative boards; revisions need not equal history length.
         leg.published = true;
         leg.turn = static_cast<int>(integer(source.at("turn")));
-        leg.color = participant == static_cast<int>(i) ? 1 : 2;
+        leg.color = participant == black_participant(source, leg.index) ? 1 : 2;
         if (leg.turn != 1 && leg.turn != 2) {
             if (leg.running) throw std::runtime_error("Invalid FlipSight turn");
             continue;

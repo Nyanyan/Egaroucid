@@ -285,6 +285,46 @@ class Contest_book {
             return entries.size();
         }
 
+        bool set_search_result(const Board &board, const Search_result &result) {
+            if (!is_valid_policy(result.policy) || !(board.get_legal() & (1ULL << result.policy)) ||
+                !is_valid_score(result.value)) {
+                return false;
+            }
+            int symmetry_idx;
+            Board representative = representative_board(board, &symmetry_idx);
+            auto &entry = entries[representative];
+            entry.value = result.value;
+            entry.moves = {{convert_coord_to_representative_board(result.policy, symmetry_idx), result.value}};
+            loaded = true;
+            return true;
+        }
+
+        void write(std::ostream &out, const std::string &initial_board, size_t records_seen, size_t records_used) const {
+            std::vector<const decltype(entries)::value_type *> sorted_entries;
+            sorted_entries.reserve(entries.size());
+            int min_empties = HW2;
+            for (const auto &entry: entries) {
+                sorted_entries.push_back(&entry);
+                min_empties = std::min(min_empties, HW2 - entry.first.n_discs());
+            }
+            std::sort(sorted_entries.begin(), sorted_entries.end(), [](const auto *a, const auto *b) {
+                if (a->first.player != b->first.player) return a->first.player < b->first.player;
+                return a->first.opponent < b->first.opponent;
+            });
+            out << "# contest_book_v1\n"
+                << "# initial " << initial_board << '\n'
+                << "# records_seen " << records_seen << '\n'
+                << "# records_used " << records_used << '\n'
+                << "# cut_empty " << std::max(0, min_empties - 1) << '\n';
+            for (const auto *item: sorted_entries) {
+                out << item->first.to_str() << ' ' << item->second.value;
+                for (const auto &move: item->second.moves) {
+                    out << ' ' << idx_to_coord(move.policy) << ':' << move.value;
+                }
+                out << '\n';
+            }
+        }
+
         bool all_entries_have_n_discs(int n_discs) const {
             for (const auto &entry: entries) {
                 if (entry.first.n_discs() != n_discs) {
@@ -324,7 +364,7 @@ class Contest_book {
             }
             uint64_t legal = board.get_legal();
             int best_policy = MOVE_UNDEFINED;
-            int best_value = -SCORE_MAX;
+            int best_value = -SCORE_MAX - 1;
             for (const Contest_book_move &move: entry.moves) {
                 if (is_valid_policy(move.policy) && (legal & (1ULL << move.policy)) && move.value > best_value) {
                     best_policy = move.policy;

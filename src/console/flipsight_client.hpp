@@ -121,8 +121,9 @@ struct LostMatch {
 using Loss = std::function<void(LostMatch)>;
 
 inline bool match_lost(const Json& snapshot, const Json& state, const Json& record, int participant) {
-    if (!state.is_object() || snapshot.value("status", std::string()) == "aborted" || !supported(snapshot)) return false;
+    if (snapshot.value("status", std::string()) == "aborted" || !supported(snapshot)) return false;
     if (record.is_object() && record.contains("result")) return record["result"] == "loss";
+    if (!state.is_object()) return false;
     if (snapshot.value("status", std::string()) != "finished" && state.value("status", std::string()) != "finished") return false;
     const auto winner = state.value("winner", Json());
     if (winner.is_number_integer()) return winner == 1 - participant;
@@ -134,7 +135,7 @@ inline bool match_lost(const Json& snapshot, const Json& state, const Json& reco
     if (integer(snapshot.at("id")) > 0 || !legs.is_array() || legs.size() != 1 || !legs[0].is_object() || active(legs[0]))
         return false;
     const auto scores = legs[0].value("result_discs", legs[0].value("discs", Json()));
-    int own = legs[0].value("black_participant", 0) == participant ? 0 : 1;
+    int own = black_participant(legs[0], 0) == participant ? 0 : 1;
     return scores.is_array() && scores.size() == 2 && scores[0].is_number_integer() && scores[1].is_number_integer() &&
         integer(scores[own]) < integer(scores[1 - own]);
 }
@@ -232,7 +233,7 @@ public:
     }
     bool running() const {
         for (const auto& item : matches)
-            if (item.second.seen_running && !item.second.completed) return true;
+            if (active(item.second.snapshot) && item.second.seen_running && !item.second.completed) return true;
         return false;
     }
     static bool match_completed(const Json& snapshot) {
@@ -324,7 +325,8 @@ public:
                     if (old_state.is_object() && old_state.contains("legs") && old_state["legs"].is_array() &&
                             i < old_state["legs"].size() && !active(old_state["legs"][i]) &&
                             old_state["legs"][i].value("result_discs", old_state["legs"][i].value("discs", Json())) == scores) continue;
-                    int own = same_id(snapshot.value("bot_a", Json()), bot_id) == (i == 0) ? 0 : 1;
+                    int participant = same_id(snapshot.value("bot_a", Json()), bot_id) ? 0 : 1;
+                    int own = participant == black_participant(source, static_cast<int>(i)) ? 0 : 1;
                     log("leg_finished", {{"match_id", match_id}, {"leg", i}, {"revision", source.value("revision", Json(0))},
                         {"value", integer(scores[own]) - integer(scores[1 - own])}, {"result_discs", scores}});
                 }

@@ -84,6 +84,36 @@ inline MoveResult engine_search(const Leg& leg, bool pondering, int id, bool* se
         has_value};
 }
 
+inline void generate_book(FlipSightBook& book, const LostMatch& loss, const Options& options, const Event& log) {
+    auto match_id = loss.snapshot.at("id");
+    auto lesson = book_lesson(loss);
+    if (lesson.positions.empty()) {
+        log("book_generation_skipped", {{"match_id", match_id}, {"reason", "No usable opening moves"}}, false);
+        return;
+    }
+    log("book_generation_started", {{"match_id", match_id}, {"positions", lesson.positions.size()}}, false);
+    constexpr int level = 19;
+    constexpr Millis position_limit_ms = 2000;
+    std::vector<std::pair<Board, Search_result>> results;
+    for (const auto& board : lesson.positions) {
+        if (interrupted) return;
+        bool searching = true;
+        auto result = search_with_stop(position_limit_ms, &searching, [&] {
+            return ai_searching_thread_id(board, level, false, 0, options.n_threads > 1, false, THREAD_ID_NONE, &searching);
+        });
+        if (result.depth > 0 && is_valid_policy(result.policy) && (board.get_legal() & (1ULL << result.policy)) &&
+                is_valid_score(result.value))
+            results.emplace_back(board, result);
+    }
+    if (interrupted) return;
+    if (results.empty()) {
+        log("book_generation_skipped", {{"match_id", match_id}, {"reason", "No completed opening searches"}}, false);
+        return;
+    }
+    auto path = book.publish(lesson, results);
+    log("book_generation_finished", {{"match_id", match_id}, {"positions", results.size()}, {"path", path.string()}}, false);
+}
+
 class TableAger {
     std::mutex mutex;
     std::condition_variable wake;
@@ -201,7 +231,9 @@ inline int run(Options* options, const Event& log) {
     configuration["hash_level"] = options->hash_level;
 #endif
     log("ready", configuration, false);
-    int result = run_session(controller, call, stream, environment, log, [] { return interrupted != 0; });
+    Learn learn;
+    if (!options->flipsight_no_new_book) learn = [&](const LostMatch& loss) { generate_book(book, loss, *options, log); };
+    int result = run_session(controller, call, stream, environment, log, [] { return interrupted != 0; }, {}, learn);
     std::signal(SIGINT, old_int);
     std::signal(SIGTERM, old_term);
     return result;

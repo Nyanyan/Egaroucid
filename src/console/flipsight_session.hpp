@@ -140,7 +140,7 @@ inline int run_session(Controller& controller, const Call& call, const Stream& s
                 std::lock_guard<std::mutex> lock(mutex);
                 stream_open = false;
                 wake.notify_all();
-                if (stream_paused) { backoff = 1; continue; }
+                if (stream_paused && closing.empty() && !server_retry) { backoff = 1; continue; }
             }
             publish({{"type", "disconnected"}});
             if (stop) break;

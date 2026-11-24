@@ -93,6 +93,12 @@ class SessionLog {
         if (event == "stream_closing") return "Server closed the event stream (" + f.value("reason", std::string()) +
             "); reconnecting in " + std::to_string(f.value("retry_ms", Millis(0))) + " ms to refresh state.";
         if (event == "stream_connected") return "Event stream connected.";
+        if (event == "book_generation_started") return "Generating FlipSight book for match " + std::to_string(id) +
+            " (" + std::to_string(f.at("positions").get<size_t>()) + " positions).";
+        if (event == "book_generation_finished") return "Updated FlipSight book for match " + std::to_string(id) +
+            " at " + f.at("path").get<std::string>() + ".";
+        if (event == "book_generation_skipped") return "Skipped FlipSight book generation for match " + std::to_string(id) +
+            " (" + f.at("reason").get<std::string>() + ").";
         if (event == "command_retry") return "API request interrupted (HTTP " + std::to_string(f.value("http_status", 0)) +
             "); retrying in " + std::to_string(f.value("retry_ms", Millis(0))) + " ms.";
         if (event == "stopped") return "Stopped (exit " + std::to_string(f.value("exit_code", 0)) + ").";
