@@ -252,8 +252,12 @@ public:
             if (same_game && found->second.completed && !ended) continue;
             if (same_game && active(snapshot)) {
                 bool stale = false;
-                for (const auto& leg : legs) for (const auto& previous : found->second.legs)
-                    if (leg.index == previous.index && leg.revision < previous.revision) stale = true;
+                for (auto& leg : legs) for (const auto& previous : found->second.legs) {
+                    if (leg.index != previous.index) continue;
+                    if (leg.revision < previous.revision) stale = true;
+                    if (!leg.opening) leg.opening = previous.opening;
+                    if (leg.initial_board.empty()) leg.initial_board = previous.initial_board;
+                }
                 if (stale) continue;
             }
             bool divided = same_game && found->second.divided;

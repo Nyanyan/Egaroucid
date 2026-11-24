@@ -20,7 +20,7 @@
     #define N_COMMANDLINE_OPTIONS_GGS 0
 #endif
 #ifdef INCLUDE_FLIPSIGHT
-    #define N_COMMANDLINE_OPTIONS_FLIPSIGHT 7
+    #define N_COMMANDLINE_OPTIONS_FLIPSIGHT 9
 #else
     #define N_COMMANDLINE_OPTIONS_FLIPSIGHT 0
 #endif
@@ -95,6 +95,8 @@
     #define ID_FLIPSIGHT_THREAD (ID_FLIPSIGHT + 4)
     #define ID_FLIPSIGHT_LOGFILE (ID_FLIPSIGHT + 5)
     #define ID_FLIPSIGHT_LOGDIR (ID_FLIPSIGHT + 6)
+    #define ID_FLIPSIGHT_NO_BOOK (ID_FLIPSIGHT + 7)
+    #define ID_FLIPSIGHT_BOOKDIR (ID_FLIPSIGHT + 8)
 #endif
 
 struct Commandline_option_info{
@@ -174,5 +176,7 @@ const Commandline_option_info commandline_option_data[N_COMMANDLINE_OPTIONS] = {
     {ID_FLIPSIGHT_THREAD,   {"-fsthread"},                                     1, "<M>",               "Report M threads (1 to 4); start with 2M and grow per board (default: 4)"},
     {ID_FLIPSIGHT_LOGFILE,  {"-fslogfile", "-flipsightlogfile"},                1, "<file>",            "Save FlipSight session events to this file and the console"},
     {ID_FLIPSIGHT_LOGDIR,   {"-fslogdir", "-flipsightlogdir"},                  1, "<directory>",       "Set FlipSight log directory (default: flipsight/log beside executable)"},
+    {ID_FLIPSIGHT_NO_BOOK,  {"-fsnobook"},                                     0, "",                  "Do not use the FlipSight contest book for moves"},
+    {ID_FLIPSIGHT_BOOKDIR,  {"-fsbookdir"},                                    1, "<directory>",       "Set FlipSight contest book directory (default: resources/cbook beside executable)"},
 #endif
 };

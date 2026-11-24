@@ -63,6 +63,21 @@ inline bool same_id(const Json& a, const Json& b) {
         (b.is_string() ? b.get<std::string>() : b.dump());
 }
 
+using History = std::vector<std::pair<int, int>>;
+
+inline std::optional<History> parse_history(const Json& source) {
+    if (!source.is_array() || source.size() > 120) return {};
+    History moves;
+    for (const auto& item : source) {
+        if (!item.is_object() || !item.contains("color") || !item.contains("move") ||
+                !item["color"].is_number_integer() || !item["move"].is_number_integer()) return {};
+        auto color = integer(item["color"]), move = integer(item["move"]);
+        if ((color != 1 && color != 2) || move < -1 || move >= 64) return {};
+        moves.emplace_back(color, move);
+    }
+    return moves;
+}
+
 struct Leg {
     Millis match_id = 0, revision = -1;
     int index = 0, turn = 0, color = 0;
@@ -75,7 +90,9 @@ struct Leg {
     int start_empties = 0;
     bool running = false, published = true;
     Json round = nullptr, room = nullptr;
-    std::vector<std::pair<int, int>> history;
+    History history;
+    std::optional<History> opening;
+    std::string initial_board;
 
     bool ours() const { return running && published && turn == color; }
     bool same_position(const Leg& other) const {
@@ -141,6 +158,7 @@ inline std::vector<Leg> parse_match(const Json& match, const Json& bot_id,
     const auto& legs = state.at("legs");
     if (!legs.is_array() || legs.empty() || legs.size() > 2)
         throw std::runtime_error("Invalid FlipSight legs");
+    const auto opening = parse_history(state.value("opening_history", Json()));
     bool played = false, history_known = true;
     for (const auto& leg : legs) {
         history_known = history_known && leg.contains("history");
@@ -159,6 +177,7 @@ inline std::vector<Leg> parse_match(const Json& match, const Json& bot_id,
         leg.match_id = integer(match.at("id"));
         if (!leg.match_id) throw std::runtime_error("Invalid FlipSight match id");
         leg.index = static_cast<int>(i);
+        leg.opening = opening;
         leg.revision = integer(source.at("revision"));
         if (leg.revision < 0) throw std::runtime_error("Invalid FlipSight revision");
         leg.round = match.value("round_no", Json());
@@ -207,8 +226,13 @@ inline std::vector<Leg> parse_match(const Json& match, const Json& bot_id,
             leg.history.emplace_back(move.at("color").get<int>(), move.at("move").get<int>());
             if (leg.history.back().second >= 0) ++placed;
         }
-        if (source.contains("history"))
+        if (source.contains("history")) {
             leg.start_empties = 64 - std::popcount(leg.black | leg.white) + placed;
+            if (leg.history.empty()) {
+                for (const auto& cell : cells) leg.initial_board += "-XO"[cell.get<int>()];
+                leg.initial_board += leg.turn == 1 ? " X" : " O";
+            }
+        }
         result.push_back(leg);
     }
     return result;

@@ -11,6 +11,7 @@
 #include <unistd.h>
 #endif
 #include "flipsight_session.hpp"
+#include "flipsight_book.hpp"
 #include "option.hpp"
 #include "info.hpp"
 
@@ -40,7 +41,7 @@ template<class F> Search_result search_with_stop(Millis limit_ms, bool* searchin
 // budget: the clock the time allocation may use; stop: the search must end by then (the server's first-move
 // limit can make it shorter than budget).
 inline MoveResult engine_search(const Leg& leg, bool pondering, int id, bool* searching,
-        Millis budget, Millis stop, const Options& options) {
+        Millis budget, Millis stop, const Options& options, FlipSightBook* book = nullptr) {
     Board board;
     board.player = leg.turn == 1 ? leg.black : leg.white;
     board.opponent = leg.turn == 1 ? leg.white : leg.black;
@@ -51,6 +52,8 @@ inline MoveResult engine_search(const Leg& leg, bool pondering, int id, bool* se
     }
     if (!leg.legal) return {64, 0, 0};
     Search_result result;
+    if (!options.flipsight_no_book && book && book->find(leg, board, &result))
+        return {result.policy, result.value, result.depth, 0, 0, result.probability, true};
     stop = std::min(stop, budget);
     if (options.flipsight_fixed_level) {
         // ai_common's finite-time path searches by time and ignores the requested level.
@@ -159,10 +162,11 @@ inline int run(Options* options, const Event& log) {
         return reply;
     };
     TableAger ager(options->show_log, log);
+    FlipSightBook book(options->flipsight_book_dir, options->show_log);
     Controller controller(options->flipsight_threads, options->flipsight_fixed_level ? options->level : -1,
         !options->flipsight_no_ponder,
         [&](const Leg& leg, bool ponder, int id, bool* searching, Millis budget, Millis stop) {
-            return engine_search(leg, ponder, id, searching, budget, stop, *options);
+            return engine_search(leg, ponder, id, searching, budget, stop, *options, &book);
         }, call, [](int id, int helpers) {
             if (thread_pool.get_max_thread_size(id) != helpers) thread_pool.set_max_thread_size(id, helpers);
         }, [&](int total_threads) {

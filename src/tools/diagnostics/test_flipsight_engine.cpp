@@ -48,6 +48,37 @@ int main(int argc, char** argv) {
     auto first = a.get(), second = b.get();
     if (first.depth != 3 || second.depth != 3 || !(leg.legal & (1ULL << first.policy)) ||
             !(leg.legal & (1ULL << second.policy))) throw std::runtime_error("fixed-level concurrent engine search failed");
+    {
+        // Simulate a reconnect after the first move from a nonstandard opening.
+        flipsight::BookPosition opening;
+        flipsight::History history{{1, 19}, {2, 18}};
+        for (auto [color, square] : history)
+            if (!opening.play(color, square)) throw std::runtime_error("invalid test opening");
+        auto later = opening;
+        int move = std::countr_zero(later.board.get_legal());
+        if (!later.play(1, 63 - move)) throw std::runtime_error("invalid test match move");
+        int policy = std::countr_zero(later.board.get_legal());
+        auto random_leg = leg;
+        random_leg.turn = 2;
+        random_leg.black = later.board.opponent;
+        random_leg.white = later.board.player;
+        random_leg.legal = later.board.get_legal();
+        random_leg.opening = history;
+        random_leg.start_empties = 58;
+        auto dir = std::filesystem::temp_directory_path() / ("flipsight_book_" + std::to_string(flipsight::now_ms()));
+        std::filesystem::create_directory(dir);
+        auto path = contest_book_path_for_start(dir.string(), opening.text());
+        std::ofstream(path) << "# contest_book_v1\n" << later.text() << " 12 " << idx_to_coord(policy) << ":12\n";
+        flipsight::FlipSightBook book(dir.string(), false);
+        auto selected = flipsight::engine_search(random_leg, false, 0, &searching[0], 1000, 1000, options, &book);
+        options.flipsight_no_book = true;
+        auto disabled = flipsight::engine_search(random_leg, false, 0, &searching[0], 1000, 1000, options, &book);
+        options.flipsight_no_book = false;
+        std::filesystem::remove(path);
+        std::filesystem::remove(dir);
+        if (selected.depth != SEARCH_BOOK || selected.policy != policy || !selected.has_value || selected.value != 12 ||
+                disabled.depth == SEARCH_BOOK) throw std::runtime_error("FlipSight contest book lookup or -fsnobook failed");
+    }
     transposition_table.init();
     options.level = 10;
     auto level10_start = flipsight::now_ms();
