@@ -927,7 +927,7 @@ inline bool evaluate_init(const char* file, const char* mo_end_nws_file, bool sh
         std::cerr << "[ERROR] [FATAL] large NNUE for the leaves not loaded (main and large networks must be int8 residual pattern networks)" << std::endl;
         return false;
     }
-#if defined(EGAROUCID_NNUE_LARGE_PV) || defined(EGAROUCID_NNUE_LARGE_NWS)
+#if defined(EGAROUCID_NNUE_LARGE_PV) || defined(EGAROUCID_NNUE_LARGE_PV_NEAR) || defined(EGAROUCID_NNUE_LARGE_NWS)
     if (nnue::weights_large.W != 512 || nnue::weights_large.H != 32) {
         std::cerr << "[ERROR] [FATAL] expected a W512/H32 large NNUE" << std::endl;
         return false;

@@ -352,6 +352,8 @@ inline bool use_large_leaf(int pattern_value, int alpha) {
 #else
 #ifdef EGAROUCID_NNUE_LARGE_PV
     if constexpr (Pv) return true;
+#elif defined(EGAROUCID_NNUE_LARGE_PV_NEAR)
+    if constexpr (Pv) return std::abs(pattern_value - alpha) <= EGAROUCID_NNUE_LARGE_PV_NEAR * SEARCH_SCORE_SCALE;
 #endif
 #ifdef EGAROUCID_NNUE_LARGE_NWS
     return !Pv && std::abs(pattern_value - alpha) <= EGAROUCID_NNUE_LARGE_NWS * SEARCH_SCORE_SCALE;

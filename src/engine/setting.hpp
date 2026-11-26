@@ -112,12 +112,18 @@ static_assert(EGAROUCID_MO_NNUE_CLOSE_DELTA >= 0);
 #error "PV_ALL requires unrestricted R1 ordering at PV nodes"
 #endif
 
-// A PV leaf can always use the large network. NWS leaves retain a separate
-// optional distance threshold. LEAF_LARGE is the historical symmetric policy.
-#if defined(EGAROUCID_NNUE_LEAF_LARGE) || defined(EGAROUCID_NNUE_LARGE_PV) || defined(EGAROUCID_NNUE_LARGE_NWS)
+// PV leaves can use the large network always or within a distance of alpha.
+// NWS leaves have an independent threshold; LEAF_LARGE applies to both.
+#if defined(EGAROUCID_NNUE_LARGE_PV_NEAR)
+static_assert(EGAROUCID_NNUE_LARGE_PV_NEAR >= 0);
+#ifdef EGAROUCID_NNUE_LARGE_PV
+#error "Choose either unconditional or near-alpha large NNUE at PV leaves"
+#endif
+#endif
+#if defined(EGAROUCID_NNUE_LEAF_LARGE) || defined(EGAROUCID_NNUE_LARGE_PV) || defined(EGAROUCID_NNUE_LARGE_PV_NEAR) || defined(EGAROUCID_NNUE_LARGE_NWS)
 #define EGAROUCID_NNUE_HAS_LARGE
 #endif
-#if defined(EGAROUCID_NNUE_LEAF_LARGE) && (defined(EGAROUCID_NNUE_LARGE_PV) || defined(EGAROUCID_NNUE_LARGE_NWS))
+#if defined(EGAROUCID_NNUE_LEAF_LARGE) && (defined(EGAROUCID_NNUE_LARGE_PV) || defined(EGAROUCID_NNUE_LARGE_PV_NEAR) || defined(EGAROUCID_NNUE_LARGE_NWS))
 #error "Choose either the symmetric leaf policy or separate PV/NWS policies"
 #endif
 #ifdef EGAROUCID_NNUE_LARGE_NWS
