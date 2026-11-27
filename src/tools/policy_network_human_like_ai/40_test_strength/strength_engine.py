@@ -533,7 +533,7 @@ class PlayerProcessPool:
         self._leased_engines: set[GtpProcess] = set()
         self._thread_option = (
             None if spec.alpha == 1.0 else
-            "--egaroucid-threads" if spec.setboard_before_genmove else
+            "--egaroucid-threads" if "--egaroucid-threads" in self._command else
             "-n" if spec.name.startswith("edax_") else "-t"
         )
         if self._thread_option not in self._command:

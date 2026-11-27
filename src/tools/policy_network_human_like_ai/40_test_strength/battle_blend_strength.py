@@ -488,6 +488,8 @@ def start_policy_server(
     environment = os.environ.copy()
     if args.logit_blend:
         command.extend(["--output", "logits"])
+    if getattr(args, "history_plies", 0):
+        command.extend(["--history-plies", str(args.history_plies)])
     environment["TF_CPP_MIN_LOG_LEVEL"] = "2"
     environment["OPENBLAS_NUM_THREADS"] = str(
         args.policy_inference_threads

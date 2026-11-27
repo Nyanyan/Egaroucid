@@ -35,6 +35,7 @@ from blend_policy_with_egaroucid import (
 
 
 REQUEST_STRUCT = struct.Struct("<QQB")
+HISTORY_REQUEST_STRUCT = struct.Struct("<12Q")
 RESPONSE_SIZE = POLICY_SIZE * 4
 
 
@@ -71,7 +72,7 @@ def boards_to_features(requests: list["InferenceRequest"]) -> np.ndarray:
 
 
 class PolicyBackend:
-    def __init__(self, backend: str, weights: Path, model: Path, output: str = "probabilities"):
+    def __init__(self, backend: str, weights: Path, model: Path, output: str = "probabilities", history_plies: int = 0):
         if output not in ("probabilities", "logits"):
             raise ValueError(f"unknown policy output: {output}")
         self.output = output
@@ -80,6 +81,9 @@ class PolicyBackend:
         self.version = str(np.__version__)
         self.binary_network: Optional[BinaryPolicyNetwork] = None
         self.tensorflow_infer = None
+        if history_plies not in (0, 5) or (history_plies and backend != "tensorflow"):
+            raise ValueError("five-position history requires the TensorFlow backend")
+        input_size = INPUT_SIZE * (1 + history_plies)
 
         if backend in ("auto", "tensorflow"):
             try:
@@ -89,13 +93,15 @@ class PolicyBackend:
                 for gpu in gpus:
                     tf.config.experimental.set_memory_growth(gpu, True)
                 keras_model = tf.keras.models.load_model(model, compile=False)
+                if keras_model.input_shape[-1] != input_size:
+                    raise ValueError(f"model input size differs from server request format: {keras_model.input_shape}")
                 if output == "logits":
                     layer_names = {layer.name for layer in keras_model.layers}
                     logit_name = "policy_logits60" if "policy_logits60" in layer_names else "policy_logits"
                     keras_model = tf.keras.Model(keras_model.input, keras_model.get_layer(logit_name).output)
 
                 @tf.function(
-                    input_signature=[tf.TensorSpec(shape=(None, INPUT_SIZE), dtype=tf.float32)],
+                    input_signature=[tf.TensorSpec(shape=(None, input_size), dtype=tf.float32)],
                     reduce_retracing=True,
                 )
                 def infer(x):
@@ -105,7 +111,7 @@ class PolicyBackend:
                 self.name = "tensorflow"
                 self.device = "GPU" if gpus else "CPU"
                 self.version = str(tf.__version__)
-                infer(tf.zeros((1, INPUT_SIZE), dtype=tf.float32)).numpy()
+                infer(tf.zeros((1, input_size), dtype=tf.float32)).numpy()
                 return
             except Exception:
                 if backend == "tensorflow":
@@ -141,6 +147,7 @@ class InferenceRequest:
     done: threading.Event = field(default_factory=threading.Event)
     policy: Optional[np.ndarray] = None
     error: Optional[BaseException] = None
+    history: Optional[tuple] = None
 
 
 class PolicyBatchServer:
@@ -152,10 +159,12 @@ class PolicyBatchServer:
         max_batch_size: int,
         batch_wait_ms: float,
         stats_path: Optional[Path],
+        history_plies: int = 0,
     ):
         self.host = host
         self.port = int(port)
         self.backend = backend
+        self.history_plies = history_plies
         self.max_batch_size = int(max_batch_size)
         self.batch_wait_sec = float(batch_wait_ms) / 1000.0
         self.stats_path = stats_path
@@ -203,9 +212,13 @@ class PolicyBatchServer:
     def _client_loop(self, conn: socket.socket) -> None:
         try:
             while not self.shutdown_event.is_set():
-                payload = recv_exact(conn, REQUEST_STRUCT.size)
-                black, white, side = REQUEST_STRUCT.unpack(payload)
-                request = InferenceRequest(int(black), int(white), int(side))
+                if self.history_plies:
+                    payload = recv_exact(conn, HISTORY_REQUEST_STRUCT.size)
+                    request = InferenceRequest(0, 0, 0, history=HISTORY_REQUEST_STRUCT.unpack(payload))
+                else:
+                    payload = recv_exact(conn, REQUEST_STRUCT.size)
+                    black, white, side = REQUEST_STRUCT.unpack(payload)
+                    request = InferenceRequest(int(black), int(white), int(side))
                 self.request_queue.put(request)
                 request.done.wait()
                 if request.error is not None or request.policy is None:
@@ -246,7 +259,12 @@ class PolicyBatchServer:
 
             start = time.perf_counter()
             try:
-                policies = self.backend.predict(boards_to_features(requests))
+                if self.history_plies:
+                    boards = np.asarray([request.history for request in requests], dtype=np.uint64)
+                    x = ((boards[..., None] & BIT_MASKS) != 0).reshape(len(requests), -1).astype(np.float32)
+                else:
+                    x = boards_to_features(requests)
+                policies = self.backend.predict(x)
                 if policies.shape != (len(requests), POLICY_SIZE):
                     raise ValueError(f"unexpected policy output shape: {policies.shape}")
                 for request, policy in zip(requests, policies):
@@ -330,6 +348,7 @@ def make_argparser() -> argparse.ArgumentParser:
     parser.add_argument("--max-batch-size", type=int, default=128)
     parser.add_argument("--batch-wait-ms", type=float, default=2.0)
     parser.add_argument("--stats-path", type=Path, default=None)
+    parser.add_argument("--history-plies", type=int, choices=(0, 5), default=0)
     return parser
 
 
@@ -339,7 +358,7 @@ def main() -> None:
         raise ValueError("--max-batch-size must be positive")
     if args.batch_wait_ms < 0.0:
         raise ValueError("--batch-wait-ms must be non-negative")
-    backend = PolicyBackend(args.backend, args.weights, args.model, args.output)
+    backend = PolicyBackend(args.backend, args.weights, args.model, args.output, args.history_plies)
     server = PolicyBatchServer(
         args.host,
         args.port,
@@ -347,6 +366,7 @@ def main() -> None:
         args.max_batch_size,
         args.batch_wait_ms,
         args.stats_path,
+        args.history_plies,
     )
     port = server.start()
     print(
