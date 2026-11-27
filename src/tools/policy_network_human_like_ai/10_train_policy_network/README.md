@@ -2,6 +2,28 @@
 
 関連issue: #613
 
+## WTHOR全件での過去5着手モデル
+
+現在局面と過去5着手分を、現在の手番側を自石とする12チャネルで入力します。元の棋譜順から履歴を復元するため、石損条件で選ばれた局面にも、その間に実際に指された手が履歴に入ります。
+
+通常モデルは `WTHOR_1977_2024` の学習57,856,696件と検証3,213,200件を使います。両方とも全局面を8通りに回転・鏡映した件数です。学習率0.001で学習し、第10エポックを採用します。2石損以上のモデルは、通常モデルの学習済み重みから全層を追加学習します。学習は水増し後13,350,752件、検証は水増し前の93,447局面で、Adamを新しく初期化して学習率0.0001を使います。検証の交差エントロピーが最小のエポックを選び、同値なら先のエポックを採用します。共通条件は局面等重み、10エポック、バッチ512、seed 613、TensorFlow 2.10.0の混合精度です。
+
+共通テストは、既存評価とインデックスを照合したseed 613の10万局面と、2石損以上の全94,189局面です。両方とも水増し前のテスト分割を使います。
+
+実行には、既存の通常・石損モデルの実験フォルダと、水増し前の石損テストのデータフォルダが必要です。GPU環境のPython実行ファイルを `POLICY_PYTHON` に指定して、このREADMEのディレクトリで実行します。
+
+```powershell
+$experiments = Resolve-Path '..\..\..\..\..\experiment_bat'
+$normalRun = Join-Path $experiments '20261002/results'
+$mistakeRun = Join-Path $experiments '20261015_wthor_miss2_finetune'
+$lossTest = Resolve-Path '../20_test_with_wthor/output/mistake_test_20261005/datasets/WTHOR_1977_2024_MISS_2'
+$runDir = Join-Path $experiments '20261127_wthor_policy_history_5_full'
+.\run_wthor_history_full.ps1 -Python $env:POLICY_PYTHON -NormalRun $normalRun `
+    -MistakeRun $mistakeRun -LossTest $lossTest -RunDir $runDir
+```
+
+出力は実行先の `models/normal/selected_model.h5`、`models/mistakes/selected_model.h5`、`models/comparison.json` です。中断した場合は同じ引数で再実行すると、最後に保存したエポックから再開します。
+
 ## WTHORの着手履歴を使った試行（2026年11月27日）
 
 Conv8+BNで、現在局面のみの2チャネル入力と、現在局面＋過去5着手分の12チャネル入力を比較しました。入力チャネル数に合わせて最初の畳み込みを広げ、後段は同じ構成にしました。現在が黒番なら、過去の盤面でも黒を自石とします。石を置くたびに着手直後の盤面を記録し、足りない履歴はゼロで埋めます。
