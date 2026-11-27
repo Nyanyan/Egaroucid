@@ -1,7 +1,9 @@
 """Paired normal-approximation confidence tubes on both axes of the new graphs."""
 
+import argparse
 import json
 from pathlib import Path
+from time import monotonic
 
 import numpy as np
 
@@ -11,7 +13,7 @@ from plot_disc_loss_agreement import mean_draws
 from simultaneous_bands import draw_tube
 
 
-LINEAR_THRESHOLD = .1
+LINEAR_THRESHOLD = .01
 COLORS = {"A": ("#D62728", "-", "o", "L21–通常h5"),
           "B": ("#D98700", "--", "s", "通常h5–L1"),
           "C": ("#C43F72", "-.", "D", "通常h5–石損h5"),
@@ -72,11 +74,11 @@ def render(output, result, *, smoke=False, only=None):
     series["E"] = [f"L{level}" for level in LEVELS]
     caps = {"L21": "L21", "L1": "L1", "normal_h5": "通常h5", "loss_h5": "石損h5"}
     positions = [result["mean_loss"][n]["mean_disc_loss"] for n in names]
-    for dataset, metrics in result["agreement"].items():
-        if smoke and dataset != "wthor_100k":
-            continue
-        if only is not None and dataset not in only:
-            continue
+    datasets = [name for name in result["agreement"]
+                if (not smoke or name == "wthor_100k") and (only is None or name in only)]
+    started = monotonic()
+    for completed, dataset in enumerate(datasets, 1):
+        metrics = result["agreement"][dataset]
         accuracy = [metrics[n]["top1"] for n in names]
         point = np.column_stack((positions, accuracy))
         cov = covariance(output, dataset)
@@ -93,11 +95,12 @@ def render(output, result, *, smoke=False, only=None):
             fig, axis = plt.subplots(figsize=(13.5, 8.5), layout="constrained")
             if scale == "symlog":
                 axis.set_xscale("symlog", linthresh=LINEAR_THRESHOLD)
-                ticks = [v for v in (0, .05, .1, .2, .5, 1, 2, 3, 5, 10) if v <= xmax]
+                ticks = [v for v in (0, .005, .01, .02, .05, .1, .2, .5, 1, 2, 3, 5, 10) if v <= xmax]
                 axis.set_xticks(ticks, labels=[f"{v:g}" for v in ticks])
             axis.set_xlim(xmax, 0)
             axis.set_ylim(ymin, ymax)
-            axis.set_xlabel("平均石損（石／着手）" + ("　対称対数軸、0.1以下は線形" if scale == "symlog" else ""))
+            scale_label = f"　対称対数軸、{LINEAR_THRESHOLD:g}以下は線形" if scale == "symlog" else ""
+            axis.set_xlabel("平均石損（石／着手）" + scale_label)
             axis.set_ylabel("対称性込み着手一致率（%）")
             axis.set_title(f"{LABELS[dataset]}（{next(iter(metrics.values()))['positions']:,}局面）")
             axis.grid(alpha=.25)
@@ -106,7 +109,8 @@ def render(output, result, *, smoke=False, only=None):
                 color, style, marker, label = COLORS[key]
                 ix = [names.index(n) for n in order]
                 draw_tube(axis, tubes[key], color=color, alpha=.13)
-                axis.plot(point[ix, 0], point[ix, 1] * 100, color=color, linestyle=style, marker=marker, label=label)
+                axis.plot(point[ix, 0], point[ix, 1] * 100, color=color, linestyle=style,
+                          marker=marker, label=label, clip_on=False)
                 for j, name in enumerate(order):
                     if name in labels:
                         continue
@@ -122,4 +126,15 @@ def render(output, result, *, smoke=False, only=None):
             fig.savefig(directory / f"{dataset}_{scale}.pdf")
             plt.close(fig)
             (directory / f"{dataset}_{scale}_layout.json").write_text(json.dumps(issues, default=str), encoding="utf-8")
-        print(f"[plot] {dataset}: linear + symlog PNG/PDF", flush=True)
+        eta = (monotonic() - started) * (len(datasets) - completed) / completed
+        print(f"[plot] {completed}/{len(datasets)} {dataset}: linear + symlog PNG/PDF, ETA {eta:.0f}s", flush=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--datasets", nargs="+", choices=tuple(LABELS))
+    args = parser.parse_args()
+    with (args.output / "results.json").open(encoding="utf-8") as stream:
+        result = json.load(stream)
+    render(args.output, result, smoke=result["identity"]["limit"] is not None, only=args.datasets)
