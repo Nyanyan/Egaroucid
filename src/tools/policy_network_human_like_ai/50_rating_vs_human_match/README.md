@@ -49,9 +49,39 @@ python -u .\run_history_blend_strength.py --output-dir "<対戦予定を保存�
 python -u .\run_history_blend_strength.py --smoke-pair --output-dir "<試験結果を保存するディレクトリ>"
 ```
 
-本番は次回の依頼時に、対戦予定と同じ出力先を指定して `--start` を付けて起動します。終了後に `python -u .\reanalyze_strength_elo.py --output-dir "<本番の出力先>" --bootstrap-replicates 20000` を実行すると、平均1500のニュートン法推定と、組内で先後1セットを単位とする95%ブートストラップ区間を出力できます。
+対戦予定の生成とC0.4対D0.4の先後交換2局を確認しました。2局の対局部分は5.33秒です。開始手順とパスを含む着手履歴が学習時と同じ12チャネルになることをテストで確認しました。対戦予定と試験のJSONは一致率実験の出力先の `tournament_preparation/` にあります。
 
-対戦予定の生成とC0.4対D0.4の先後交換2局を確認しました。2局の対局部分は5.33秒です。開始手順とパスを含む着手履歴が学習時と同じ12チャネルになることをテストで確認しました。対戦予定と試験のJSONは実験出力先の `tournament_preparation/` にあります。旧30方策の計測時間を対局数で比例換算した本番の目安は約17時間20分です。本番の並列実行時の処理速度とメモリ使用量、およびElo再解析にかかる時間は未計測です。
+### XOT総当たり本番と再開
+
+本番の保存先は `experiment_bat/20261128_history_5_xot_round_robin/` です。`40_test_strength` を可視PowerShellで開き、初回も再開時も次のコマンドを実行します。TensorFlowのGPUが使えるPythonを使用します。`-Python` でPython実行ファイルを指定できます。
+
+```powershell
+.\run_history_blend_strength.ps1 -Resume
+```
+
+ランチャーは `--start --resume` をPythonに渡します。初回は対戦予定の全セットを実行します。中断するときは本番のコンソールでCtrl+Cを押して終了を待ちます。再開時はモデル、エンジン、実装と対戦予定のハッシュを照合し、完了済みセットを除いて続行します。先後の片方だけが済んだセットは2局とも実行します。
+
+論文の本番と同じseed 57で組ごとにXOTを抽出しました。最大35セット並行、探索スレッドの全体上限70、空きRAMの下限8,192 MiBです。探索スレッドは対局間で再配分します。エンジンはbookなし、hintキャッシュなしで動かし、局ごとに置換表を初期化します。
+
+進捗とETAは `console.log`、100セットごとの集計は `strength_results.json`、組ごとの進捗は `strength_progress_matrix.tsv`、完了した先後セットは `strength_games.jsonl` で確認できます。最新のCPU・GPU・空きRAMは `performance_live.json`、失敗が発生した場合の記録は `strength_failed_tasks.jsonl` に出ます。終了時は `strength_progress.json` と `console_exit_code.txt` を確認します。
+
+### 完走後のElo推定と作図
+
+同じ可視PowerShellから次を実行します。このコマンドは16,250セットの対局記録と前回の一致率データを照合し、Elo推定、図の保存、下の結果表の更新まで行います。
+
+```powershell
+.\run_history_blend_strength.ps1 -Finalize
+```
+
+各組の勝ち、引き分け、負けから、論文と同じニュートン法で平均1500の相対Eloを求めます。先後交換セットを単位に、各組内で独立に20,000回の復元抽出を行い、方策ごとの95%パーセンタイル区間を求めます。図の帯は、Eloと着手一致率の標本誤差を含みます。着手一致率は局面を単位に、同じ抽出行を全方策で使います。帯は系列内の各点について同時に校正します。AとCは論文と同じく、共有端点の通常h5を境に1本の系列として帯を校正し、図では色を分けて表示します。
+
+出力は `strength_elo_ci95.json`、`strength_elo_ci95.csv`、`elo_and_mean_disc_loss.csv`、`elo_and_mean_disc_loss.md`、`elo_plot_data.json` と `elo_figures/` の10集合分のPNG・PDFです。全工程のログは `elo_console.log` に保存します。表と図を確認した後、このREADMEの更新を `policy-network-human-like` にコミットします。
+
+<!-- history-5-xot-elo:begin -->
+
+本番の結果は、全32,500局が完了し、Elo推定と作図が終わるとここに入ります。
+
+<!-- history-5-xot-elo:end -->
 
 ## 論文の推定Eloと着手一致率の図
 

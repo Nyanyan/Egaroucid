@@ -267,10 +267,10 @@ def paper_curve_bounds(dataset, spec):
     return bounds
 
 
-def paper_y_limits(dataset):
+def paper_y_limits(dataset, curves=PAPER_CURVES):
     """Round each cohort's confidence bounds outward to multiples of 10%."""
     values = np.concatenate([np.asarray(paper_curve_bounds(dataset, spec)[side])[:, 1] * 100
-                             for spec in PAPER_CURVES.values() for side in ("lower", "upper")])
+                             for spec in curves.values() for side in ("lower", "upper")])
     return (max(0, int(np.floor((values.min() - 2) / 10) * 10)),
             min(100, int(np.ceil((values.max() + 2) / 10) * 10)))
 
@@ -340,7 +340,17 @@ def ensure_best_agreement(dataset, annotations):
     return describe_best_agreement(dataset, annotations)
 
 
-def create_paper_figure(data, key, ci_alpha=.15, font_size=DEFAULT_FONT_SIZE):
+def paper_model_group(name):
+    if name == "egaroucid_l1" or name.startswith("beta_"):
+        return "normal_level1"
+    if name.startswith("egaroucid_"):
+        return "egaroucid"
+    return "normal_loss" if float(name.removeprefix("alpha_")) > 1 else "level21_normal"
+
+
+def create_paper_figure(data, key, ci_alpha=.15, font_size=DEFAULT_FONT_SIZE, *,
+                        curves=PAPER_CURVES, model_group=paper_model_group,
+                        model_label=point_label, decorate=mark_best_agreement, legend_loc=None):
     from plot_rating_vs_human_match import configure_plotting
     configure_plotting()
     axis_font_size = font_size + AXIS_FONT_SIZE_INCREMENT
@@ -352,7 +362,7 @@ def create_paper_figure(data, key, ci_alpha=.15, font_size=DEFAULT_FONT_SIZE):
     fig, ax = plt.subplots(figsize=(12, 6.5))
     fig.subplots_adjust(left=.10, right=.98, bottom=.10, top=.97)
     ax.set_gid("dataset:" + key)
-    for group, spec in PAPER_CURVES.items():
+    for group, spec in curves.items():
         draw_tube(ax, paper_curve_bounds(dataset, spec), color=spec["color"], alpha=ci_alpha,
                   gid="simultaneous-band:" + group)
         ordered = [rows[n] for n in spec["names"]]
@@ -362,27 +372,24 @@ def create_paper_figure(data, key, ci_alpha=.15, font_size=DEFAULT_FONT_SIZE):
     annotations = {}
     for name in data["models"]:
         row = rows[name]
-        group = ("normal_level1" if name == "egaroucid_l1" or name.startswith("beta_")
-                 else "egaroucid" if name.startswith("egaroucid_")
-                 else "normal_loss" if float(name.removeprefix("alpha_")) > 1 else "level21_normal")
-        spec = PAPER_CURVES[group]
+        spec = curves[model_group(name)]
         color, marker = spec["color"], spec["marker"]
         xy = float(row["elo"]), 100 * float(row["accuracy"])
         ax.plot(*xy, marker=marker, ms=7, linestyle="none", color=color,
                 markerfacecolor="white" if marker == "s" else color, zorder=4, gid="model-point:" + name)
         uid = key + "/" + name
-        annotation = ax.annotate(point_label(name), xy, xytext=(9, 8), textcoords="offset points",
+        annotation = ax.annotate(model_label(name), xy, xytext=(9, 8), textcoords="offset points",
             color=color, fontsize=font_size - 1, annotation_clip=False, multialignment="center",
             arrowprops=dict(arrowstyle="-", color=color, lw=.7), zorder=5)
         annotation.set_gid(LABEL_PREFIX + uid)
         annotations[uid] = annotation
-    mark_best_agreement(dataset, annotations)
+    decorate(dataset, annotations)
     # Include horizontal and vertical band bounds before arranging labels.
     all_bounds = np.concatenate([np.asarray(paper_curve_bounds(d, spec)[side])
-        for d in data["datasets"].values() for spec in PAPER_CURVES.values() for side in ("lower", "upper")])
+        for d in data["datasets"].values() for spec in curves.values() for side in ("lower", "upper")])
     x0, x1 = all_bounds[:, 0].min(), all_bounds[:, 0].max()
     ax.set_xlim(x0 - (x1 - x0) * .08, x1 + (x1 - x0) * .08)
-    y_limits = paper_y_limits(dataset)
+    y_limits = paper_y_limits(dataset, curves)
     ax.set_ylim(*y_limits)
     ax.set_yticks(np.arange(y_limits[0], y_limits[1] + 1, 10))
     ax.set_yticks(np.arange(y_limits[0] + 5, y_limits[1], 10), minor=True)
@@ -392,11 +399,11 @@ def create_paper_figure(data, key, ci_alpha=.15, font_size=DEFAULT_FONT_SIZE):
     legend_handles = [
         (Patch(facecolor=spec["color"], edgecolor="none", alpha=ci_alpha),
          Line2D([], [], color=spec["color"], linestyle=spec["linestyle"], lw=2))
-        for spec in PAPER_CURVES.values()
+        for spec in curves.values()
     ]
-    ax.legend(legend_handles, [spec["label"] for spec in PAPER_CURVES.values()],
+    ax.legend(legend_handles, [spec["label"] for spec in curves.values()],
               handler_map={tuple: HandlerTuple(ndivide=1, pad=0)},
-              loc=LEGEND_LOCATIONS[key], ncol=1, frameon=False,
+              loc=legend_loc or LEGEND_LOCATIONS.get(key, "best"), ncol=1, frameon=False,
               borderaxespad=.8, fontsize=axis_font_size)
     ax.xaxis.set_major_locator(MaxNLocator(nbins=7))
     ax.grid(color="#E5EAF0", lw=.7)
