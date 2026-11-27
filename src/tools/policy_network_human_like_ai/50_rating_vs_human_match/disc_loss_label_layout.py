@@ -132,7 +132,7 @@ def arrange_labels(figure, annotations, fixed_keys=()):
             box = Text.get_window_extent(a, renderer)
             return (box.width*box.height, crowding)
 
-        for uid in sorted(set(labels)-fixed_keys, key=priority, reverse=True):
+        for uid in sorted((uid for uid in labels if uid not in fixed_keys), key=priority, reverse=True):
             a = labels[uid]
             box = Text.get_window_extent(a, renderer)
             width, height = box.width + 2*padding, box.height + 2*padding

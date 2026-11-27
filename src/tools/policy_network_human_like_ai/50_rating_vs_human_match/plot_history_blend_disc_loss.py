@@ -7,7 +7,7 @@ from time import monotonic
 
 import numpy as np
 
-from disc_loss_label_layout import arrange_labels, inspect_layout
+from disc_loss_label_layout import arrange_labels
 from history_blend_data import BANDS, LEVELS
 from plot_disc_loss_agreement import mean_draws
 from simultaneous_bands import draw_tube
@@ -119,9 +119,12 @@ def render(output, result, *, smoke=False, only=None):
                                                  textcoords="offset points", fontsize=10, color=color, zorder=7,
                                                  arrowprops={"arrowstyle": "-", "color": color, "lw": .65})
             axis.legend(ncol=3, loc="upper left", fontsize=10)
-            fig.canvas.draw()
-            arrange_labels(fig, labels)
-            issues = inspect_layout(fig, labels)
+            issues = arrange_labels(fig, labels)
+            for _ in range(2):
+                if not issues["leader"]:
+                    break
+                crossed_labels = {name for name, _ in issues["leader"]}
+                issues = arrange_labels(fig, labels, fixed_keys=labels.keys() - crossed_labels)
             fig.savefig(directory / f"{dataset}_{scale}.png", dpi=220)
             fig.savefig(directory / f"{dataset}_{scale}.pdf")
             plt.close(fig)
