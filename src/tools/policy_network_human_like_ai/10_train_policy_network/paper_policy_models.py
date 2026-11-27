@@ -42,13 +42,14 @@ def expand_paper_policy(probabilities):
     return Flatten(name="policy", dtype="float32")(joined)
 
 
-def build_paper_model(architecture: str, name: str, l2_value: float) -> Model:
+def build_paper_model(architecture: str, name: str, l2_value: float, *, history_plies: int = 0) -> Model:
     filters = PAPER_FILTERS[architecture]
     batch_norm = architecture == "conv8_bn"
     regularizer = keras_l2(l2_value) if l2_value > 0.0 else None
-    inputs = Input(shape=(128,), name="board")
-    # Existing features contain the whole player plane, then the opponent plane.
-    x = Reshape((2, 8, 8), name="pieces_planes")(inputs)
+    planes = 2 * (1 + history_plies)
+    inputs = Input(shape=(64 * planes,), name="board")
+    # Each position contributes the whole player plane, then the opponent plane.
+    x = Reshape((planes, 8, 8), name="pieces_planes")(inputs)
     x = Permute((2, 3, 1), name="pieces_channels_last")(x)
     for i, channels in enumerate(filters):
         x = Conv2D(
