@@ -69,7 +69,8 @@ def render(output, result, *, smoke=False, only=None):
     directory.mkdir(exist_ok=True)
     names = result["player_order"]
     alphas = result["alphas"]
-    series = {key: [p0, *[f"{key}{alpha:.1f}" for alpha in alphas[1:-1]], p1]
+    additions = result.get("series_additions", {})
+    series = {key: [p0, *[f"{key}{alpha:.1f}" for alpha in alphas[1:-1]], *additions.get(key, ()), p1]
               for key, (p0, p1) in result["series"].items()}
     series["E"] = [f"L{level}" for level in LEVELS]
     caps = {"L21": "L21", "L1": "L1", "normal_h5": "通常h5", "loss_h5": "石損h5"}
@@ -81,7 +82,7 @@ def render(output, result, *, smoke=False, only=None):
         metrics = result["agreement"][dataset]
         accuracy = [metrics[n]["top1"] for n in names]
         point = np.column_stack((positions, accuracy))
-        cov = covariance(output, dataset)
+        cov = covariance(output / result.get("choices_subdir", ""), dataset)
         rng = np.random.default_rng(20261127)
         draws = mean_draws(np.r_[positions, accuracy], cov, rng, 2_000 if smoke else 20_000)
         draws = np.stack(np.split(draws, 2, axis=1), axis=2)
@@ -114,7 +115,7 @@ def render(output, result, *, smoke=False, only=None):
                 for j, name in enumerate(order):
                     if name in labels:
                         continue
-                    text = caps.get(name, f"α={alphas[j]:.1f}" if key != "E" else name)
+                    text = caps.get(name, f"α={name[1:]}" if key != "E" else name)
                     labels[name] = axis.annotate(text, (point[ix[j], 0], point[ix[j], 1] * 100), xytext=(9, 8),
                                                  textcoords="offset points", fontsize=10, color=color, zorder=7,
                                                  arrowprops={"arrowstyle": "-", "color": color, "lw": .65})
@@ -125,6 +126,9 @@ def render(output, result, *, smoke=False, only=None):
                     break
                 crossed_labels = {name for name, _ in issues["leader"]}
                 issues = arrange_labels(fig, labels, fixed_keys=labels.keys() - crossed_labels)
+            if issues["leader"]:
+                movable = {name for pairing in issues["leader"] for name in pairing}
+                issues = arrange_labels(fig, labels, fixed_keys=labels.keys() - movable)
             fig.savefig(directory / f"{dataset}_{scale}.png", dpi=220)
             fig.savefig(directory / f"{dataset}_{scale}.pdf")
             plt.close(fig)

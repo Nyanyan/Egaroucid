@@ -25,7 +25,36 @@ WTHORテスト全体ではAのα=0.8が66.66%（Wilson 95%区間は66.37–66.95
 
 系列Dではα=0.2、0.4、0.6の平均石損がすべてL1を下回り、α=0.6が最小の1.89571石でした。L1は2.01396石、通常h5は1.57029石、石損h5は3.14403石です。同じ集合で測った旧通常モデルは1.54560石、旧石損モデルは3.03254石でした。
 
-出力先の `results_tables.md` に全方策の着手一致率・Wilson区間・平均石損と全20図へのリンクがあります。`results.json`、`agreement.csv`、`mean_loss.csv` には数値、`*_choices.npz` には元データの行番号と局面別の結果を保存しました。集計値をNPZから再計算し、WTHORテスト2集合の単体NNの一致数が学習時の記録と一致することも確認しました。`results.json` のSHA-256は `934628feb024c0fe2fec160705cf2d6527dbfa534d9800f07859c8c2b4a4de8e` です。
+出力先の `results_tables.md` に全方策の着手一致率・Wilson区間・平均石損と全20図へのリンクがあります。`results.json`、`agreement.csv`、`mean_loss.csv` には数値、`*_choices.npz` には元データの行番号と局面別の結果を保存しました。集計値をNPZから再計算し、WTHORテスト2集合の単体NNの一致数が学習時の記録と一致することも確認しました。26方策版の `results_26.json` のSHA-256は `934628feb024c0fe2fec160705cf2d6527dbfa534d9800f07859c8c2b4a4de8e` です。
+
+### 2026年11月28日追加のD系列
+
+2026年11月28日のユーザー承認により、D系列（L1→石損h5）にα=0.9と0.95を追加しました。同じ10集合の一致率と、同じクエスト70,000局面のL21基準平均石損を計測しました。Phase AのL1評価値、石損h5のlogit、L21評価値を使い、元のD系列4点の全選択手が一致することを照合しました。
+
+平均石損はα=0.9で2.41321石（標準誤差0.01700）、α=0.95で2.69803石（標準誤差0.01788）でした。両点とも、D0.8の2.08014石と石損h5単体の3.14403石の間に入りました。着手一致率の括弧内は対称性込みTop-1のWilson 95%区間です。
+
+| 評価集合 | α=0.9（%） | α=0.95（%） |
+|---|---:|---:|
+| WTHOR 検証全体 | 54.23（53.92–54.54） | 53.13（52.82–53.44） |
+| WTHOR テスト全体 | 54.40（54.10–54.71） | 53.38（53.07–53.69） |
+| WTHOR テストの2石損以上 | 44.82（44.50–45.14） | 45.47（45.16–45.79） |
+| クエスト [800, 1000) | 37.09（36.79–37.39） | 37.90（37.60–38.20） |
+| クエスト [1000, 1200) | 42.25（41.94–42.55） | 42.77（42.47–43.08） |
+| クエスト [1200, 1400) | 48.47（48.16–48.78） | 48.68（48.37–48.99） |
+| クエスト [1400, 1600) | 52.74（52.43–53.05） | 52.21（51.90–52.52） |
+| クエスト [1600, 1800) | 54.77（54.46–55.08） | 53.94（53.63–54.25） |
+| クエスト [1800, 2000) | 55.45（55.14–55.76） | 54.41（54.10–54.72） |
+| クエスト [2000, 2200) | 55.78（55.47–56.09） | 54.64（54.33–54.95） |
+
+28方策版を `results.json`、`agreement.csv`、`mean_loss.csv`、`results_tables.md`、`figures/` に保存しました。28方策版の `results.json` のSHA-256は `102b39c71c25869d16b7ebaeaf17f927c07ba976cdf835e2fcac0d0955421214` です。26方策版の結果JSONと図は、それぞれ `results_26.json` と `figures_26/` にあります。26方策版の局面別ファイルは実験フォルダ直下、28方策版は `d_alpha_090_095/` にあります。
+
+再計測するには、このディレクトリを開いた可視PowerShellで次を実行します。空きRAMが12 GiBに近づいた場合は追加評価を停止します。
+
+```powershell
+$env:OPENBLAS_NUM_THREADS = '1'
+$env:OMP_NUM_THREADS = '1'
+python -u .\history_blend_extension.py
+```
 
 ### 再現手順
 
@@ -51,7 +80,7 @@ python -u .\run_history_blend_strength.py --smoke-pair --output-dir "<試験結�
 
 対戦予定の生成とC0.4対D0.4の先後交換2局を確認しました。2局の対局部分は5.33秒です。開始手順とパスを含む着手履歴が学習時と同じ12チャネルになることをテストで確認しました。対戦予定と試験のJSONは一致率実験の出力先の `tournament_preparation/` にあります。
 
-### XOT総当たり本番と再開
+### 26方策のXOT総当たり本番と再開
 
 本番の保存先は `experiment_bat/20261128_history_5_xot_round_robin/` です。`40_test_strength` を可視PowerShellで開き、初回も再開時も次のコマンドを実行します。TensorFlowのGPUが使えるPythonを使用します。`-Python` でPython実行ファイルを指定できます。
 
@@ -65,7 +94,7 @@ python -u .\run_history_blend_strength.py --smoke-pair --output-dir "<試験結�
 
 進捗とETAは `console.log`、100セットごとの集計は `strength_results.json`、組ごとの進捗は `strength_progress_matrix.tsv`、完了した先後セットは `strength_games.jsonl` で確認できます。最新のCPU・GPU・空きRAMは `performance_live.json`、失敗が発生した場合の記録は `strength_failed_tasks.jsonl` に出ます。終了時は `strength_progress.json` と `console_exit_code.txt` を確認します。
 
-### 完走後のElo推定と作図
+### 26方策の完走後のElo推定と作図
 
 同じ可視PowerShellから次を実行します。このコマンドは16,250セットの対局記録と前回の一致率データを照合し、Elo推定、図の保存、下の結果表の更新まで行います。
 
@@ -82,6 +111,32 @@ python -u .\run_history_blend_strength.py --smoke-pair --output-dir "<試験結�
 本番の結果は、全32,500局が完了し、Elo推定と作図が終わるとここに入ります。
 
 <!-- history-5-xot-elo:end -->
+
+### 28方策へのXOT総当たり拡張
+
+`experiment_bat/20261128_history_5_xot_round_robin_28/` に拡張を実行します。26方策の本番完走を確認してから、元の対戦ログとXOT予定を読み取り専用で照合し、16,250セットを別フォルダへ取り込みます。D0.9およびD0.95と既存26方策の52組、追加2方策どうしの1組を新たに実行します。追加は53組、2,650セット、5,300局です。組ごとに独立に抽出したXOTを先後で共有し、局ごとに置換表を初期化します。NNにはXOT開始手順を含む過去5着手を渡します。空きRAMの下限は12 GiBです。
+
+26方策版の毎分約14セットを当てはめると、追加対戦は約3時間9分です。追加53組の実測速度と完走後のElo集計時間は未計測です。
+
+26方策の本番が完走したら、`40_test_strength` を開いた可視PowerShellで28方策専用の `run_history_blend_strength_28.ps1 -Start` を実行します。中断後は同じコマンドで続行します。
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\run_history_blend_strength_28.ps1 -Start
+```
+
+追加対戦が完走して37,800局がそろったら、同じディレクトリから `-Finalize` を実行します。いずれのコマンドでも `-Python` で使用するPythonを指定できます。
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\run_history_blend_strength_28.ps1 -Finalize
+```
+
+28方策の推定Eloは平均1500に揃え、先後交換セットを組内で復元抽出する20,000回のブートストラップから95%区間を求めます。図とElo・平均石損の対照表は拡張フォルダに保存し、下の表を更新します。26方策版のEloと図は従来の出力先と上の表に保存します。
+
+<!-- history-5-xot-elo-28:begin -->
+
+追加53組の完走後、28方策のEloと平均石損の結果がここに入ります。
+
+<!-- history-5-xot-elo-28:end -->
 
 ## 論文の推定Eloと着手一致率の図
 

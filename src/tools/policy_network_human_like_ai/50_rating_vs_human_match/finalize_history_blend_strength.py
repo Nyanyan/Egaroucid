@@ -1,4 +1,4 @@
-"""Finalize the 26-policy XOT tournament and reproduce the paper's Elo figures."""
+"""Finalize the 26- or 28-policy XOT tournament and reproduce the paper's Elo figures."""
 
 import argparse
 import csv
@@ -10,6 +10,7 @@ import time
 import numpy as np
 
 from history_blend_data import BANDS, LEVELS, ROOT, digest, read
+from history_blend_extension import BASE_SHA256, CHOICES_SUBDIR, EXTRA_ALPHAS, PHASE_A, PLAYERS_28
 from paper_campaign import DATASETS as PAPER_DATASETS, OUTPUT_STEMS, PAPER_CURVES, create_paper_figure
 from disc_loss_label_layout import arrange_labels
 from plot_rating_vs_human_match import save_figure
@@ -26,8 +27,9 @@ from strength_elo_confidence import (
 from strength_tournament import atomic_write_json, atomic_write_text, sha256_file
 
 DEFAULT_TOURNAMENT = ROOT / "experiment_bat/20261128_history_5_xot_round_robin"
-AGREEMENT_DIR = ROOT / "experiment_bat/20261127_wthor_history_5_blend_disc_loss"
-AGREEMENT_SHA256 = "934628feb024c0fe2fec160705cf2d6527dbfa534d9800f07859c8c2b4a4de8e"
+AGREEMENT_DIR = PHASE_A
+AGREEMENT_SHA256 = BASE_SHA256
+EXPANDED_AGREEMENT_SHA256 = "102b39c71c25869d16b7ebaeaf17f927c07ba976cdf835e2fcac0d0955421214"
 DATASETS = {
     **PAPER_DATASETS,
     "wthor_val_100k": ("WTHOR 検証全体", 100_000),
@@ -39,20 +41,44 @@ README_END = "<!-- history-5-xot-elo:end -->"
 READABLE_NAMES = {"normal_h5": "通常h5", "loss_h5": "石損h5"}
 
 
-def read_sources(output):
-    agreement_path = AGREEMENT_DIR / "results.json"
-    if sha256_file(agreement_path) != AGREEMENT_SHA256:
+def load_agreement(expanded):
+    published = AGREEMENT_DIR / "results.json"
+    archive = AGREEMENT_DIR / "results_26.json"
+    original = archive if archive.is_file() else published
+    if sha256_file(original) != AGREEMENT_SHA256:
         raise ValueError("Saved agreement result differs from the verified 26-policy campaign")
-    agreement = read(agreement_path)
+    base = read(original)
+    if not expanded:
+        return base, original
+    if sha256_file(published) != EXPANDED_AGREEMENT_SHA256:
+        raise ValueError("Saved agreement result differs from the verified 28-policy evaluation")
+    agreement = read(published)
+    if (agreement.get("player_order") != PLAYERS_28 or agreement.get("series_additions") != {"D": list(EXTRA_ALPHAS)}
+            or agreement.get("choices_subdir") != CHOICES_SUBDIR or agreement["identity"] != base["identity"]
+            or agreement.get("extension", {}).get("alphas") != EXTRA_ALPHAS
+            or agreement["extension"]["base_results_sha256"] != AGREEMENT_SHA256
+            or any(agreement["mean_loss"][n] != base["mean_loss"][n] for n in PLAYERS)
+            or any(agreement["agreement"][key][n] != base["agreement"][key][n] for key in DATASETS for n in PLAYERS)):
+        raise ValueError("The expanded agreement result does not preserve the frozen 26-policy result")
+    return agreement, published
+
+
+def read_sources(output, expanded=False):
+    agreement, agreement_path = load_agreement(expanded)
+    names = PLAYERS_28 if expanded else PLAYERS
+    pairs = len(names) * (len(names) - 1) // 2
+    games = pairs * 50 * 2
     manifest = read(output / "strength_manifest.json")
     cfg = manifest["configuration"]
     roster = cfg["participants"]["history_roster"]
     expected_series = {key: list(ends) for key, ends in SERIES.items()}
     inputs = cfg["inputs"]
     engine = cfg["engine"]
-    if (roster["names"] != list(PLAYERS) or roster["series"] != expected_series
+    if (roster["names"] != names or roster["series"] != expected_series
+            or roster.get("series_additions", {}) != (EXTRA_ALPHAS if expanded else {})
+            or (expanded and inputs.get("reused_reference", {}).get("reused_sets") != 16_250)
             or roster["alphas"] != list(ALPHAS) or roster["formula"] != "pi0^(1-alpha)*pi1^alpha"
-            or agreement["player_order"] != list(PLAYERS) or agreement["series"] != expected_series
+            or agreement["player_order"] != names or agreement["series"] != expected_series
             or agreement["alphas"] != [0., *ALPHAS, 1.]
             or set(agreement["agreement"]) != set(DATASETS)
             or cfg["policy_inference"]["history_plies"] != 5
@@ -71,17 +97,18 @@ def read_sources(output):
         raise ValueError("No final tournament status yet; check console.log for the current progress")
     progress = read(progress_path)
     if (progress["experiment_id"] != manifest["experiment_id"] or progress["remaining_match_sets"] != 0
-            or progress["completed_actual_games"] != 32_500):
-        raise ValueError("The 26-policy tournament must finish all 32,500 games first")
+            or progress["completed_actual_games"] != games):
+        raise ValueError(f"The {len(names)}-policy tournament must finish all {games:,} games first")
     data = load_clustered_elo_data(output)
-    if (data.names != tuple(PLAYERS) or not data.independent_pairs
-            or len(data.pairs) != 325 or len(data.set_indices) != 50):
-        raise ValueError("Expected 325 independent XOT pairs with 50 color-swapped sets each")
-    return agreement, data
+    if (data.names != tuple(names) or not data.independent_pairs
+            or len(data.pairs) != pairs or len(data.set_indices) != 50):
+        raise ValueError(f"Expected {pairs} independent XOT pairs with 50 color-swapped sets each")
+    return agreement, agreement_path, data
 
 
-def curve_specs():
-    paths = {key: [left, *[f"{key}{alpha:.1f}" for alpha in ALPHAS], right]
+def curve_specs(additions=None):
+    additions = additions or {}
+    paths = {key: [left, *[f"{key}{alpha:.1f}" for alpha in ALPHAS], *additions.get(key, ()), right]
              for key, (left, right) in SERIES.items()}
     paths["E"] = [f"L{level}" for level in LEVELS]
     return {
@@ -91,7 +118,7 @@ def curve_specs():
         "C": dict(PAPER_CURVES["normal_loss"], names=paths["C"], label="通常h5-石損h5",
                   indices=list(range(5, 11))),
         "D": dict(names=paths["D"], label="レベル1-石損h5", color="#6545A4", linestyle="--",
-                  marker="v", source="level1_loss_h5", indices=list(range(6))),
+                  marker="v", source="level1_loss_h5", indices=list(range(len(paths["D"])))),
         "E": dict(PAPER_CURVES["egaroucid"], names=paths["E"]),
     }
 
@@ -121,13 +148,14 @@ def decorate(dataset, annotations):
 
 
 def build_plot_data(agreement, data, analysis):
-    specs = curve_specs()
+    additions = agreement.get("series_additions", {})
+    specs = curve_specs(additions)
     indices = {name: i for i, name in enumerate(data.names)}
     paths = {spec["source"]: spec["names"] for key, spec in specs.items() if key not in {"A", "C"}}
     paths["proposed"] = specs["A"]["names"] + specs["C"]["names"][1:]
     elo = analysis.bootstrap_elos
     rng = np.random.default_rng(DEFAULT_BOOTSTRAP_SEED)
-    plot_data = {"models": list(data.names), "datasets": {}, "sources": {},
+    plot_data = {"models": list(data.names), "datasets": {}, "sources": {}, "series_additions": additions,
                  "confidence_bands": {"method": METHOD, "replicates": len(elo),
                                       "agreement_seed": DEFAULT_BOOTSTRAP_SEED,
                                       "scope": "per cohort and curve, jointly over Elo and position agreement; "
@@ -135,7 +163,7 @@ def build_plot_data(agreement, data, analysis):
     started = time.monotonic()
     for i, (key, (label, count)) in enumerate(DATASETS.items(), 1):
         cohort = agreement["agreement"][key]
-        choice_path = AGREEMENT_DIR / f"{key}_choices.npz"
+        choice_path = AGREEMENT_DIR / agreement.get("choices_subdir", "") / f"{key}_choices.npz"
         proof = agreement["identity"]["source"][key]
         with np.load(choice_path, allow_pickle=False) as z:
             hits = z["hits"]
@@ -169,7 +197,7 @@ def render(output, plot_data):
 
     figures = output / "elo_figures"
     figures.mkdir(exist_ok=True)
-    specs = curve_specs()
+    specs = curve_specs(plot_data.get("series_additions"))
     started = time.monotonic()
     for i, key in enumerate(plot_data["datasets"], 1):
         fig, annotations = create_paper_figure(plot_data, key, curves=specs, model_group=model_group,
@@ -189,7 +217,7 @@ def render(output, plot_data):
         print(f"[plot] {i}/{total} {key} | ETA {eta:.0f}s", flush=True)
 
 
-def save_comparison(output, agreement, data, analysis, readme):
+def save_comparison(output, agreement, data, analysis, readme, markers):
     stats = {row["name"]: row for row in read(output / "strength_results.json")["summary"]}
     rows = []
     for n, elo, ci in zip(data.names, analysis.point_elos, analysis.intervals):
@@ -213,17 +241,19 @@ def save_comparison(output, agreement, data, analysis, readme):
         outcome = f"{r['paired_wins']}–{r['paired_draws']}–{r['paired_losses']}"
         table.append(f"| {name} | {outcome} | {r['elo']:.1f} | {r['elo_ci95_low']:.1f}–{r['elo_ci95_high']:.1f} | "
                      f"{r['mean_disc_loss']:.5f} | {r['disc_loss_se']:.5f} |")
+    sets = len(data.pairs) * len(data.set_indices)
     description = [
-        f"完了した16,250セット（32,500局）の実験IDは `{data.experiment_id}` です。",
+        f"完了した{sets:,}セット（{2*sets:,}局）の実験IDは `{data.experiment_id}` です。",
         f"対局記録のSHA-256は `{data.raw_results_sha256}` です。",
         "平均石損と標準誤差は、前回のL21基準のクエスト70,000局面から集計した値です。",
     ]
     content = "\n".join([" ".join(description), "", *table])
     atomic_write_text(output / "elo_and_mean_disc_loss.md", content + "\n")
     if readme is not None:
-        before, remainder = readme.read_text(encoding="utf-8").split(README_BEGIN)
-        _, after = remainder.split(README_END)
-        atomic_write_text(readme, f"{before}{README_BEGIN}\n\n{content}\n\n{README_END}{after}")
+        start, end = markers
+        before, remainder = readme.read_text(encoding="utf-8").split(start)
+        _, after = remainder.split(end)
+        atomic_write_text(readme, f"{before}{start}\n\n{content}\n\n{end}{after}")
 
 
 def main():
@@ -231,15 +261,21 @@ def main():
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_TOURNAMENT)
     parser.add_argument("--workers", type=int, default=default_worker_count())
     parser.add_argument("--update-readme", action="store_true")
+    parser.add_argument("--expanded", action="store_true", help="Analyze the separate 28-policy tournament")
     args = parser.parse_args()
     if args.workers < 1:
         parser.error("--workers must be positive")
     output = args.output_dir.resolve()
     readme = HERE / "README.md" if args.update_readme else None
-    agreement, data = read_sources(output)
+    if args.expanded and output == DEFAULT_TOURNAMENT.resolve():
+        parser.error("--expanded requires the separate 28-policy --output-dir")
+    agreement, agreement_path, data = read_sources(output, args.expanded)
+    markers = ((README_BEGIN.replace("xot-elo", "xot-elo-28"), README_END.replace("xot-elo", "xot-elo-28"))
+               if args.expanded else (README_BEGIN, README_END))
     if readme is not None:
         doc = readme.read_text(encoding="utf-8")
-        if not (doc.count(README_BEGIN) == doc.count(README_END) == 1 and doc.index(README_BEGIN) < doc.index(README_END)):
+        start, end = markers
+        if not (doc.count(start) == doc.count(end) == 1 and doc.index(start) < doc.index(end)):
             raise ValueError("README does not have a single Elo results section")
     print(f"[Elo] {len(data.names)} policies, {len(data.pairs)} pairs, {DEFAULT_BOOTSTRAP_REPLICATES:,} draws", flush=True)
     analysis = analyze_clustered_elos(data, bootstrap_replicates=DEFAULT_BOOTSTRAP_REPLICATES,
@@ -251,13 +287,13 @@ def main():
                                 DEFAULT_BOOTSTRAP_SEED, DEFAULT_CONFIDENCE)
     plot_data = build_plot_data(agreement, data, analysis)
     plot_data["experiment_id"] = data.experiment_id
-    plot_data["sources"].update({"agreement_results.json": AGREEMENT_SHA256,
+    plot_data["sources"].update({"agreement_results.json": sha256_file(agreement_path),
                                  "strength_games.jsonl": data.raw_results_sha256,
                                  "strength_elo_bootstrap_replicates.csv":
                                      sha256_file(output / "strength_elo_bootstrap_replicates.csv")})
     render(output, plot_data)
     atomic_write_json(output / "elo_plot_data.json", plot_data)
-    save_comparison(output, agreement, data, analysis, readme)
+    save_comparison(output, agreement, data, analysis, readme, markers)
     print(f"[complete] {output / 'elo_and_mean_disc_loss.md'}", flush=True)
 
 
