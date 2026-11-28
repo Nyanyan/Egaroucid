@@ -12,7 +12,8 @@ import numpy as np
 from history_blend_data import BANDS, LEVELS, ROOT, digest, read
 from history_blend_extension import BASE_SHA256, CHOICES_SUBDIR, EXTRA_ALPHAS, PHASE_A, PLAYERS_28
 from paper_campaign import DATASETS as PAPER_DATASETS, OUTPUT_STEMS, PAPER_CURVES, create_paper_figure
-from disc_loss_label_layout import arrange_labels
+from disc_loss_label_layout import arrange_labels, inspect_layout, route_leaders
+from label_editor import update_leader_line
 from plot_rating_vs_human_match import save_figure
 from run_history_blend_disc_loss import ALPHAS, PLAYERS, SERIES
 from simultaneous_bands import METHOD, bootstrap_agreement, calibrate_tube
@@ -192,6 +193,27 @@ def build_plot_data(agreement, data, analysis):
     return plot_data
 
 
+def clear_single_leader_overlap(figure, annotations, issues):
+    """Try nearby offsets for either label when one leader crosses text."""
+    if len(issues["leader"]) != 1:
+        return issues
+    for name in issues["leader"][0]:
+        label = annotations[name]
+        x, y = label.xyann
+        for step in (8, 16, 28):
+            for dx, dy in ((0, 1), (0, -1), (-1, 0), (1, 0)):
+                label.xyann = (x + dx * step, y + dy * step)
+                update_leader_line(label)
+                route_leaders(figure, annotations)
+                candidate = inspect_layout(figure, annotations)
+                if not any(candidate.values()):
+                    return candidate
+        label.xyann = (x, y)
+        update_leader_line(label)
+    route_leaders(figure, annotations)
+    return inspect_layout(figure, annotations)
+
+
 def render(output, plot_data):
     import matplotlib.pyplot as plt
 
@@ -211,6 +233,7 @@ def render(output, plot_data):
         if issues["leader"]:
             movable = {name for pairing in issues["leader"] for name in pairing}
             issues = arrange_labels(fig, annotations, fixed_keys=annotations.keys() - movable)
+        issues = clear_single_leader_overlap(fig, annotations, issues)
         stem = OUTPUT_STEMS.get(key, f"result-{key}")
         save_figure(fig, figures, stem, ("png", "pdf"), 300)
         plt.close(fig)
