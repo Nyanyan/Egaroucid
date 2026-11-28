@@ -208,6 +208,9 @@ def render(output, plot_data):
                 break
             crossed = {name for name, _ in issues["leader"]}
             issues = arrange_labels(fig, annotations, fixed_keys=annotations.keys() - crossed)
+        if issues["leader"]:
+            movable = {name for pairing in issues["leader"] for name in pairing}
+            issues = arrange_labels(fig, annotations, fixed_keys=annotations.keys() - movable)
         stem = OUTPUT_STEMS.get(key, f"result-{key}")
         save_figure(fig, figures, stem, ("png", "pdf"), 300)
         plt.close(fig)
