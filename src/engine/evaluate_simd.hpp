@@ -895,18 +895,26 @@ inline bool evaluate_init(const char* file, const char* mo_end_nws_file, bool sh
 #ifdef EGAROUCID_NNUE
     if (!nnue::init(nnue::default_path(file), show_log)) return false;
 #ifdef EGAROUCID_NNUE_HAS_LARGE
-    if (!nnue::init_weights(nnue::weights_large, nnue::default_path(file, EGAROUCID_NNUE_LARGE_FILENAME, "EGAROUCID_NNUE_LARGE_FILE"), show_log) ||
+    const std::string large_file = nnue::default_path(file, EGAROUCID_NNUE_LARGE_FILENAME, "EGAROUCID_NNUE_LARGE_FILE");
+    const char *large_error = nullptr;
+    if (!nnue::init_weights(nnue::weights_large, large_file, show_log)) {
+        large_error = "could not load weights";
+    } else if (
         nnue::weights_large.mode != nnue::MODE_RESIDUAL || !nnue::weights_large.ft8 || nnue::weights_large.input_squares ||
         nnue::weights.mode != nnue::MODE_RESIDUAL) {
-        std::cerr << "[ERROR] [FATAL] large NNUE for the leaves not loaded (main and large networks must be int8 residual pattern networks)" << std::endl;
-        return false;
+        large_error = "requires an int8 residual pattern network and a residual main network";
     }
 #if defined(EGAROUCID_NNUE_LARGE_PV) || defined(EGAROUCID_NNUE_LARGE_PV_NEAR) || defined(EGAROUCID_NNUE_LARGE_NWS)
-    if (nnue::weights_large.W != 512 || nnue::weights_large.H != 32) {
-        std::cerr << "[ERROR] [FATAL] expected a W512/H32 large NNUE" << std::endl;
-        return false;
+    else if (nnue::weights_large.W != 512 || nnue::weights_large.H != 32) {
+        large_error = "expected a W512/H32 network";
     }
 #endif
+    if (large_error) {
+        std::cerr << "[ERROR] [FATAL] " << EGAROUCID_NNUE_LARGE_FILENAME << " at \"" << large_file << "\": " << large_error
+                  << ". Set EGAROUCID_NNUE_LARGE_FILE to the weights path, or rebuild with EGAROUCID_NNUE_NO_LARGE"
+                  << " and remove any explicit large-network policy flags." << std::endl;
+        return false;
+    }
 #endif
 #ifdef EGAROUCID_EVAL_NNUE_PATTERNS
     // the rows arrive in feature-lane order: only the int8 first layer sums them exactly in any order
