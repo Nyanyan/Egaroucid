@@ -13,6 +13,8 @@
     -DHAS_NO_AVX2       : no AVX2
     -DHAS_ARM_PROCESSOR : ARM Processor
     -DHAS_AMD_PROCESSOR : Optimization for AMD CPU
+    -DEGAROUCID_PATTERN_EVAL_GATHER   : Force the original x86 SIMD gather kernel
+    -DEGAROUCID_PATTERN_EVAL_PACKED64 : Force packed64 scalar pattern evaluation on x86 SIMD
     -DHAS_32_BIT_OS     : 32bit environment
     -DEGAROUCID_SCORE_SCALE=1|2|4 : search units per disc (default 1)
     -DIS_GGS_3MIN       : 3-minute GGS profile (requires IS_GGS_TOURNAMENT)
@@ -406,6 +408,17 @@ static_assert(MPC_MAX_PROBE_NESTING >= 1 && MPC_MAX_PROBE_NESTING <= 2);
 
 // use parallel clog search
 #define USE_PARALLEL_CLOG_SEARCH true
+
+#if USE_SIMD_EVALUATION && !USE_ARM && !defined(USE_NNUE_EVALUATION)
+    #if defined(EGAROUCID_PATTERN_EVAL_GATHER) && defined(EGAROUCID_PATTERN_EVAL_PACKED64)
+        #error "Select only one pattern evaluation override"
+    #endif
+    #if defined(EGAROUCID_PATTERN_EVAL_PACKED64)
+        #define USE_PATTERN_EVAL_PACKED64 1
+    #else
+        #define USE_PATTERN_EVAL_GATHER 1
+    #endif
+#endif
 
 // use only Dim0 evaluation
 #define USE_DIM0_ONLY_EVALUATION true

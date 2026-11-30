@@ -18,6 +18,7 @@
 #endif
 #include <cstring>
 #include <climits>
+#include <bit>
 #include "setting.hpp"
 #include "nnue_lazy_stats.hpp"
 #include "common.hpp"
@@ -1002,6 +1003,11 @@ bool evaluate_init(bool show_log) {
     @param search               search information
     @return pattern evaluation value
 */
+#if USE_PATTERN_EVAL_PACKED64
+#include "evaluate_packed64.hpp"
+#endif
+
+#if !USE_PATTERN_EVAL_PACKED64
 inline __m256i gather_eval(const int *start_addr, const __m256i idx8) {
     return _mm256_i32gather_epi32(start_addr, idx8, 2); // stride is 2 byte, because 16 bit array used, HACK: if (SIMD_EVAL_MAX_VALUE * 2) * (N_ADD=8) < 2 ^ 16, AND is unnecessary
     // return _mm256_and_si256(_mm256_i32gather_epi32(start_addr, idx8, 2), eval_lower_mask);
@@ -1009,7 +1015,7 @@ inline __m256i gather_eval(const int *start_addr, const __m256i idx8) {
 
 #ifdef EGAROUCID_EVAL_NNUE_PATTERNS
 // pattern value of a table in the pattern_arr layout (row r at index 1 + r, stored + SIMD_EVAL_MAX_VALUE)
-inline int calc_pattern_table(const int16_t *table, const Eval_features *features) {
+inline int calc_pattern_table_gather(const int16_t *table, const Eval_features *features) {
     const int *start_addr = (const int*)table;
     __m256i res256 = gather_eval(start_addr, _mm256_add_epi32(_mm256_cvtepu16_epi32(features->f128[0]), eval_lane_offset_simd[0]));
     for (int k = 1; k < N_EVAL_VECTORS * 2; ++k) {
@@ -1021,11 +1027,7 @@ inline int calc_pattern_table(const int16_t *table, const Eval_features *feature
     return _mm_cvtsi128_si32(res128) + _mm_extract_epi32(res128, 1) - SIMD_EVAL_MAX_VALUE * N_PATTERN_FEATURES;
 }
 
-inline int calc_pattern(const int phase_idx, Eval_features *features) {
-    return calc_pattern_table(pattern_arr[phase_idx], features);
-}
-
-inline int calc_pattern_move_ordering_end(Eval_features *features) {
+inline int calc_pattern_end_gather(const Eval_features *features) {
     const int *start_addr = (const int*)pattern_move_ordering_end_arr;
     __m256i res256 =                  gather_eval(start_addr, _mm256_add_epi32(_mm256_cvtepu16_epi32(features->f128[4]), eval_lane_offset_mo_end_simd[0]));
     res256 = _mm256_add_epi32(res256, gather_eval(start_addr, _mm256_add_epi32(_mm256_cvtepu16_epi32(features->f128[5]), eval_lane_offset_mo_end_simd[1])));
@@ -1039,10 +1041,10 @@ inline __m256i calc_idx8_comp(const __m128i feature, const int i) {
     return _mm256_add_epi32(_mm256_cvtepu16_epi32(feature), eval_simd_offsets_comp[i]);
 }
 
-inline int calc_pattern(const int phase_idx, Eval_features *features) {
-    const int *start_addr0 = (int*)pattern_arr[phase_idx];
-    const int *start_addr4 = (int*)&pattern_arr[phase_idx][PATTERN4_START_IDX];
-    const int *start_addr6 = (int*)&pattern_arr[phase_idx][PATTERN6_START_IDX];
+inline int calc_pattern_table_gather(const int16_t *table, const Eval_features *features) {
+    const int *start_addr0 = reinterpret_cast<const int *>(table);
+    const int *start_addr4 = reinterpret_cast<const int *>(table + PATTERN4_START_IDX);
+    const int *start_addr6 = reinterpret_cast<const int *>(table + PATTERN6_START_IDX);
     __m256i res256 =                  gather_eval(start_addr0, _mm256_cvtepu16_epi32(features->f128[0]));   // hv3 d7+2Corner
     res256 = _mm256_add_epi32(res256, gather_eval(start_addr0, _mm256_cvtepu16_epi32(features->f128[1])));  // hv2 d6+2C+X
     res256 = _mm256_add_epi32(res256, gather_eval(start_addr6, _mm256_cvtepu16_epi32(features->f128[2])));  // d5+2X d8+wC
@@ -1057,27 +1059,7 @@ inline int calc_pattern(const int phase_idx, Eval_features *features) {
     return _mm_cvtsi128_si32(res128) + _mm_extract_epi32(res128, 1) - SIMD_EVAL_MAX_VALUE * N_PATTERN_FEATURES;
 }
 
-#if !USE_DIM0_ONLY_EVALUATION
-inline int calc_pattern_move_ordering_mid_dim0(const int phase_idx, Eval_features *features) {
-    const int *start_addr0 = (int*)pattern_move_ordering_mid_dim0_arr[phase_idx];
-    const int *start_addr4 = (int*)&pattern_move_ordering_mid_dim0_arr[phase_idx][PATTERN4_START_IDX];
-    const int *start_addr6 = (int*)&pattern_move_ordering_mid_dim0_arr[phase_idx][PATTERN6_START_IDX];
-    __m256i res256 =                  gather_eval(start_addr0, _mm256_cvtepu16_epi32(features->f128[0]));
-    res256 = _mm256_add_epi32(res256, gather_eval(start_addr0, _mm256_cvtepu16_epi32(features->f128[1])));
-    res256 = _mm256_add_epi32(res256, gather_eval(start_addr6, _mm256_cvtepu16_epi32(features->f128[2])));
-    res256 = _mm256_add_epi32(res256, gather_eval(start_addr4, _mm256_cvtepu16_epi32(features->f128[3])));
-    res256 = _mm256_add_epi32(res256, gather_eval(start_addr0, calc_idx8_comp(features->f128[4], 0)));
-    res256 = _mm256_add_epi32(res256, gather_eval(start_addr0, calc_idx8_comp(features->f128[5], 1)));
-    res256 = _mm256_add_epi32(res256, gather_eval(start_addr0, calc_idx8_comp(features->f128[6], 2)));
-    res256 = _mm256_add_epi32(res256, gather_eval(start_addr0, calc_idx8_comp(features->f128[7], 3)));
-    res256 = _mm256_and_si256(res256, eval_lower_mask);
-    __m128i res128 = _mm_add_epi32(_mm256_castsi256_si128(res256), _mm256_extracti128_si256(res256, 1));
-    res128 = _mm_hadd_epi32(res128, res128);
-    return _mm_cvtsi128_si32(res128) + _mm_extract_epi32(res128, 1) - SIMD_EVAL_MAX_VALUE * N_PATTERN_FEATURES;
-}
-#endif
-
-inline int calc_pattern_move_ordering_end(Eval_features *features) {
+inline int calc_pattern_end_gather(const Eval_features *features) {
     const int *start_addr = (int*)(pattern_move_ordering_end_arr - SHIFT_EVAL_MO_END);
     __m256i res256 =                  gather_eval(start_addr, calc_idx8_comp(features->f128[4], 0));        // corner+block cross
     res256 = _mm256_add_epi32(res256, gather_eval(start_addr, calc_idx8_comp(features->f128[5], 1)));       // edge+2X triangle
@@ -1087,6 +1069,45 @@ inline int calc_pattern_move_ordering_end(Eval_features *features) {
     return _mm_cvtsi128_si32(res128) + _mm_extract_epi32(res128, 1) - SIMD_EVAL_MAX_VALUE_MO_END * N_PATTERN_FEATURES_MO_END;
 }
 #endif
+#endif
+
+inline int calc_pattern_table(const int16_t *table, const Eval_features *features) {
+#if USE_PATTERN_EVAL_PACKED64
+    return calc_pattern_table_packed64(table, features);
+#else
+    return calc_pattern_table_gather(table, features);
+#endif
+}
+
+inline int calc_pattern(const int phase_idx, const Eval_features *features) {
+    return calc_pattern_table(pattern_arr[phase_idx], features);
+}
+
+#if !USE_DIM0_ONLY_EVALUATION
+inline int calc_pattern_move_ordering_mid_dim0(const int phase_idx, const Eval_features *features) {
+    return calc_pattern_table(pattern_move_ordering_mid_dim0_arr[phase_idx], features);
+}
+#endif
+
+inline int calc_pattern_move_ordering_end(const Eval_features *features) {
+#if USE_PATTERN_EVAL_PACKED64
+    return calc_pattern_end_packed64(features);
+#else
+    return calc_pattern_end_gather(features);
+#endif
+}
+
+template<int Scale = 1>
+inline int round_pattern_score(int score) {
+    constexpr int step = STEP / Scale;
+#if USE_PATTERN_EVAL_PACKED64
+    if constexpr (step > 1 && (step & (step - 1)) == 0) {
+        // With an arithmetic shift, decrease the positive bias by one for negative scores.
+        return (score + step / 2 + (score >> 31)) >> std::countr_zero(unsigned(step));
+    }
+#endif
+    return (score + (score >= 0 ? step / 2 : -(step / 2))) / step;
+}
 
 inline void calc_eval_features(Board *board, Eval_search *eval);
 
@@ -1163,8 +1184,7 @@ inline int mid_evaluate(Board *board) {
     return nnue::evaluate(board->player, board->opponent, HW2 - board->n_discs(), res);
 #endif
 #endif
-    res += res >= 0 ? STEP_2 : -STEP_2;
-    res /= STEP;
+    res = round_pattern_score(res);
     res = std::clamp(res, -SCORE_MAX, SCORE_MAX);
     return res;
 }
@@ -1193,8 +1213,7 @@ inline int mid_evaluate_diff(Search *search) {
     return nnue::evaluate<Scale>(search->board.player, search->board.opponent, HW2 - search->n_discs, res);
 #endif
 #endif
-    res += res >= 0 ? (STEP / Scale / 2) : -(STEP / Scale / 2);
-    res /= (STEP / Scale);
+    res = round_pattern_score<Scale>(res);
     res = std::clamp(res, -SCORE_MAX * Scale, SCORE_MAX * Scale);
     return res;
 }
@@ -1272,8 +1291,7 @@ inline void nnue_call_sample(const Search *search, int raw, int value, int kind)
 // the rounding of mid_evaluate_diff
 template<int Scale = 1>
 inline int mid_evaluate_round(int res) {
-    res += res >= 0 ? (STEP / Scale / 2) : -(STEP / Scale / 2);
-    res /= (STEP / Scale);
+    res = round_pattern_score<Scale>(res);
     return std::clamp(res, -SCORE_MAX * Scale, SCORE_MAX * Scale);
 }
 
@@ -1405,8 +1423,7 @@ inline int mid_evaluate_move_ordering_dim0(Search *search) {
     const int phase_idx = search->phase();
     const int num0 = pop_count_ull(search->board.player);
     int res = calc_pattern_move_ordering_mid_dim0(phase_idx, &search->eval.features[search->eval.feature_idx]) + eval_move_ordering_mid_dim0_num_arr[phase_idx][num0];
-    res += res >= 0 ? (STEP / Scale / 2) : -(STEP / Scale / 2);
-    res /= (STEP / Scale);
+    res = round_pattern_score<Scale>(res);
     res = std::clamp(res, -SCORE_MAX * Scale, SCORE_MAX * Scale);
     return res;
 }
@@ -1429,8 +1446,7 @@ inline int mid_evaluate_dim0(Search *search) {
 */
 inline int mid_evaluate_move_ordering_end(Search *search) {
     int res = calc_pattern_move_ordering_end(&search->eval.features[search->eval.feature_idx]);
-    res += res >= 0 ? STEP_2 : -STEP_2;
-    res /= STEP;
+    res = round_pattern_score(res);
     return res;
 }
 
