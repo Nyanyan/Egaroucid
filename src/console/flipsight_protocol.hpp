@@ -35,6 +35,8 @@ inline bool active(const Json& item) {
 
 inline Millis integer(const Json& value) {
     if (!value.is_number_integer()) throw std::runtime_error("Invalid FlipSight integer");
+    if (value.is_number_unsigned() && value.get<uint64_t>() > static_cast<uint64_t>(std::numeric_limits<Millis>::max()))
+        throw std::runtime_error("FlipSight integer out of range");
     return value.get<Millis>();
 }
 
@@ -130,23 +132,126 @@ inline int black_participant(const Json& leg, int index) {
     return value == 0 ? 0 : value == 1 ? 1 : index;
 }
 
+inline uint64_t captured_discs(uint64_t own, uint64_t enemy, int square) {
+    if ((own | enemy) & (1ULL << (63 - square))) return 0;
+    uint64_t flips = 0;
+    for (int dr = -1; dr <= 1; ++dr) for (int dc = -1; dc <= 1; ++dc) {
+        if (!dr && !dc) continue;
+        int row = square / 8 + dr, col = square % 8 + dc;
+        uint64_t captured = 0;
+        while (row >= 0 && row < 8 && col >= 0 && col < 8 &&
+                (enemy & (1ULL << (63 - row * 8 - col)))) {
+            captured |= 1ULL << (63 - row * 8 - col);
+            row += dr; col += dc;
+        }
+        if (row >= 0 && row < 8 && col >= 0 && col < 8 && (own & (1ULL << (63 - row * 8 - col))))
+            flips |= captured;
+    }
+    return flips;
+}
+
 inline uint64_t legal_moves(uint64_t black, uint64_t white, int turn) {
     uint64_t own = turn == 1 ? black : white, enemy = turn == 1 ? white : black, legal = 0;
-    for (int square = 0; square < 64; ++square) {
-        if ((black | white) & (1ULL << (63 - square))) continue;
-        for (int dr = -1; dr <= 1; ++dr) for (int dc = -1; dc <= 1; ++dc) {
-            if (!dr && !dc) continue;
-            int row = square / 8 + dr, col = square % 8 + dc;
-            bool captured = false;
-            while (row >= 0 && row < 8 && col >= 0 && col < 8 &&
-                    (enemy & (1ULL << (63 - row * 8 - col)))) {
-                captured = true; row += dr; col += dc;
-            }
-            if (captured && row >= 0 && row < 8 && col >= 0 && col < 8 &&
-                    (own & (1ULL << (63 - row * 8 - col)))) legal |= 1ULL << (63 - square);
-        }
-    }
+    for (int square = 0; square < 64; ++square)
+        if (captured_discs(own, enemy, square)) legal |= 1ULL << (63 - square);
     return legal;
+}
+
+inline std::array<uint64_t, 2> read_board(const Json& cells) {
+    if (!cells.is_array() || cells.size() != 64) throw std::runtime_error("Invalid FlipSight board");
+    std::array<uint64_t, 2> discs{};
+    for (int square = 0; square < 64; ++square) {
+        auto cell = integer(cells[square]);
+        if (cell < 0 || cell > 2) throw std::runtime_error("Invalid FlipSight cell");
+        if (cell) discs[cell - 1] |= 1ULL << (63 - square);
+    }
+    return discs;
+}
+
+inline int move_square(const Json& value) {
+    if (!value.is_string()) throw std::runtime_error("Invalid move coordinate");
+    const auto& move = value.get_ref<const std::string&>();
+    if (move == "pass") return -1;
+    if (move.size() != 2 || move[0] < 'a' || move[0] > 'h' || move[1] < '1' || move[1] > '8')
+        throw std::runtime_error("Invalid move coordinate");
+    return (move[1] - '1') * 8 + move[0] - 'a';
+}
+
+// Replay against a copy so a malformed batch cannot leave a partial position in the controller.
+// An empty result means every coordinate in the event already appears in the leg's history.
+inline std::optional<Json> apply_move_event(const Json& source, int leg_index, const Json& event) {
+    if (!active(source)) throw std::runtime_error("Move event for a leg that is not in play");
+    const auto history = parse_history(source.at("history"));
+    if (!history) throw std::runtime_error("Invalid leg history");
+    auto [black, white] = read_board(source.at("board"));
+    auto turn = integer(source.at("turn"));
+    const auto index = integer(event.at("index"));
+    const auto revision = integer(event.at("revision"));
+    const auto known_revision = integer(source.at("revision"));
+    const auto event_turn = integer(event.at("turn"));
+    if (turn < 1 || turn > 2 || event_turn < 1 || event_turn > 2)
+        throw std::runtime_error("Invalid move event or leg turn");
+    if (known_revision < 0 || revision < known_revision) throw std::runtime_error("Move event revision went backwards");
+    if (index < 0 || index > 120) throw std::runtime_error("Invalid move event index");
+    if (static_cast<size_t>(index) > history->size()) throw std::runtime_error("Gap in move history");
+    const auto& moves = event.at("moves");
+    if (!moves.is_array() || moves.empty() || moves.size() > 120 - static_cast<size_t>(index))
+        throw std::runtime_error("Invalid move event moves");
+    const auto& clocks = event.at("clocks_ms");
+    const auto& started = event.at("turn_started_ms");
+    constexpr Millis clock_limit = std::numeric_limits<Millis>::max() / 2;
+    if (!clocks.is_array() || clocks.size() != 2 || clock_ms(clocks[0]) < 0 || clock_ms(clocks[0]) > clock_limit ||
+            clock_ms(clocks[1]) < 0 || clock_ms(clocks[1]) > clock_limit ||
+            (!started.is_null() && (integer(started) < 0 || integer(started) > clock_limit)))
+        throw std::runtime_error("Invalid move event clocks");
+    size_t overlap = std::min(moves.size(), history->size() - static_cast<size_t>(index));
+    for (size_t i = 0; i < overlap; ++i)
+        if (move_square(moves[i]) != history->at(static_cast<size_t>(index) + i).second)
+            throw std::runtime_error("Move event disagrees with known history");
+    if (overlap == moves.size()) return {};
+
+    Json next = source;
+    auto& next_history = next.at("history");
+    int black_player = black_participant(source, leg_index);
+    int placed = 0;
+    for (size_t i = overlap; i < moves.size(); ++i) {
+        int square = move_square(moves[i]);
+        if (square == -1) {
+            if (legal_moves(black, white, static_cast<int>(turn)))
+                throw std::runtime_error("Pass with legal moves available");
+        } else {
+            auto& own = turn == 1 ? black : white;
+            auto& enemy = turn == 1 ? white : black;
+            uint64_t flips = captured_discs(own, enemy, square);
+            if (!flips) throw std::runtime_error("Illegal move on the known board");
+            own |= flips | (1ULL << (63 - square));
+            enemy &= ~flips;
+            ++placed;
+        }
+        next_history.push_back({{"color", turn}, {"participant", turn == 1 ? black_player : 1 - black_player}, {"move", square}});
+        turn = 3 - turn;
+    }
+    if (turn != event_turn) throw std::runtime_error("Move event turn disagrees with replay");
+
+    uint64_t legal = legal_moves(black, white, static_cast<int>(turn));
+    auto& cells = next.at("board");
+    next["legal_moves"] = Json::array();
+    for (int square = 0; square < 64; ++square) {
+        auto bit = 1ULL << (63 - square);
+        cells[square] = black & bit ? 1 : white & bit ? 2 : 0;
+        if (legal & bit) next["legal_moves"].push_back(square);
+    }
+    next["discs"] = {std::popcount(black), std::popcount(white)};
+    if (next.contains("placed")) {
+        auto previous = integer(next["placed"]);
+        if (previous < 0 || previous > 64 - placed) throw std::runtime_error("Invalid leg placed count");
+        next["placed"] = previous + placed;
+    }
+    next["turn"] = turn;
+    next["revision"] = revision;
+    next["clocks_ms"] = clocks;
+    next["turn_started_ms"] = started;
+    return next;
 }
 
 // observed_at is the HTTP request start, a conservative lower bound on server_now_ms.
@@ -197,13 +302,8 @@ inline std::vector<Leg> parse_match(const Json& match, const Json& bot_id,
             continue;
         }
         const auto& cells = source.at("board");
-        if (!cells.is_array() || cells.size() != 64) throw std::runtime_error("Invalid FlipSight board");
-        for (int square = 0; square < 64; ++square) {
-            auto cell = integer(cells[square]);
-            if (cell < 0 || cell > 2) throw std::runtime_error("Invalid FlipSight cell");
-            if (cell == 1) leg.black |= 1ULL << (63 - square);
-            if (cell == 2) leg.white |= 1ULL << (63 - square);
-        }
+        auto discs = read_board(cells);
+        leg.black = discs[0]; leg.white = discs[1];
         if (source.contains("legal_moves")) {
             if (!source["legal_moves"].is_array()) throw std::runtime_error("Invalid FlipSight legal moves");
             for (const auto& move : source["legal_moves"]) {

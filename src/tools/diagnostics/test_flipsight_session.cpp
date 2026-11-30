@@ -72,8 +72,52 @@ void check_book_pause() {
         "a loss must block new admissions, drain existing matches, close the stream, learn once and reconnect after failure");
 }
 
+void check_move_resync() {
+    std::atomic_int connections{0};
+    int bad_events = 0, recovered = 0;
+    auto started = now_ms();
+    auto call = [](const Json&, std::atomic_bool&) { return Reply{200, {{"ok", true}}, now_ms(), now_ms(), {}}; };
+    auto logger = [&](const std::string& event, Json fields, bool error) {
+        if (event == "move_stream_resync" && error && fields.at("reason") == "Gap in move history") ++bad_events;
+        if (event == "leg_state" && fields.value("source", std::string()) == "move") ++recovered;
+    };
+    Controller controller(1, -1, false, [](const Leg& leg, bool, int, bool*, Millis, Millis) {
+        if (leg.legal & (1ULL << 45)) return MoveResult{45, 0, 1};
+        return MoveResult{};
+    }, call, [](int, int) {}, [](int) {}, [] {}, logger);
+    auto policy = ClosingPolicy{};
+    policy.move_resync_interval_ms = 2700;
+    Millis second_start = 0, third_start = 0;
+    auto stream = [&](std::atomic_bool& stop, const std::function<void(const Json&)>& consume, const std::atomic_bool& reconnect) {
+        int connection = ++connections;
+        auto server = 100000 + now_ms() - started;
+        if (connection == 2) second_start = server;
+        if (connection == 3) third_start = server;
+        consume({{"type", "hello"}, {"api", 2}, {"bot_id", 1}, {"moves", true}, {"server_now_ms", server}});
+        auto match = match_fixture();
+        match["status"] = "running";
+        match["state"]["legs"].erase(1);
+        match["state"]["legs"][0].erase("legal_moves");
+        consume({{"type", "state"}, {"view", "agent"}, {"bot", {{"id", 1}}}, {"matches", {match}},
+            {"server_now_ms", server}});
+        Json event = {{"type", "move"}, {"view", "agent"}, {"match_id", 123}, {"leg", 0},
+            {"index", connection < 3 ? 1 : 0}, {"moves", {"d3"}}, {"revision", 2}, {"turn", 2},
+            {"clocks_ms", {60000, 59000}}, {"turn_started_ms", server}, {"server_now_ms", server}};
+        consume(event);
+        if (connection < 3) consume(event);
+        while (!stop && !reconnect) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        return HttpResponse{200};
+    };
+    int result = run_session(controller, call, stream, Json::object(), logger,
+        [&] { return recovered || now_ms() - started > 7500; }, policy);
+    require(result == 0 && bad_events == 2 && recovered == 1 && connections == 3 &&
+        third_start - second_start >= policy.move_resync_interval_ms,
+        "bad deltas must log once per stream and reconnect with backoff before taking a fresh state");
+}
+
 int main() try {
     check_book_pause();
+    check_move_resync();
     std::atomic<int> environments{0}, accepts{0}, moves{0}, connections{0}, searches{0};
     std::atomic_bool finished(false);
     Json original;

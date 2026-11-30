@@ -20,7 +20,39 @@ Json fixture() {
     return {{"id", 123}, {"bot_a", 1}, {"bot_b", 2}, {"status", "running"},
         {"state", {{"version", 1}, {"status", "active"}, {"started_ms", 10000}, {"legs", {leg, leg}}}}};
 }
+void check_move_batch() {
+    auto leg = fixture()["state"]["legs"][0];
+    std::vector<int> board(64, 1);
+    board[1] = board[57] = 2;
+    board[2] = board[58] = 0;
+    leg["board"] = board;
+    leg["history"] = Json::array();
+    leg["revision"] = 7;
+    leg["placed"] = 58;
+    leg["black_participant"] = 1;
+    leg["discs"] = {60, 2};
+    leg["unrelated"] = "preserved";
+    Json event = {{"index", 0}, {"moves", {"c1", "pass", "c8"}}, {"turn", 2},
+        {"revision", 9}, {"clocks_ms", {30000, 24500}}, {"turn_started_ms", 13000}};
+    auto next = apply_move_event(leg, 0, event);
+    require(next.has_value(), "batch must append three history entries");
+    require(next->at("history") == Json::array({
+        {{"color", 1}, {"participant", 1}, {"move", 2}},
+        {{"color", 2}, {"participant", 0}, {"move", -1}},
+        {{"color", 1}, {"participant", 1}, {"move", 58}}}), "batch lost a move, pass or participant");
+    require(next->at("board") == std::vector<int>(64, 1) && next->at("discs") == Json({64, 0}) &&
+        next->at("placed") == 60 && next->at("legal_moves").empty() && next->at("turn") == 2 &&
+        next->at("revision") == 9 && next->at("clocks_ms") == event.at("clocks_ms") &&
+        next->at("turn_started_ms") == 13000 && next->at("unrelated") == "preserved",
+        "batch did not rebuild the leg view from all three moves");
+    require(!apply_move_event(*next, 0, event), "an overlapping batch already in history must be ignored");
+    leg.erase("black_participant");
+    require(apply_move_event(leg, 1, event)->at("history")[0].at("participant") == 1,
+        "leg 1 must default to participant 1 as black");
+}
+
 int main() {
+    check_move_batch();
     auto match = fixture();
     auto legs = parse_match(match, 1, 12000, 50000);
     require(legs.size() == 2 && legs[0].ours() && !legs[1].ours(), "paired colors");

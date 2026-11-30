@@ -147,6 +147,7 @@ public:
         Leg leg;
         int id;
         bool pondering, searching = true, sent = false, refresh = false, rejected = false;
+        bool move_stream_request = false, move_in_history = false;
         int attempts = 0;
         Millis started = 0, failed_at = 0, ready_at = 0;
         std::atomic_bool cancel{false};
@@ -169,6 +170,7 @@ private:
     std::map<Millis, Match> closed_matches;
     Json bot_info = Json::object();
     bool synchronized = true;
+    bool move_events = false;
     std::map<std::pair<Millis, int>, std::unique_ptr<Job>> jobs;
     std::vector<std::unique_ptr<Job>> retired;
     std::map<Millis, std::array<int, 2>> ids;
@@ -240,12 +242,92 @@ private:
         if (!job->pondering && job->leg.deadline <= now_ms()) log("clock_expired", job_fields(*job), true);
         log(job->pondering ? "ponder_stopping" : "job_retired", job_fields(*job));
         job->searching = false;
-        job->cancel = true;
+        // An event can confirm the move before its POST reply reaches us.
+        if (!job->move_in_history) job->cancel = true;
         retired.push_back(std::move(job));
     }
     bool id_available(int id) const {
-        for (const auto& job : retired) if (job->id == id) return false;
+        for (const auto& job : retired) if (job->id == id && !job->move_in_history) return false;
         return true;
+    }
+    void acknowledge(Job& job, const Reply& reply) {
+        auto fields = job_fields(job); fields["http_status"] = reply.status;
+        fields["http_ms"] = reply.received - reply.started;
+        fields["move"] = job.result->policy == 64 ? -1 : 63 - job.result->policy;
+        fields["remaining_source"] = "deadline";
+        try {
+            const auto& source = reply.data.at("match").at("state").at("legs").at(job.leg.index);
+            auto remaining = clock_ms(source.at("clocks_ms").at(job.leg.color - 1));
+            if (source.value("turn", Json()) == job.leg.color && source.contains("turn_started_ms"))
+                remaining -= std::max<Millis>(0, integer(reply.data.at("server_now_ms")) - integer(source.at("turn_started_ms"))) +
+                    std::max<Millis>(0, now_ms() - reply.started);
+            fields["remaining_ms"] = std::max<Millis>(0, remaining);
+            fields["remaining_source"] = "server";
+        } catch (...) {}
+        log("move_acknowledged", fields);
+        job.sent = true;
+        if (reply.received >= reply.started) transport_ms = std::clamp<Millis>(reply.received - reply.started, 50, 5000);
+    }
+    void confirm_stream_moves(Millis match_id, const Json& state) {
+        if (!state.is_object() || !state.contains("legs") || !state["legs"].is_array()) return;
+        const auto& sources = state["legs"];
+        for (size_t i = 0; i < sources.size(); ++i) {
+            auto found = jobs.find({match_id, static_cast<int>(i)});
+            if (found == jobs.end()) continue;
+            auto& job = *found->second;
+            if (!job.move_stream_request || !job.send.valid()) continue;
+            const auto& source = sources[i];
+            size_t index = job.leg.history.size();
+            if (!source.is_object() || !source.contains("history") || !source["history"].is_array() ||
+                    source["history"].size() <= index) continue;
+            const auto& entry = source["history"][index];
+            int square = job.result->policy == 64 ? -1 : 63 - job.result->policy;
+            if (entry.is_object() && entry.value("color", Json()) == job.leg.color && entry.value("move", Json()) == square)
+                job.move_in_history = true;
+        }
+    }
+    void move_event(const Json& event, Millis received, const FinishMatch& finish) {
+        Json fields = Json::object();
+        try {
+            const auto view = event.value("view", Json());
+            if (!view.is_string()) throw std::runtime_error("Invalid move event view");
+            if (view != "agent") return;
+            if (!synchronized) throw std::runtime_error("Move event before stream state");
+            auto id = integer(event.at("match_id"));
+            fields["match_id"] = id;
+            if (id <= 0) throw std::runtime_error("Move event for a non-bot match");
+            auto found = matches.find(id);
+            if (found == matches.end()) throw std::runtime_error("Unknown move event match");
+            auto leg = integer(event.at("leg"));
+            if (leg < 0 || leg > 1) throw std::runtime_error("Unknown move event leg");
+            fields["leg"] = leg;
+            auto snapshot = found->second.snapshot;
+            const auto& state = snapshot.at("state");
+            if (snapshot.value("status", std::string()) != "running" || !active(state) ||
+                    state.value("version", Json()) != 1 || !supported(snapshot))
+                throw std::runtime_error("Move event for an unsupported or inactive match");
+            const auto& legs = state.at("legs");
+            if (!legs.is_array() || static_cast<size_t>(leg) >= legs.size())
+                throw std::runtime_error("Unknown move event leg");
+            auto server = integer(event.at("server_now_ms"));
+            if (server < 0 || server > std::numeric_limits<Millis>::max() / 2)
+                throw std::runtime_error("Invalid move event server time");
+            auto replayed = apply_move_event(legs[static_cast<size_t>(leg)], static_cast<int>(leg), event);
+            if (!replayed) return;
+            auto projected = clock.project(server, received);
+            if (!projected) throw std::runtime_error("Cannot project move event server time");
+            snapshot["state"]["legs"][static_cast<size_t>(leg)] = std::move(*replayed);
+            update({{"matches", Json::array({std::move(snapshot)})}, {"server_now_ms", server}},
+                *projected, received, false, finish, Json(), true);
+            return;
+        } catch (const Json::exception& error) {
+            fields["reason"] = "Malformed move event or leg fields";
+            fields["json_error_id"] = error.id;
+        } catch (const std::runtime_error& error) {
+            fields["reason"] = error.what();
+        }
+        log("move_stream_resync", std::move(fields), true);
+        need_resync = move_resync = true;
     }
     std::array<int, 2> allocate_ids(Millis match_id) {
         if (ids.count(match_id)) return ids.at(match_id);
@@ -259,7 +341,7 @@ private:
     }
 public:
     Json bot_id;
-    bool need_resync = false, denied = false;
+    bool need_resync = false, move_resync = false, denied = false;
     ClockSync clock;
 
     Controller(int reported_threads, int fixed_level, bool use_ponder, Search search, Call call, Quota quota,
@@ -292,7 +374,7 @@ public:
         return legs.is_array() && !legs.empty() && std::all_of(legs.begin(), legs.end(), ended);
     }
     void update(const Json& payload, Millis started, Millis received, bool full = true,
-            const FinishMatch& finish = {}, const Json& record = Json()) {
+            const FinishMatch& finish = {}, const Json& record = Json(), bool from_move = false) {
         if (payload.contains("bot")) {
             bot_info = payload.at("bot");
             auto id = payload.at("bot").at("id");
@@ -339,6 +421,7 @@ public:
                 }
                 if (stale) continue;
             }
+            if (move_events && same_game) confirm_stream_moves(match_id, state);
             bool divided = same_game && previous->divided;
             divided = divided || !same_line(legs);
             int board_count = static_cast<int>(legs.size());
@@ -352,10 +435,14 @@ public:
                 bool changed = true;
                 if (same_game) for (const auto& old : previous->legs)
                     if (old.index == leg.index && old.same_turn(leg) && old.published == leg.published) changed = false;
-                if (changed) log("leg_state", {{"match_id", match_id}, {"leg", leg.index}, {"revision", leg.revision},
-                    {"turn", leg.turn}, {"color", leg.color}, {"published", leg.published},
-                    {"remaining_ms", std::max<Millis>(0, leg.deadline - received)}, {"black", leg.black},
-                    {"white", leg.white}, {"legal", leg.legal}});
+                if (changed) {
+                    Json fields = {{"match_id", match_id}, {"leg", leg.index}, {"revision", leg.revision},
+                        {"turn", leg.turn}, {"color", leg.color}, {"published", leg.published},
+                        {"remaining_ms", std::max<Millis>(0, leg.deadline - received)}, {"black", leg.black},
+                        {"white", leg.white}, {"legal", leg.legal}};
+                    if (from_move) fields["source"] = "move";
+                    log("leg_state", std::move(fields));
+                }
             }
             if (seen_running && (!same_game || !previous_running))
                 log("match_started", {{"match_id", match_id}, {"boards", board_count}, {"round_no", snapshot.value("round_no", Json())}});
@@ -456,7 +543,12 @@ public:
             if (bot_id != event.at("bot_id")) log("connected", {{"bot_id", event.at("bot_id")}});
             bot_id = event.at("bot_id");
             clock.observe(integer(event.at("server_now_ms")), started ? started : received, received);
+            move_events = event.value("moves", Json()) == true;
             synchronized = false;
+            return;
+        }
+        if (type == "move" && move_events) {
+            if (!move_resync) move_event(event, received, finish);
             return;
         }
         if (type != "match" && type != "state") return;
@@ -492,7 +584,10 @@ public:
             if (search_done && send_done) {
                 log("job_stopped", job_fields(job));
                 if (job.search.valid()) try { job.search.get(); } catch (...) {}
-                if (job.send.valid()) try { job.send.get(); } catch (...) {}
+                if (job.send.valid()) try {
+                    auto reply = job.send.get();
+                    if (job.move_stream_request && reply.ok()) acknowledge(job, reply);
+                } catch (...) {}
                 i = retired.erase(i);
             } else ++i;
         }
@@ -618,23 +713,7 @@ public:
                 try { reply = job.send.get(); } catch (...) {}
                 if (reply.status == 401 || reply.status == 403) denied = true;
                 if (reply.ok()) {
-                    auto fields = job_fields(job); fields["http_status"] = reply.status;
-                    fields["http_ms"] = reply.received - reply.started;
-                    fields["move"] = job.result->policy == 64 ? -1 : 63 - job.result->policy;
-                    fields["remaining_source"] = "deadline";
-                    try {
-                        const auto& source = reply.data.at("match").at("state").at("legs").at(job.leg.index);
-                        auto remaining = clock_ms(source.at("clocks_ms").at(job.leg.color - 1));
-                        if (source.value("turn", Json()) == job.leg.color && source.contains("turn_started_ms"))
-                            remaining -= std::max<Millis>(0, integer(reply.data.at("server_now_ms")) - integer(source.at("turn_started_ms"))) +
-                                std::max<Millis>(0, now_ms() - reply.started);
-                        fields["remaining_ms"] = std::max<Millis>(0, remaining);
-                        fields["remaining_source"] = "server";
-                    } catch (...) {}
-                    log("move_acknowledged", fields);
-                    job.sent = true;
-                    if (reply.received >= reply.started) transport_ms = std::clamp<Millis>(reply.received - reply.started, 50, 5000);
-
+                    acknowledge(job, reply);
                 } else {
                     auto fields = job_fields(job); fields["http_status"] = reply.status;
                     fields["code"] = reply.error; fields["attempt"] = job.attempts;
@@ -658,6 +737,7 @@ public:
                 auto fields = job_fields(job); fields["move"] = body["move"]; fields["attempt"] = job.attempts;
                 if (body.contains("eval")) fields["eval"] = body["eval"];
                 log("move_sending", fields);
+                job.move_stream_request = move_events && job.leg.match_id > 0;
                 job.send = std::async(std::launch::async, [this, &job, body] { return call_fn(body, job.cancel); });
             }
         }
@@ -666,6 +746,7 @@ public:
         for (auto& item : jobs) retire(std::move(item.second));
         jobs.clear();
         for (auto& job : retired) {
+            job->cancel = true;
             if (job->search.valid()) try { job->search.get(); } catch (...) {}
             if (job->send.valid()) try { job->send.get(); } catch (...) {}
         }

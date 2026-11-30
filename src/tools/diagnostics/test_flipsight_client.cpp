@@ -53,7 +53,162 @@ MoveResult first_move(const Leg& leg) {
     for (int i = 0; i < 64; ++i) if (leg.legal & (1ULL << i)) return {i, 2, 3};
     return {};
 }
+Json move_event_fixture() {
+    return {{"type", "move"}, {"view", "agent"}, {"match_id", 123}, {"leg", 0}, {"index", 0},
+        {"moves", {"d3"}}, {"turn", 2}, {"revision", 18}, {"clocks_ms", {54000, 48000}},
+        {"turn_started_ms", 100350}, {"server_now_ms", 100400}};
+}
+
+Json move_stream_state() {
+    auto data = fixture();
+    data["type"] = "state"; data["view"] = "agent";
+    auto& legs = data["matches"][0]["state"]["legs"];
+    legs.erase(1); legs[0].erase("legal_moves");
+    legs[0]["revision"] = 17;
+    return data;
+}
+
+void check_move_stream() {
+    auto began = now_ms();
+    const Json hello = {{"type", "hello"}, {"api", 2}, {"bot_id", 2}, {"moves", true}, {"server_now_ms", 100000}};
+    auto state = move_stream_state();
+    state["bot"]["id"] = 2;
+    auto delta = move_event_fixture();
+    Json acknowledged, sent, leg_state;
+    std::atomic_bool post_entered{false}, release_post{false};
+    int delta_logs = 0, leg_results = 0, final_score = 0;
+    auto api = [&](const Json& body, std::atomic_bool& cancel) {
+        sent = body;
+        post_entered = true;
+        while (!release_post && !cancel) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        if (cancel) return Reply{};
+        return Reply{200, {{"ok", true}, {"match_id", 123}, {"status", "running"}, {"leg", 0},
+            {"revision", 19}, {"turn", 1}}, began + 451, began + 452, {}};
+    };
+    Controller controller(1, -1, false,
+        [](const Leg&, bool, int, bool*, Millis, Millis) { return MoveResult{45, 2, 3}; },
+        api, [](int, int) {}, [](int) {}, [] {},
+        [&](const std::string& event, Json fields, bool) {
+            if (event == "leg_state" && fields.value("source", std::string()) == "move") {
+                ++delta_logs;
+                leg_state = fields;
+            }
+            if (event == "move_acknowledged") acknowledged = fields;
+            if (event == "leg_finished") ++leg_results;
+            if (event == "match_finished") final_score = fields.at("final_value").get<int>();
+        });
+    controller.event(hello, began + 5, began);
+    controller.event(state, began + 7);
+    controller.tick(began + 7);
+    require(controller.job_count() == 0, "new format began searching on the opponent's turn");
+    controller.event(delta, began + 450);
+    settle(controller, [&] { return post_entered.load(); }, 450);
+    auto bit = [](int square) { return 1ULL << (63 - square); };
+    const auto* job = controller.job(123, 0);
+    require(job && !job->pondering && job->leg.revision == 18 && job->leg.turn == 2 &&
+        job->leg.black == (bit(19) | bit(27) | bit(28) | bit(35)) && job->leg.white == bit(36) &&
+        job->leg.legal == (bit(18) | bit(20) | bit(34)), "move delta gave the engine the wrong position or revision");
+    require(job->leg.deadline == began + 30000 && job->leg.clock_deadline == began + 48350 &&
+        leg_state.at("remaining_ms") == 29550, "move delta lost clock projection or the first-move deadline");
+    require(sent.at("revision") == 18 && sent.at("move") == 18, "agent_move used the wrong revision or square");
+    controller.event(delta, began + 455);
+    require(delta_logs == 1 && !controller.need_resync, "a duplicate delta was applied or caused a resync");
+
+    // Our move overlaps the previous event. Let the stream supersede the job before the short POST reply arrives.
+    delta["moves"] = {"d3", "c3"}; delta["turn"] = 1; delta["revision"] = 19;
+    delta["server_now_ms"] = 100460;
+    controller.event(delta, began + 465);
+    controller.tick(began + 465);
+    require(!controller.job(123, 0), "our move delta left the previous search active");
+    release_post = true;
+    settle(controller, [&] { return !acknowledged.is_null(); });
+    require(acknowledged.at("remaining_source") == "deadline" && acknowledged.at("revision") == 18 &&
+        delta_logs == 2 && !controller.need_resync, "short agent_move success was not acknowledged after the stream advanced");
+
+    auto finished = state["matches"][0];
+    auto& end_state = finished["state"];
+    auto& end_leg = end_state["legs"][0];
+    end_leg["status"] = "finished"; end_leg["result_discs"] = {40, 24}; end_leg["turn"] = nullptr;
+    end_state["totals"] = {40, 24};
+    finished["status"] = "finished";
+    const Json record = {{"result", "loss"}, {"kifu", "d3c3"}};
+    const Json last = {{"type", "match"}, {"view", "agent"}, {"match", finished}, {"record", record}, {"server_now_ms", 100470}};
+    int lessons = 0;
+    auto finish = [&](FinishedMatch input) {
+        ++lessons;
+        require(input.lost && input.record == record && input.snapshot == finished && input.participant == 1 &&
+            input.initial_board == std::string(27, '-') + "OX------XO" + std::string(27, '-') + " X",
+            "final full match lost the record, result or book-learning start board");
+    };
+    controller.event(last, began + 470, 0, finish);
+    controller.event(last, began + 470, 0, finish);
+    require(lessons == 1 && leg_results == 1 && final_score == -16 && !controller.running(),
+        "full finish after deltas did not report the leg and match exactly once");
+}
+
+void check_move_stream_rejections() {
+    auto begin = now_ms();
+    Json hello = {{"type", "hello"}, {"api", 2}, {"bot_id", 1}, {"moves", true}, {"server_now_ms", 100000}};
+    auto state = move_stream_state();
+    auto delta = move_event_fixture();
+    auto rejects = [&](const Json& patch, const char* reason, Json snapshot, bool send_state = true) {
+        int resyncs = 0;
+        std::string logged_reason;
+        Controller controller(1, -1, false, {}, {}, [](int, int) {}, [](int) {}, [] {},
+            [&](const std::string& event, Json fields, bool error) {
+                if (event == "move_stream_resync" && error) {
+                    ++resyncs; logged_reason = fields.at("reason").get<std::string>();
+                }
+            });
+        controller.event(hello, begin, begin);
+        if (send_state) controller.event(snapshot, begin);
+        auto bad = delta;
+        bad.update(patch);
+        controller.event(bad, begin + 400);
+        controller.event(bad, begin + 400);
+        require(controller.need_resync && controller.move_resync && resyncs == 1 && logged_reason == reason, reason);
+    };
+    rejects(Json::object(), "Move event before stream state", state, false);
+    rejects({{"match_id", 456}}, "Unknown move event match", state);
+    rejects({{"leg", 1}}, "Unknown move event leg", state);
+    rejects({{"index", 1}}, "Gap in move history", state);
+    rejects({{"moves", {"d3", "a1"}}}, "Illegal move on the known board", state);
+    rejects({{"moves", {"pass"}}}, "Pass with legal moves available", state);
+    rejects({{"turn", 1}}, "Move event turn disagrees with replay", state);
+    rejects({{"revision", 16}}, "Move event revision went backwards", state);
+    rejects({{"moves", {"D3"}}}, "Invalid move coordinate", state);
+    rejects({{"index", "0"}}, "Invalid FlipSight integer", state);
+    rejects({{"view", nullptr}}, "Invalid move event view", state);
+    rejects({{"clocks_ms", {54000}}}, "Invalid move event clocks", state);
+    auto played = state;
+    play(played["matches"][0]["state"]["legs"][0], 19, 0);
+    rejects({{"moves", {"c4"}}}, "Move event disagrees with known history", played);
+    auto variant = state;
+    variant["matches"][0]["state"]["blocked_squares"] = {0};
+    rejects(Json::object(), "Move event for an unsupported or inactive match", variant);
+
+    Controller legacy(1, -1, false, {}, {}, [](int, int) {});
+    hello["moves"] = false;
+    legacy.event(hello, begin, begin);
+    legacy.event(state, begin);
+    legacy.event(delta, begin + 400);
+    require(legacy.running() && !legacy.need_resync, "old-format hello changed handling of the stream");
+    Controller mixed(1, -1, false, {}, {}, [](int, int) {});
+    hello["moves"] = true;
+    mixed.event(hello, begin, begin);
+    mixed.event({{"type", "state"}, {"view", "agent"}, {"bot", {{"id", 1}}}, {"matches", Json::array()},
+        {"server_now_ms", 100000}}, begin);
+    mixed.event({{"type", "match"}, {"view", "agent"}, {"match", variant["matches"][0]}, {"server_now_ms", 100001}}, begin + 1);
+    require(!mixed.running() && !mixed.need_resync, "variant full-match events must be skipped as before");
+    auto human = state["matches"][0];
+    human["id"] = -4; human["room_created_at"] = "2026-11-30 12:00:00"; human["round_no"] = 3;
+    mixed.event({{"type", "match"}, {"view", "agent"}, {"match", human}, {"server_now_ms", 100002}}, begin + 2);
+    require(mixed.running() && !mixed.need_resync, "human full-match events must still be playable with moves enabled");
+}
+
 int main() {
+    check_move_stream();
+    check_move_stream_rejections();
     std::map<int, int> quotas;
     auto quota = [&](int id, int count) { quotas[id] = count; };
     auto instant = [](const Leg& leg, bool, int, bool*, Millis, Millis) { return first_move(leg); };
