@@ -10,6 +10,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cstdint>
 #include <cstring>
@@ -190,11 +191,20 @@ inline Dispatch detect() {
 #endif
 }
 
-inline const Dispatch dispatch = detect();
+inline constinit std::atomic<const Dispatch *> active_dispatch{nullptr};
+
+inline const Dispatch &initialize() {
+    // Probing creates a thread, so defer it until engine initialization.
+    // DLL initialization on Windows runs with the loader lock held.
+    static const Dispatch dispatch = detect();
+    active_dispatch.store(dispatch.efficient_count ? &dispatch : nullptr, std::memory_order_release);
+    return dispatch;
+}
 
 inline bool use_packed64() {
 #if defined(_WIN32) || defined(__linux__)
-    return dispatch.efficient_count && dispatch.uses_packed64(read_rdpid());
+    const Dispatch *dispatch = active_dispatch.load(std::memory_order_acquire);
+    return dispatch && dispatch->uses_packed64(read_rdpid());
 #else
     return false;
 #endif

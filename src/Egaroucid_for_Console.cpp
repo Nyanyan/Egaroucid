@@ -14,6 +14,9 @@
 
 
 void init_console(Options options, std::string binary_path) {
+#if USE_PATTERN_EVAL_AUTO
+    pattern_eval_cpu::initialize();
+#endif
     disable_power_throttling();
     check_thread_stack_reserve(options.show_log);
     int thread_size = std::max(0, options.n_threads - 1);

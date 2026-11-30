@@ -861,6 +861,9 @@ inline void pre_calculate_ternary_constant() {
 #endif
 
 inline bool evaluate_init(const char* file, const char* mo_end_nws_file, bool show_log) {
+#if USE_PATTERN_EVAL_AUTO
+    pattern_eval_cpu::initialize();
+#endif
     bool eval_loaded = load_eval_file(file, show_log);
     if (!eval_loaded) {
         std::cerr << "[ERROR] [FATAL] evaluation file not loaded" << std::endl;

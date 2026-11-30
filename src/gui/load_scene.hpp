@@ -276,6 +276,9 @@ int init_resources_load(Resources* resources, Settings* settings, bool *stop_loa
 }
 
 int init_ai(Settings* settings, const Directories* directories, bool *stop_loading) {
+#if USE_PATTERN_EVAL_AUTO
+    pattern_eval_cpu::initialize();
+#endif
     thread_pool.resize(settings->n_threads - 1);
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
     std::cerr << "there are " << thread_pool.size() << " additional threads" << std::endl;

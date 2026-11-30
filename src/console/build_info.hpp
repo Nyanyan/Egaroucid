@@ -240,7 +240,7 @@ inline void print_build_info(std::ostream &os) {
     os << "build compiled " << __DATE__ << " " << __TIME__ << " compiler " << build_info_compiler() << std::endl;
 
 #if USE_PATTERN_EVAL_AUTO
-    const auto &dispatch = pattern_eval_cpu::dispatch;
+    const auto &dispatch = pattern_eval_cpu::initialize();
     os << "build pattern evaluation auto (" << dispatch.status << ", ";
     if (dispatch.efficient_count) {
         os << dispatch.efficient_count << " E-core logical CPUs use packed64";
