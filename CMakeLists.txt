@@ -45,6 +45,13 @@ endif()
 option(HAS_AMD_PROCESSOR "turn on AMD Optimization" OFF)
 if(HAS_AMD_PROCESSOR)
     add_compile_definitions(HAS_AMD_PROCESSOR)
+    if(NOT HAS_NO_AVX2 AND NOT HAS_ARM_PROCESSOR AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        include(CheckCXXCompilerFlag)
+        check_cxx_compiler_flag("-mno-gather" EGAROUCID_SUPPORTS_MNO_GATHER)
+        if(EGAROUCID_SUPPORTS_MNO_GATHER)
+            add_compile_options(-mno-gather)
+        endif()
+    endif()
 endif()
 
 # 32bit option

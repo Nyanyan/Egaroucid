@@ -13,6 +13,7 @@
     -DHAS_NO_AVX2       : no AVX2
     -DHAS_ARM_PROCESSOR : ARM Processor
     -DHAS_AMD_PROCESSOR : Optimization for AMD CPU, including packed64 pattern evaluation
+                         Add -mno-gather with Clang when supported to disable compiler-generated gathers.
     -DEGAROUCID_PATTERN_EVAL_GATHER   : Use the original gather kernel in non-AMD x86 SIMD builds
     -DEGAROUCID_PATTERN_EVAL_PACKED64 : Use packed64 scalar pattern evaluation in x86 SIMD builds
     By default, x86-64 SIMD selects packed64 on verified Intel efficiency cores
