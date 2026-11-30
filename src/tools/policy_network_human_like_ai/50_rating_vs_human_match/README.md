@@ -238,6 +238,30 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\run_history_blend_stre
 
 初回起動のログは、対戦開始前のXOT再検証中に `bit_from_policy` の `return 1 << policy` で `AttributeError: 'int' object has no attribute 'send'` が報告されたことを示しています。該当行は整数のビットシフトで、バイトコードにも `send` の参照がないため、この行番号だけでは例外の発生元を特定できません。同じPython 3.9.13でコミット余裕を確認してからXOT入力を読み取り専用で再検証しました。10,784の開始局面を読み込み、18,900セットの対戦予定のハッシュが本番と一致することを確認しました。例外は再現せず、原因は未特定です。対戦コードと対戦結果ファイルは変更していません。
 
+### 29方策のXOT総当たり戦
+
+`experiment_bat/20261130_history_5_xot_round_robin_29/` で、レベル21-通常モデルのα=0.7と0.9を、それぞれ既存27方策および互いと対戦させます。11月28日の18,900セットから、レベル1-石損モデルのα=0.95を含まない17,550セットを読み取り専用で取り込みます。追加は55組、2,750セット、5,500局で、完走時は計20,300セット、40,600局です。先後で共有するXOTは組ごとに独立に抽出し、開始手順を履歴に含めます。置換表は局ごとに初期化します。
+
+同時対戦は最大12セット（24局）とし、RAMとWindowsのコミット余裕をそれぞれ12 GiB以上確保して次のセットを割り当てます。進捗とETAは `console.log`、RAMとコミットは `performance_live.json` に出ます。`strength_games.jsonl` の1行は先後2局を含む1セットです。取り込み後は全行数から17,550を引くと追加分の進捗が分かります。
+
+`40_test_strength` を開いた可視PowerShellで起動します。中断時は同じコマンドで再開します。使用するPythonは `-Python` で指定できます。
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\run_history_blend_strength_29.ps1 -Start
+```
+
+全セット完了後は、同じディレクトリで次を実行します。推定Eloはニュートン法で求めて平均1500に揃えます。先後交換セットを各組内で20,000回ブートストラップし、95%区間を求めます。10集合のElo対着手一致率の図を `elo_figures/` に保存し、平均石損を添えたEloの表を下に追記します。
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\run_history_blend_strength_29.ps1 -Finalize
+```
+
+<!-- history-5-xot-elo-29:begin -->
+
+全セット完了後に集計します。
+
+<!-- history-5-xot-elo-29:end -->
+
 ## 論文の推定Eloと着手一致率の図
 
 `run_rating_vs_human_match.bat`を実行すると、次の5条件について、それぞれ独立した図をPNG・SVG・PDFで出力します。参加者は、完了済み総当たりの24モデルです。各図の横軸は同じ総当たりから推定した相対Elo、縦軸は盤面の対称性を考慮したTop-1着手一致率です。

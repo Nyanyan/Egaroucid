@@ -1,4 +1,4 @@
-"""Finalize the 26- or 28-policy XOT tournament and reproduce the paper's Elo figures."""
+"""Finalize a history-policy XOT tournament and reproduce the paper's Elo figures."""
 
 import argparse
 import csv
@@ -10,7 +10,11 @@ import time
 import numpy as np
 
 from history_blend_data import BANDS, LEVELS, ROOT, digest, read
-from history_blend_extension import BASE_SHA256, CHOICES_SUBDIR, EXTRA_ALPHAS, PHASE_A, PLAYERS_28
+from history_blend_display import MODEL_LABELS, SERIES_LABELS, policy_name
+from history_blend_extension import (
+    A_ALPHA, BASE_SHA256, CHOICES_SUBDIR, EXCLUDED_PLAYER, EXTRA_ALPHAS, PHASE_A, PLAYERS_28,
+    RESULTS_28_SHA256, SELECTED_ADDITIONS, SELECTED_CHOICES, SELECTED_PLAYERS,
+)
 from paper_campaign import DATASETS as PAPER_DATASETS, OUTPUT_STEMS, PAPER_CURVES, create_paper_figure
 from disc_loss_label_layout import arrange_labels, inspect_layout, route_leaders
 from label_editor import update_leader_line
@@ -30,7 +34,6 @@ from strength_tournament import atomic_write_json, atomic_write_text, sha256_fil
 DEFAULT_TOURNAMENT = ROOT / "experiment_bat/20261128_history_5_xot_round_robin"
 AGREEMENT_DIR = PHASE_A
 AGREEMENT_SHA256 = BASE_SHA256
-EXPANDED_AGREEMENT_SHA256 = "102b39c71c25869d16b7ebaeaf17f927c07ba976cdf835e2fcac0d0955421214"
 DATASETS = {
     **PAPER_DATASETS,
     "wthor_val_100k": ("WTHOR 検証全体", 100_000),
@@ -39,21 +42,22 @@ DATASETS = {
 }
 README_BEGIN = "<!-- history-5-xot-elo:begin -->"
 README_END = "<!-- history-5-xot-elo:end -->"
-READABLE_NAMES = {"normal_h5": "通常h5", "loss_h5": "石損h5"}
 
 
-def load_agreement(expanded):
+def load_agreement(expanded, *, selected=False):
     published = AGREEMENT_DIR / "results.json"
     archive = AGREEMENT_DIR / "results_26.json"
     original = archive if archive.is_file() else published
     if sha256_file(original) != AGREEMENT_SHA256:
         raise ValueError("Saved agreement result differs from the verified 26-policy campaign")
     base = read(original)
-    if not expanded:
+    if not (expanded or selected):
         return base, original
-    if sha256_file(published) != EXPANDED_AGREEMENT_SHA256:
+    archived_28 = AGREEMENT_DIR / "results_28.json"
+    previous = archived_28 if archived_28.is_file() else published
+    if sha256_file(previous) != RESULTS_28_SHA256:
         raise ValueError("Saved agreement result differs from the verified 28-policy evaluation")
-    agreement = read(published)
+    agreement = read(previous)
     if (agreement.get("player_order") != PLAYERS_28 or agreement.get("series_additions") != {"D": list(EXTRA_ALPHAS)}
             or agreement.get("choices_subdir") != CHOICES_SUBDIR or agreement["identity"] != base["identity"]
             or agreement.get("extension", {}).get("alphas") != EXTRA_ALPHAS
@@ -61,12 +65,30 @@ def load_agreement(expanded):
             or any(agreement["mean_loss"][n] != base["mean_loss"][n] for n in PLAYERS)
             or any(agreement["agreement"][key][n] != base["agreement"][key][n] for key in DATASETS for n in PLAYERS)):
         raise ValueError("The expanded agreement result does not preserve the frozen 26-policy result")
-    return agreement, published
+    if not selected:
+        return agreement, previous
+    current = read(published)
+    retained = set(SELECTED_PLAYERS) - A_ALPHA.keys()
+    if (current["player_order"] != SELECTED_PLAYERS
+            or current["series_additions"] != {"A": list(A_ALPHA), "D": ["D0.9"]}
+            or current["choices_subdir"] != SELECTED_CHOICES or current["identity"] != agreement["identity"]
+            or current["a_extension"] != {"approved_date": "2026-11-30", "alphas": A_ALPHA,
+                                          "base_results_sha256": RESULTS_28_SHA256, "excluded_player": EXCLUDED_PLAYER,
+                                          "new_engine_searches": 0, "new_nn_inferences": 0}
+            or set(current["mean_loss"]) != set(SELECTED_PLAYERS)
+            or set(current["agreement"]) != set(DATASETS)
+            or any(set(current["agreement"][key]) != set(SELECTED_PLAYERS) for key in DATASETS)
+            or any(current["mean_loss"][n] != agreement["mean_loss"][n] for n in retained)
+            or any(current["agreement"][key][n] != agreement["agreement"][key][n] for key in DATASETS for n in retained)):
+        raise ValueError("The selected agreement result differs from the approved policy list or frozen measurements")
+    return current, published
 
 
-def read_sources(output, expanded=False):
-    agreement, agreement_path = load_agreement(expanded)
-    names = PLAYERS_28 if expanded else PLAYERS
+def read_sources(output, expanded=False, *, selected=False):
+    agreement, agreement_path = load_agreement(expanded, selected=selected)
+    names = SELECTED_PLAYERS if selected else PLAYERS_28 if expanded else PLAYERS
+    additions = SELECTED_ADDITIONS if selected else EXTRA_ALPHAS if expanded else {}
+    reused = 17_550 if selected else 16_250 if expanded else 0
     pairs = len(names) * (len(names) - 1) // 2
     games = pairs * 50 * 2
     manifest = read(output / "strength_manifest.json")
@@ -76,8 +98,10 @@ def read_sources(output, expanded=False):
     inputs = cfg["inputs"]
     engine = cfg["engine"]
     if (roster["names"] != names or roster["series"] != expected_series
-            or roster.get("series_additions", {}) != (EXTRA_ALPHAS if expanded else {})
-            or (expanded and inputs.get("reused_reference", {}).get("reused_sets") != 16_250)
+            or roster.get("series_additions", {}) != additions
+            or (reused and inputs.get("reused_reference", {}).get("reused_sets") != reused)
+            or (selected and (inputs["reused_reference"].get("excluded_player") != EXCLUDED_PLAYER
+                              or inputs.get("agreement_results_sha256") != sha256_file(agreement_path)))
             or roster["alphas"] != list(ALPHAS) or roster["formula"] != "pi0^(1-alpha)*pi1^alpha"
             or agreement["player_order"] != names or agreement["series"] != expected_series
             or agreement["alphas"] != [0., *ALPHAS, 1.]
@@ -109,16 +133,18 @@ def read_sources(output, expanded=False):
 
 def curve_specs(additions=None):
     additions = additions or {}
-    paths = {key: [left, *[f"{key}{alpha:.1f}" for alpha in ALPHAS], *additions.get(key, ()), right]
+    paths = {key: [left, *sorted([*[f"{key}{alpha:.1f}" for alpha in ALPHAS], *additions.get(key, ())],
+                                key=lambda name: float(name[1:])), right]
              for key, (left, right) in SERIES.items()}
     paths["E"] = [f"L{level}" for level in LEVELS]
+    shared = len(paths["A"]) - 1
     return {
-        "A": dict(PAPER_CURVES["level21_normal"], names=paths["A"], label="レベル21-通常h5",
-                  indices=list(range(6))),
-        "B": dict(PAPER_CURVES["normal_level1"], names=paths["B"], label="通常h5-レベル1"),
-        "C": dict(PAPER_CURVES["normal_loss"], names=paths["C"], label="通常h5-石損h5",
-                  indices=list(range(5, 11))),
-        "D": dict(names=paths["D"], label="レベル1-石損h5", color="#6545A4", linestyle="--",
+        "A": dict(PAPER_CURVES["level21_normal"], names=paths["A"], label=SERIES_LABELS["A"],
+                  indices=list(range(len(paths["A"])))),
+        "B": dict(PAPER_CURVES["normal_level1"], names=paths["B"], label=SERIES_LABELS["B"]),
+        "C": dict(PAPER_CURVES["normal_loss"], names=paths["C"], label=SERIES_LABELS["C"],
+                  indices=list(range(shared, shared + len(paths["C"])))),
+        "D": dict(names=paths["D"], label=SERIES_LABELS["D"], color="#6545A4", linestyle="--",
                   marker="v", source="level1_loss_h5", indices=list(range(len(paths["D"])))),
         "E": dict(PAPER_CURVES["egaroucid"], names=paths["E"]),
     }
@@ -132,7 +158,7 @@ def model_group(name):
 
 def model_label(name):
     endpoints = {"L21": "α=0.0（Lv. 21）", "L1": "α=1.0\n（Lv. 1）",
-                 "normal_h5": "α=1.0（通常h5）", "loss_h5": "α=1.0（石損h5）"}
+                 **{name: f"α=1.0（{label}）" for name, label in MODEL_LABELS.items()}}
     if name in endpoints:
         return endpoints[name]
     return ("Lv. " if name.startswith("L") else "α=") + name[1:]
@@ -143,7 +169,7 @@ def decorate(dataset, annotations):
         best = max(r["hits"] for r in dataset["rows"])
         for row in dataset["rows"]:
             name = row["model"]
-            if row["hits"] == best or name in {"L21", "normal_h5", "A0.8"}:
+            if row["hits"] == best or name in {"L21", "normal_h5", "A0.8", *A_ALPHA}:
                 annotation = annotations["wthor_100k/" + name]
                 annotation.set_text(f"{annotation.get_text()}, {100 * row['accuracy']:.2f}%")
 
@@ -263,7 +289,7 @@ def save_comparison(output, agreement, data, analysis, readme, markers):
         "|---|---:|---:|---:|---:|---:|",
     ]
     for r in rows:
-        name = READABLE_NAMES.get(r["policy"], r["policy"])
+        name = policy_name(r["policy"])
         outcome = f"{r['paired_wins']}–{r['paired_draws']}–{r['paired_losses']}"
         table.append(f"| {name} | {outcome} | {r['elo']:.1f} | {r['elo_ci95_low']:.1f}–{r['elo_ci95_high']:.1f} | "
                      f"{r['mean_disc_loss']:.5f} | {r['disc_loss_se']:.5f} |")
@@ -279,6 +305,9 @@ def save_comparison(output, agreement, data, analysis, readme, markers):
         start, end = markers
         before, remainder = readme.read_text(encoding="utf-8").split(start)
         _, after = remainder.split(end)
+        if start == "<!-- history-5-xot-elo-28:begin -->":
+            historical = [line for line in table if not line.startswith(f"| {policy_name(EXCLUDED_PLAYER)} |")]
+            content = "\n".join([" ".join(description), "", *historical])
         atomic_write_text(readme, f"{before}{start}\n\n{content}\n\n{end}{after}")
 
 
@@ -287,17 +316,19 @@ def main():
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_TOURNAMENT)
     parser.add_argument("--workers", type=int, default=default_worker_count())
     parser.add_argument("--update-readme", action="store_true")
-    parser.add_argument("--expanded", action="store_true", help="Analyze the separate 28-policy tournament")
+    roster = parser.add_mutually_exclusive_group()
+    roster.add_argument("--expanded", action="store_true", help="Analyze the historical 28-policy tournament")
+    roster.add_argument("--selected", action="store_true", help="Analyze the 29 selected policies")
     args = parser.parse_args()
     if args.workers < 1:
         parser.error("--workers must be positive")
     output = args.output_dir.resolve()
     readme = HERE / "README.md" if args.update_readme else None
-    if args.expanded and output == DEFAULT_TOURNAMENT.resolve():
-        parser.error("--expanded requires the separate 28-policy --output-dir")
-    agreement, agreement_path, data = read_sources(output, args.expanded)
-    markers = ((README_BEGIN.replace("xot-elo", "xot-elo-28"), README_END.replace("xot-elo", "xot-elo-28"))
-               if args.expanded else (README_BEGIN, README_END))
+    if (args.expanded or args.selected) and output == DEFAULT_TOURNAMENT.resolve():
+        parser.error("Use the output directory for the selected tournament")
+    agreement, agreement_path, data = read_sources(output, args.expanded, selected=args.selected)
+    suffix = "-29" if args.selected else "-28" if args.expanded else ""
+    markers = tuple(marker.replace("xot-elo", "xot-elo" + suffix) for marker in (README_BEGIN, README_END))
     if readme is not None:
         doc = readme.read_text(encoding="utf-8")
         start, end = markers
