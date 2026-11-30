@@ -27,6 +27,9 @@
 #include "util.hpp"
 #include "large_pages.hpp"
 #include "evaluate_common.hpp"
+#if USE_PATTERN_EVAL_AUTO
+#include "evaluate_cpu_dispatch.hpp"
+#endif
 #ifdef EGAROUCID_NNUE
 #include "nnue/nnue_eval.hpp"
 #ifdef EGAROUCID_NNUE_MPC_UNCERTAINTY
@@ -1003,7 +1006,7 @@ bool evaluate_init(bool show_log) {
     @param search               search information
     @return pattern evaluation value
 */
-#if USE_PATTERN_EVAL_PACKED64
+#if USE_PATTERN_EVAL_PACKED64 || USE_PATTERN_EVAL_AUTO
 #include "evaluate_packed64.hpp"
 #endif
 
@@ -1075,6 +1078,9 @@ inline int calc_pattern_table(const int16_t *table, const Eval_features *feature
 #if USE_PATTERN_EVAL_PACKED64
     return calc_pattern_table_packed64(table, features);
 #else
+    #if USE_PATTERN_EVAL_AUTO
+    if (pattern_eval_cpu::use_packed64()) return calc_pattern_table_packed64(table, features);
+    #endif
     return calc_pattern_table_gather(table, features);
 #endif
 }
@@ -1093,6 +1099,9 @@ inline int calc_pattern_move_ordering_end(const Eval_features *features) {
 #if USE_PATTERN_EVAL_PACKED64
     return calc_pattern_end_packed64(features);
 #else
+    #if USE_PATTERN_EVAL_AUTO
+    if (pattern_eval_cpu::use_packed64()) return calc_pattern_end_packed64(features);
+    #endif
     return calc_pattern_end_gather(features);
 #endif
 }
@@ -1100,7 +1109,7 @@ inline int calc_pattern_move_ordering_end(const Eval_features *features) {
 template<int Scale = 1>
 inline int round_pattern_score(int score) {
     constexpr int step = STEP / Scale;
-#if USE_PATTERN_EVAL_PACKED64
+#if USE_PATTERN_EVAL_PACKED64 || USE_PATTERN_EVAL_AUTO
     if constexpr (step > 1 && (step & (step - 1)) == 0) {
         // With an arithmetic shift, decrease the positive bias by one for negative scores.
         return (score + step / 2 + (score >> 31)) >> std::countr_zero(unsigned(step));

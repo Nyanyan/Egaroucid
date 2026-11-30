@@ -57,6 +57,14 @@ inline int pattern_packed64_sum(const int16_t *table, const Eval_features *featu
     return (0 + ... + pattern_packed64_quad<start + 4 * Quad, End>(table, features));
 }
 
+// Keep the long scalar body out of the auto dispatch's gather path.
+#if USE_PATTERN_EVAL_AUTO
+    #ifdef _MSC_VER
+        __declspec(noinline)
+    #else
+        [[gnu::noinline]]
+    #endif
+#endif
 inline int calc_pattern_table_packed64(const int16_t *table, const Eval_features *features) {
     static_assert(N_PATTERN_FEATURES == 64);
     return pattern_packed64_sum<false>(table, features, std::make_index_sequence<16>{})

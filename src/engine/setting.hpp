@@ -415,8 +415,10 @@ static_assert(MPC_MAX_PROBE_NESTING >= 1 && MPC_MAX_PROBE_NESTING <= 2);
     #endif
     #if defined(EGAROUCID_PATTERN_EVAL_PACKED64)
         #define USE_PATTERN_EVAL_PACKED64 1
-    #else
+    #elif defined(EGAROUCID_PATTERN_EVAL_GATHER) || USE_AMD || !(defined(_M_X64) || defined(__x86_64__))
         #define USE_PATTERN_EVAL_GATHER 1
+    #else
+        #define USE_PATTERN_EVAL_AUTO 1
     #endif
 #endif
 
