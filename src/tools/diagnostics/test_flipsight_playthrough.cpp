@@ -1,4 +1,4 @@
-// Offline paired-game replay with the real Lv.10 engine, bot API revisions and auto-passes.
+// Offline paired-game replay with real Lv.10 searches, move events and auto-passes.
 #define main egaroucid_console_main
 #include "../../Egaroucid_for_Console.cpp"
 #undef main
@@ -47,15 +47,14 @@ class TestServer {
             all_finished = all_finished && game.finished;
             uint64_t black = game.turn == 1 ? game.board.player : game.board.opponent;
             uint64_t white = game.turn == 1 ? game.board.opponent : game.board.player;
-            std::vector<int> board(64, 0), legal;
+            std::vector<int> board(64, 0);
             for (int i = 0; i < 64; ++i) {
                 auto bit = 1ULL << (63 - i);
                 if (black & bit) board[i] = 1;
                 if (white & bit) board[i] = 2;
-                if (game.board.get_legal() & bit) legal.push_back(i);
             }
             std::array<fs::Millis, 2> clocks{60000, 60000}; clocks[game.color - 1] = game.remaining;
-            legs.push_back({{"board", board}, {"legal_moves", legal}, {"revision", game.revision},
+            legs.push_back({{"board", board}, {"revision", game.revision},
                 {"turn", game.finished ? fs::Json() : fs::Json(game.turn)}, {"status", game.finished ? "finished" : "active"},
                 {"history", game.history}, {"clocks_ms", game.finished ? fs::Json() : fs::Json(clocks)},
                 {"turn_started_ms", game.started}, {"result_discs", {std::popcount(black), std::popcount(white)}}});
@@ -94,11 +93,37 @@ public:
         game.remaining -= started - game.started;
         if (game.remaining <= 0) throw std::runtime_error("Replay exceeded the actual game clock");
         play(game, policy); advance(game, false);
-        return {200, {{"ok", true}, {"server_now_ms", fs::now_ms()}, {"match", snapshot_unlocked()}}, started, fs::now_ms(), {}};
+        return {200, {{"ok", true}, {"match_id", 123}, {"status", games[0].finished && games[1].finished ? "finished" : "running"},
+            {"leg", body.at("leg")}, {"revision", game.revision}, {"turn", game.turn}}, started, fs::now_ms(), {}};
     }
     bool finished() { std::lock_guard<std::mutex> lock(mutex); return games[0].finished && games[1].finished; }
     void report() { std::cout << "Replay explicit moves=" << moves << ", server auto-passes=" << passes << '\n'; }
 };
+
+void publish_changes(fs::Controller& controller, const fs::Json& previous, const fs::Json& current, fs::Millis server) {
+    const auto& old_legs = previous.at("state").at("legs");
+    const auto& legs = current.at("state").at("legs");
+    for (size_t i = 0; i < legs.size(); ++i) {
+        if (legs[i].at("status") == old_legs[i].at("status")) continue;
+        controller.event({{"type", "match"}, {"view", "agent"}, {"match", current}, {"server_now_ms", server}}, fs::now_ms());
+        return;
+    }
+    for (size_t i = 0; i < legs.size(); ++i) {
+        const auto& leg = legs[i];
+        auto index = old_legs[i].at("history").size();
+        const auto& history = leg.at("history");
+        if (index == history.size()) continue;
+        fs::Json moves = fs::Json::array();
+        for (; index < history.size(); ++index) {
+            int square = history[index].at("move").get<int>();
+            moves.push_back(square < 0 ? "pass" : std::string{char('a' + square % 8), char('1' + square / 8)});
+        }
+        controller.event({{"type", "move"}, {"view", "agent"}, {"match_id", current.at("id")}, {"leg", i},
+            {"index", old_legs[i].at("history").size()}, {"moves", moves}, {"revision", leg.at("revision")},
+            {"turn", leg.at("turn")}, {"clocks_ms", leg.at("clocks_ms")},
+            {"turn_started_ms", leg.at("turn_started_ms")}, {"server_now_ms", server}}, fs::now_ms());
+    }
+}
 
 int main(int argc, char** argv) try {
     if (argc != 3) return 1;
@@ -112,7 +137,7 @@ int main(int argc, char** argv) try {
     std::ostringstream output, errors;
     fs::SessionLog session(argv[2], "offline-test-token", output, errors);
     bool logged_finish = false;
-    int ponders = 0, stops = 0;
+    int ponders = 0, stops = 0, deltas = 0, acknowledgements = 0;
     std::atomic_bool start_empties_ok = true;
     fs::Controller controller(2, 10, true,
         [&](const fs::Leg& leg, bool ponder, int id, bool* searching, fs::Millis budget, fs::Millis stop) {
@@ -126,23 +151,25 @@ int main(int argc, char** argv) try {
             if (event == "match_finished") logged_finish = true;
             if (event == "ponder_started") ++ponders;
             if (event == "ponder_stopping") ++stops;
+            if (event == "leg_state" && fields.value("source", std::string()) == "move") ++deltas;
+            if (event == "move_acknowledged" && fields.value("remaining_source", std::string()) == "deadline") ++acknowledgements;
             session.write(event, std::move(fields), error);
         });
     auto began = fs::now_ms();
-    controller.event({{"type", "hello"}, {"api", 2}, {"bot_id", 1}, {"server_now_ms", began}}, began, began);
+    controller.event({{"type", "hello"}, {"api", 2}, {"bot_id", 1}, {"moves", true}, {"server_now_ms", began}}, began, began);
     auto initial = server.payload(); initial["type"] = "state"; initial["view"] = "agent";
     controller.event(initial, fs::now_ms());
-    int revision = initial["matches"][0]["state"]["revision"].get<int>();
+    auto previous = initial["matches"][0];
     while (!logged_finish && fs::now_ms() - began < 45000) {
         server.advance_opponents();
         auto state = server.payload();
-        auto next_revision = state["matches"][0]["state"]["revision"].get<int>();
-        if (next_revision != revision) {
-            revision = next_revision;
-            controller.event({{"type", "match"}, {"view", "agent"}, {"match", state["matches"][0]},
-                {"server_now_ms", state["server_now_ms"]}}, fs::now_ms());
+        const auto& current = state["matches"][0];
+        if (current["state"]["revision"] != previous["state"]["revision"] || current["status"] != previous["status"]) {
+            publish_changes(controller, previous, current, state["server_now_ms"].get<fs::Millis>());
+            previous = current;
         }
         controller.tick();
+        if (controller.need_resync) throw std::runtime_error("Paired replay unexpectedly requested resync");
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     bool finished = server.finished() && logged_finish;
@@ -150,9 +177,11 @@ int main(int argc, char** argv) try {
     if (!finished) throw std::runtime_error("Paired replay stalled; inspect its session log");
     if (!ponders || ponders != stops) throw std::runtime_error("Replay must start and stop real pondering");
     if (!start_empties_ok) throw std::runtime_error("Every leg must report its 52-empty start position");
+    if (!deltas || !acknowledgements) throw std::runtime_error("Replay must apply deltas and log short acknowledgements");
     server.report();
     std::cout << "Replay ponder starts/stops=" << ponders << '/' << stops << '\n';
-    std::cout << "PASS: Lv.10 paired replay completes with auto-passes, finished/null legs, move acknowledgements and session logging\n";
+    std::cout << "Replay delta updates=" << deltas << ", short acknowledgements=" << acknowledgements << '\n';
+    std::cout << "PASS: Lv.10 paired move-stream replay completes with auto-passes, finished/null legs and short acknowledgements\n";
 } catch (const std::exception& error) {
     std::cerr << "FAIL: " << error.what() << '\n';
     return 1;

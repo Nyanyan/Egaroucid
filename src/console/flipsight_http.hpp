@@ -56,7 +56,7 @@ struct Endpoint {
     }
 };
 
-inline const char* stream_path() { return "/flipsight_api/bot-stream?state=1"; }
+inline const char* stream_path() { return "/flipsight_api/bot-stream?state=1&moves=1"; }
 
 struct HttpResponse {
     int status = 0;
@@ -327,9 +327,7 @@ public:
             const std::atomic_bool* reconnect = nullptr) {
         StreamWatchdog watchdog(stop, reconnect);
         EventLines lines([&](const Json& event) { watchdog.received(); consume(event); });
-        // ?state=1 (state after hello, this bot's view in every match event) is the server default, but the server's
-        // API v2 check lists "stream without ?state=1" as a reason to leave a bot out of automatic matching, so send
-        // it as the official connector does.
+        // Request the initial state and incremental moves explicitly, as the official connector does.
         return perform(stream_path(), nullptr, watchdog.cancelled,
             [&](const char* data, size_t size) { lines.append(data, size); });
     }

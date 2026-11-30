@@ -74,10 +74,11 @@ void check_book_pause() {
 
 void check_move_resync() {
     std::atomic_int connections{0};
-    int bad_events = 0, recovered = 0;
+    int move_hellos = 0, bad_events = 0, recovered = 0;
     auto started = now_ms();
     auto call = [](const Json&, std::atomic_bool&) { return Reply{200, {{"ok", true}}, now_ms(), now_ms(), {}}; };
     auto logger = [&](const std::string& event, Json fields, bool error) {
+        if (event == "stream_connected" && fields.value("moves", false)) ++move_hellos;
         if (event == "move_stream_resync" && error && fields.at("reason") == "Gap in move history") ++bad_events;
         if (event == "leg_state" && fields.value("source", std::string()) == "move") ++recovered;
     };
@@ -110,7 +111,7 @@ void check_move_resync() {
     };
     int result = run_session(controller, call, stream, Json::object(), logger,
         [&] { return recovered || now_ms() - started > 7500; }, policy);
-    require(result == 0 && bad_events == 2 && recovered == 1 && connections == 3 &&
+    require(result == 0 && bad_events == 2 && recovered == 1 && connections == 3 && move_hellos == 3 &&
         third_start - second_start >= policy.move_resync_interval_ms,
         "bad deltas must log once per stream and reconnect with backoff before taking a fresh state");
 }
@@ -119,6 +120,7 @@ int main() try {
     check_book_pause();
     check_move_resync();
     std::atomic<int> environments{0}, accepts{0}, moves{0}, connections{0}, searches{0};
+    int old_hellos = 0;
     std::atomic_bool finished(false);
     Json original;
     auto call = [&](const Json& body, std::atomic_bool&) {
@@ -134,7 +136,7 @@ int main() try {
     auto stream = [&](std::atomic_bool& stop, const std::function<void(const Json&)>& consume, const std::atomic_bool& reconnect) {
         int connection = ++connections;
         Millis server = 100000 + connection * 100;
-        consume({{"type", "hello"}, {"api", 2}, {"bot_id", 1}, {"server_now_ms", server}});
+        consume({{"type", "hello"}, {"api", 2}, {"bot_id", 1}, {"moves", false}, {"server_now_ms", server}});
         auto match = match_fixture();
         if (connection > 1) match["status"] = "running";
         consume({{"type", "state"}, {"view", "agent"}, {"ok", true}, {"bot", {{"id", 1}}},
@@ -152,7 +154,10 @@ int main() try {
         }
         return HttpResponse{200};
     };
-    auto logger = [&](const std::string& event, Json, bool) { if (event == "match_finished") finished = true; };
+    auto logger = [&](const std::string& event, Json fields, bool) {
+        if (event == "match_finished") finished = true;
+        if (event == "stream_connected" && fields.value("moves", true) == false) ++old_hellos;
+    };
     Controller controller(2, -1, false, [&](const Leg& leg, bool, int, bool*, Millis, Millis) {
         ++searches;
         for (int i = 0; i < 64; ++i) if (leg.legal & (1ULL << i)) return MoveResult{i, 2, 10};
@@ -161,7 +166,8 @@ int main() try {
     auto began = now_ms();
     int result = run_session(controller, call, stream, {{"engine_threads", 2}}, logger,
         [&] { return finished || now_ms() - began > 8000; });
-    require(result == 0 && finished && environments == 1 && accepts == 1 && moves == 2 && connections == 2 && searches == 1,
+    require(result == 0 && finished && environments == 1 && accepts == 1 && moves == 2 && connections == 2 &&
+        searches == 1 && old_hellos == 2,
         "v2 must report environment once, accept stream challenges, reconnect and replay only after fresh state");
     Controller admission(2, -1, false, {}, call, [](int, int) {});
     auto pending = match_fixture(), other = pending; other["id"] = 124;
@@ -252,8 +258,8 @@ int main() try {
         require(backoff.next(5000, 0.0) == 450000, "a short connection must keep the doubled wait");
         backoff.connection_ended(600000);
         require(backoff.next(700000, 0.0) == 30000, "a connection held for 10 minutes must reset the replaced count");
-        require(std::string(stream_path()) == "/flipsight_api/bot-stream?state=1",
-            "the stream must ask for ?state=1 like the official connector");
+        require(std::string(stream_path()) == "/flipsight_api/bot-stream?state=1&moves=1",
+            "the stream must request the initial state and move events");
         require(closing_reason("server_shutdown") == "server_shutdown" && closing_reason(Json()) == "?" &&
             closing_reason("re placed\n") == "replaced", "closing reasons must be short plain text");
 

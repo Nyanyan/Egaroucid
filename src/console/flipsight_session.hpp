@@ -223,7 +223,10 @@ inline int run_session(Controller& controller, const Call& call, const Stream& s
                 if (awaiting_hello && type != "hello") continue;
                 try {
                     controller.event(update.event, update.received, update.started, completed);
-                    if (type == "hello") { awaiting_hello = false; log("stream_connected", {{"api", 2}}, false); }
+                    if (type == "hello") {
+                        awaiting_hello = false;
+                        log("stream_connected", {{"api", 2}, {"moves", update.event.value("moves", Json()) == true}}, false);
+                    }
                 } catch (const Json::exception& error) {
                     log("invalid_server_state", {{"source", "stream"}, {"json_error_id", error.id}}, true);
                     controller.need_resync = true;
