@@ -73,6 +73,31 @@ cmakeコマンドで、```-DBUILD_GUI=ON```オプションをつけてビルド�
     * ```engine```
     * ```console```
 
+#### NNUE のビルド設定
+
+x86-64 の AVX2 または AVX-512 版で `-DEGAROUCID_NNUE` を指定すると、既定の16パターン構成では最大幅が512になります。
+主変化探索（PV）の葉では、パターン評価値と探索窓の下限 `alpha` の差が1石以内のときに幅512・隠れ層の幅32の評価ファイル `nnue_large.egnn` を使います。
+差が1石より大きいPVの葉では共有のNNUEを使います。ヌルウィンドウ探索（NWS）では従来どおりの評価を使います。
+
+`nnue_large.egnn` はパターン評価ファイルと同じフォルダ（既定では実行ファイルの隣の `resources/`）に置きます。
+環境変数 `EGAROUCID_NNUE_LARGE_FILE` で別のファイルを指定できます。
+大型評価ファイルを使わない場合は `-DEGAROUCID_NNUE_NO_LARGE` を指定してビルドします。この場合、最大幅の既定値は256です。
+
+次のフラグを一つでも指定すると、PVの1石以内という既定の条件は追加されません。
+
+| フラグ | 大型評価ファイルを使う葉 |
+| --- | --- |
+| `EGAROUCID_NNUE_LEAF_LARGE=N` | PVとNWSの両方で、パターン評価値と `alpha` の差がN石以内 |
+| `EGAROUCID_NNUE_LARGE_PV` | 対象となるPVの葉すべて |
+| `EGAROUCID_NNUE_LARGE_PV_NEAR=N` | PVで、パターン評価値と `alpha` の差がN石以内 |
+| `EGAROUCID_NNUE_LARGE_NWS=N` | NWSで、パターン評価値と `alpha` の差がN石以内 |
+
+`EGAROUCID_NNUE_LARGE_PV` と `EGAROUCID_NNUE_LARGE_PV_NEAR` の一方を選び、`EGAROUCID_NNUE_LARGE_NWS` と組み合わせられます。`EGAROUCID_NNUE_LEAF_LARGE` と `EGAROUCID_NNUE_NO_LARGE` は、いずれも他の大型評価フラグと併用できません。
+`EGAROUCID_NNUE_MAX_WIDTH` を指定した場合は、その幅が優先されます。最大幅を明示的に256にし、大型評価のフラグを省略すると、共有のNNUEを使います。
+12パターン構成の `EGAROUCID_NNUE_PATTERNS12` では、共有の評価行を使う16パターン構成向けの既定値は適用されません。
+`HAS_NO_AVX2`、ARM、32ビットx86の構成は、このNNUE評価に対応していません。
+MSVC の `cl.exe` では、このNNUE実装が使う `__builtin_bswap64` などの組み込み関数を解決できません。
+
 ### Egaroucid for Web
 
 Wasmとして使います。
