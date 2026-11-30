@@ -239,6 +239,21 @@ inline void print_build_info(std::ostream &os) {
     os << "build commit " << BUILD_INFO_COMMIT << std::endl;
     os << "build compiled " << __DATE__ << " " << __TIME__ << " compiler " << build_info_compiler() << std::endl;
 
+#if USE_PATTERN_EVAL_AUTO
+    const auto &dispatch = pattern_eval_cpu::dispatch;
+    os << "build pattern evaluation auto (" << dispatch.status << ", ";
+    if (dispatch.efficient_count) {
+        os << dispatch.efficient_count << " E-core logical CPUs use packed64";
+    } else {
+        os << "gather";
+    }
+    os << ')' << std::endl;
+#elif USE_PATTERN_EVAL_PACKED64
+    os << "build pattern evaluation packed64" << std::endl;
+#elif USE_PATTERN_EVAL_GATHER
+    os << "build pattern evaluation gather" << std::endl;
+#endif
+
     os << "build flags";
     BUILD_INFO_PRINT_MACRO(os, INCLUDE_GGS);
     BUILD_INFO_PRINT_MACRO(os, IS_GGS_TOURNAMENT);
