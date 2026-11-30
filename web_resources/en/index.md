@@ -234,6 +234,7 @@ Below is a list of Egaroucid-related links provided by third parties. The author
 
 These are works developed by third parties using Egaroucid or Egaroucid's training data, etc.
 
+- [OTHELLO KING](https://apps.apple.com/us/app/othello-king/id6804113010). This Othello app from Taiwan lets you play against AI opponents and analyze games. For opening positions, the app uses evaluation scores precomputed with Egaroucid.
 - Reversi Ultimate: AI & Friends ([Google Play](https://play.google.com/store/apps/details?id=com.tools1224.reversi&hl=en) · [App Store](https://apps.apple.com/us/app/reversi-ultimate-ai-friends/id6837666962)). Play Reversi against AI or other players on your phone. The app's developers appear to have used Egaroucid's [training data](./technology/train-data/) to build their own AI.
 - [edax-fm-reversi](https://github.com/Yoka0014/edax-fm-reversi): This Othello AI incorporates Factorization Machines into Edax's evaluation function and is very robust. The evaluation function is trained using Egaroucid's [training data](./technology/train-data/). Related papers have also been published in Japanese:
   - 岡下, 雄市朗，首藤, 裕一：リバーシにおけるFactorization Machineを用いた新たな評価関数の提案，研究報告ゲーム情報学（GI），Vol.2026-GI-57，pp.1-8（2026）．[https://ipsj.ixsq.nii.ac.jp/records/2007474](https://ipsj.ixsq.nii.ac.jp/records/2007474)
