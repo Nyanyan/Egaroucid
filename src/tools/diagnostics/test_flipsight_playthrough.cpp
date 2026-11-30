@@ -9,6 +9,7 @@ class TestServer {
         Board board;
         int turn = 1, color;
         int revision = 0;
+        std::array<int, 2> placed{};
         fs::Millis remaining = 60000, started = fs::now_ms();
         bool finished = false;
         fs::Json history = fs::Json::array();
@@ -22,7 +23,13 @@ class TestServer {
             {"participant", automatic ? fs::Json() : fs::Json(game.turn == game.color ? 0 : 1)}, {"auto", automatic}});
         if (!automatic) ++game.revision;
         if (policy == 64) { game.board.pass(); ++passes; }
-        else { Flip flip; calc_flip(&flip, &game.board, policy); game.board.move_board(&flip); ++moves; }
+        else {
+            Flip flip;
+            calc_flip(&flip, &game.board, policy);
+            game.board.move_board(&flip);
+            ++game.placed[game.turn - 1];
+            ++moves;
+        }
         game.turn = 3 - game.turn;
         game.started = fs::now_ms();
     }
@@ -54,10 +61,12 @@ class TestServer {
                 if (white & bit) board[i] = 2;
             }
             std::array<fs::Millis, 2> clocks{60000, 60000}; clocks[game.color - 1] = game.remaining;
+            fs::Json discs = {std::popcount(black), std::popcount(white)};
             legs.push_back({{"board", board}, {"revision", game.revision},
                 {"turn", game.finished ? fs::Json() : fs::Json(game.turn)}, {"status", game.finished ? "finished" : "active"},
                 {"history", game.history}, {"clocks_ms", game.finished ? fs::Json() : fs::Json(clocks)},
-                {"turn_started_ms", game.started}, {"result_discs", {std::popcount(black), std::popcount(white)}}});
+                {"turn_started_ms", game.started}, {"discs", discs}, {"placed", {{"1", game.placed[0]}, {"2", game.placed[1]}}}});
+            if (game.finished) legs.back()["result_discs"] = std::move(discs);
         }
         return {{"id", 123}, {"bot_a", 1}, {"bot_b", 2}, {"status", all_finished ? "finished" : "running"},
             {"state", {{"status", all_finished ? "finished" : "active"}, {"version", 1}, {"revision", moves + passes}, {"legs", legs}, {"game_mode", "std"}}}};

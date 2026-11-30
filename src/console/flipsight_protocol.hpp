@@ -200,10 +200,13 @@ inline std::optional<Json> apply_move_event(const Json& source, int leg_index, c
     const auto& clocks = event.at("clocks_ms");
     const auto& started = event.at("turn_started_ms");
     constexpr Millis clock_limit = std::numeric_limits<Millis>::max() / 2;
-    if (!clocks.is_array() || clocks.size() != 2 || clock_ms(clocks[0]) < 0 || clock_ms(clocks[0]) > clock_limit ||
-            clock_ms(clocks[1]) < 0 || clock_ms(clocks[1]) > clock_limit ||
+    if (!clocks.is_array() || clocks.size() != 2 ||
             (!started.is_null() && (integer(started) < 0 || integer(started) > clock_limit)))
         throw std::runtime_error("Invalid move event clocks");
+    for (const auto& value : clocks) {
+        const auto ms = clock_ms(value);
+        if (ms < -clock_limit || ms > clock_limit) throw std::runtime_error("Invalid move event clocks");
+    }
     size_t overlap = std::min(moves.size(), history->size() - static_cast<size_t>(index));
     for (size_t i = 0; i < overlap; ++i)
         if (move_square(moves[i]) != history->at(static_cast<size_t>(index) + i).second)
@@ -213,7 +216,9 @@ inline std::optional<Json> apply_move_event(const Json& source, int leg_index, c
     Json next = source;
     auto& next_history = next.at("history");
     int black_player = black_participant(source, leg_index);
-    int placed = 0;
+    auto placed = next.find("placed");
+    const bool track_placements = placed != next.end() && placed->is_object() &&
+        placed->value("1", Json()).is_number_integer() && placed->value("2", Json()).is_number_integer();
     for (size_t i = overlap; i < moves.size(); ++i) {
         int square = move_square(moves[i]);
         if (square == -1) {
@@ -226,7 +231,16 @@ inline std::optional<Json> apply_move_event(const Json& source, int leg_index, c
             if (!flips) throw std::runtime_error("Illegal move on the known board");
             own |= flips | (1ULL << (63 - square));
             enemy &= ~flips;
-            ++placed;
+            if (track_placements) {
+                auto& count = placed->at(turn == 1 ? "1" : "2");
+                if (auto value = count.get_ptr<Json::number_unsigned_t*>()) {
+                    if (*value < std::numeric_limits<Json::number_unsigned_t>::max()) ++*value;
+                } else if (auto value = count.get<Millis>(); value < std::numeric_limits<Millis>::max()) {
+                    count = value + 1;
+                } else {
+                    count = static_cast<Json::number_unsigned_t>(value) + 1;
+                }
+            }
         }
         next_history.push_back({{"color", turn}, {"participant", turn == 1 ? black_player : 1 - black_player}, {"move", square}});
         turn = 3 - turn;
@@ -242,11 +256,6 @@ inline std::optional<Json> apply_move_event(const Json& source, int leg_index, c
         if (legal & bit) next["legal_moves"].push_back(square);
     }
     next["discs"] = {std::popcount(black), std::popcount(white)};
-    if (next.contains("placed")) {
-        auto previous = integer(next["placed"]);
-        if (previous < 0 || previous > 64 - placed) throw std::runtime_error("Invalid leg placed count");
-        next["placed"] = previous + placed;
-    }
     next["turn"] = turn;
     next["revision"] = revision;
     next["clocks_ms"] = clocks;
