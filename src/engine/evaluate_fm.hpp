@@ -56,7 +56,7 @@ std::array<uint32_t, N_PATTERN_FEATURES> eval_fm_active_lane_to_vector_offsets;
 uint32_t eval_fm_n_active_features = 0;
 uint32_t eval_fm_active_feature_vector_mask = 0;
 
-#ifndef EVAL_FM_DISABLE_DIM2_ALL_PATTERNS_FAST_PATH
+#if !defined(EVAL_FM_DISABLE_DIM2_ALL_PATTERNS_FAST_PATH) && !USE_PATTERN_EVAL_PACKED64
 #define EVAL_FM_DIM2_ALL_PATTERNS_FAST_PATH
 #endif
 

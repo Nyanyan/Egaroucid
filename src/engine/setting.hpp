@@ -12,9 +12,11 @@
     -DHAS_AVX512        : Use AVX-512
     -DHAS_NO_AVX2       : no AVX2
     -DHAS_ARM_PROCESSOR : ARM Processor
-    -DHAS_AMD_PROCESSOR : Optimization for AMD CPU
-    -DEGAROUCID_PATTERN_EVAL_GATHER   : Force the original x86 SIMD gather kernel
-    -DEGAROUCID_PATTERN_EVAL_PACKED64 : Force packed64 scalar pattern evaluation on x86 SIMD
+    -DHAS_AMD_PROCESSOR : Optimization for AMD CPU, including packed64 pattern evaluation
+    -DEGAROUCID_PATTERN_EVAL_GATHER   : Use the original gather kernel in non-AMD x86 SIMD builds
+    -DEGAROUCID_PATTERN_EVAL_PACKED64 : Use packed64 scalar pattern evaluation in x86 SIMD builds
+    By default, x86-64 SIMD selects packed64 on verified Intel efficiency cores
+    and gather on other cores. Auto falls back to gather if probing is unavailable.
     -DHAS_32_BIT_OS     : 32bit environment
     -DEGAROUCID_SCORE_SCALE=1|2|4 : search units per disc (default 1)
     -DIS_GGS_3MIN       : 3-minute GGS profile (requires IS_GGS_TOURNAMENT)
@@ -413,9 +415,9 @@ static_assert(MPC_MAX_PROBE_NESTING >= 1 && MPC_MAX_PROBE_NESTING <= 2);
     #if defined(EGAROUCID_PATTERN_EVAL_GATHER) && defined(EGAROUCID_PATTERN_EVAL_PACKED64)
         #error "Select only one pattern evaluation override"
     #endif
-    #if defined(EGAROUCID_PATTERN_EVAL_PACKED64)
+    #if USE_AMD || defined(EGAROUCID_PATTERN_EVAL_PACKED64)
         #define USE_PATTERN_EVAL_PACKED64 1
-    #elif defined(EGAROUCID_PATTERN_EVAL_GATHER) || USE_AMD || !(defined(_M_X64) || defined(__x86_64__))
+    #elif defined(EGAROUCID_PATTERN_EVAL_GATHER) || !(defined(_M_X64) || defined(__x86_64__))
         #define USE_PATTERN_EVAL_GATHER 1
     #else
         #define USE_PATTERN_EVAL_AUTO 1

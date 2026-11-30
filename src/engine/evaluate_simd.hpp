@@ -307,10 +307,6 @@ constexpr int pattern_sizes[N_PATTERNS] = {
     @brief constants used for evaluation function with SIMD
 */
 __m256i eval_lower_mask;
-#ifndef EGAROUCID_EVAL_NNUE_PATTERNS
-__m256i feature_to_coord_simd_mul[N_EVAL_VECTORS][MAX_PATTERN_CELLS - 1];
-__m256i feature_to_coord_simd_cell[N_EVAL_VECTORS][MAX_PATTERN_CELLS][2];
-#endif
 __m256i coord_to_feature_simd[HW2][N_EVAL_VECTORS];
 #ifdef EGAROUCID_LARGE_PAGES_EVAL
 __m256i (*eval_move_unflipped_16bit)[N_SIMD_EVAL_FEATURE_GROUP][N_EVAL_VECTORS] = nullptr; // N_16BIT rows in large pages, allocated by evaluate_init
@@ -736,40 +732,7 @@ inline void eval_lanes_from_board(uint64_t player, uint64_t opponent, uint16_t l
 }
 #else
 inline void pre_calculate_eval_constant() {
-    { // calc_eval_features initialization
-        int16_t f2c[16];
-        for (int i = 0; i < N_EVAL_VECTORS; ++i) {
-            for (int j = 0; j < MAX_PATTERN_CELLS - 1; ++j) {
-                for (int k = 0; k < 16; ++k) {
-                    f2c[k] = (j < feature_to_coord[i * 16 + k].n_cells - 1) ? 3 : 1;
-                }
-                feature_to_coord_simd_mul[i][j] = _mm256_set_epi16(
-                    f2c[0], f2c[1], f2c[2], f2c[3], 
-                    f2c[4], f2c[5], f2c[6], f2c[7], 
-                    f2c[8], f2c[9], f2c[10], f2c[11], 
-                    f2c[12], f2c[13], f2c[14], f2c[15]
-                );
-            }
-        }
-        int32_t f2c32[8];
-        for (int i = 0; i < N_EVAL_VECTORS; ++i) {
-            for (int j = 0; j < MAX_PATTERN_CELLS; ++j) {
-                for (int k = 0; k < 8; ++k) {
-                    f2c32[k] = feature_to_coord[i * 16 + k * 2 + 1].cells[j];
-                }
-                feature_to_coord_simd_cell[i][j][0] = _mm256_set_epi32(
-                    f2c32[0], f2c32[1], f2c32[2], f2c32[3], 
-                    f2c32[4], f2c32[5], f2c32[6], f2c32[7]
-                );
-                for (int k = 0; k < 8; ++k) {
-                    f2c32[k] = feature_to_coord[i * 16 + k * 2].cells[j];
-                }
-                feature_to_coord_simd_cell[i][j][1] = _mm256_set_epi32(
-                    f2c32[0], f2c32[1], f2c32[2], f2c32[3], 
-                    f2c32[4], f2c32[5], f2c32[6], f2c32[7]
-                );
-            }
-        }
+    {
         eval_simd_offsets_simple[0] = _mm256_set_epi16(
             (int16_t)pattern_starts[0], (int16_t)pattern_starts[0], (int16_t)pattern_starts[0], (int16_t)pattern_starts[0], 
             (int16_t)pattern_starts[1], (int16_t)pattern_starts[1], (int16_t)pattern_starts[1], (int16_t)pattern_starts[1], 
@@ -1458,19 +1421,6 @@ inline int mid_evaluate_move_ordering_end(Search *search) {
     res = round_pattern_score(res);
     return res;
 }
-
-#ifndef EGAROUCID_EVAL_NNUE_PATTERNS
-inline void calc_feature_vector(__m256i &f, const int *b_arr_int, const int i, const int n) {
-    f = _mm256_set1_epi16(0);
-    for (int j = 0; j < n; ++j) { // n: max n_cells in pattern - 1
-        f = _mm256_add_epi16(f, _mm256_i32gather_epi32(b_arr_int, feature_to_coord_simd_cell[i][j][0], 4));
-        f = _mm256_add_epi16(f, _mm256_slli_epi32(_mm256_i32gather_epi32(b_arr_int, feature_to_coord_simd_cell[i][j][1], 4), 16));
-        f = _mm256_mullo_epi16(f, feature_to_coord_simd_mul[i][j]);
-    }
-    f = _mm256_add_epi16(f, _mm256_i32gather_epi32(b_arr_int, feature_to_coord_simd_cell[i][n][0], 4));
-    f = _mm256_add_epi16(f, _mm256_slli_epi32(_mm256_i32gather_epi32(b_arr_int, feature_to_coord_simd_cell[i][n][1], 4), 16));
-}
-#endif
 
 /*
     @brief calculate features for pattern evaluation
