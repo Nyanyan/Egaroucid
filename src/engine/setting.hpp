@@ -117,24 +117,6 @@ static_assert(EGAROUCID_MO_NNUE_CLOSE_DELTA >= 0);
 #error "PV_ALL requires unrestricted R1 ordering at PV nodes"
 #endif
 
-// PV leaves can use the large network always or within a distance of alpha.
-// NWS leaves have an independent threshold; LEAF_LARGE applies to both.
-#if defined(EGAROUCID_NNUE_LARGE_PV_NEAR)
-static_assert(EGAROUCID_NNUE_LARGE_PV_NEAR >= 0);
-#ifdef EGAROUCID_NNUE_LARGE_PV
-#error "Choose either unconditional or near-alpha large NNUE at PV leaves"
-#endif
-#endif
-#if defined(EGAROUCID_NNUE_LEAF_LARGE) || defined(EGAROUCID_NNUE_LARGE_PV) || defined(EGAROUCID_NNUE_LARGE_PV_NEAR) || defined(EGAROUCID_NNUE_LARGE_NWS)
-#define EGAROUCID_NNUE_HAS_LARGE
-#endif
-#if defined(EGAROUCID_NNUE_LEAF_LARGE) && (defined(EGAROUCID_NNUE_LARGE_PV) || defined(EGAROUCID_NNUE_LARGE_PV_NEAR) || defined(EGAROUCID_NNUE_LARGE_NWS))
-#error "Choose either the symmetric leaf policy or separate PV/NWS policies"
-#endif
-#ifdef EGAROUCID_NNUE_LARGE_NWS
-static_assert(EGAROUCID_NNUE_LARGE_NWS >= 0);
-#endif
-
 // MPC and null-window leaves keep the historical shared threshold by default.
 #if !defined(EGAROUCID_NNUE_LAZY_MPC) && defined(EGAROUCID_NNUE_LAZY)
 #define EGAROUCID_NNUE_LAZY_MPC EGAROUCID_NNUE_LAZY
@@ -411,6 +393,39 @@ static_assert(MPC_MAX_PROBE_NESTING >= 1 && MPC_MAX_PROBE_NESTING <= 2);
 
 // use parallel clog search
 #define USE_PARALLEL_CLOG_SEARCH true
+
+// The large network shares the production 16-pattern evaluation rows on x86-64 SIMD.
+#if defined(EGAROUCID_NNUE) && !defined(EGAROUCID_NNUE_NO_LARGE) && defined(EGAROUCID_NNUE_REUSE16) && \
+    USE_SIMD_EVALUATION && !USE_ARM && !defined(USE_NNUE_EVALUATION) && (defined(_M_X64) || defined(__x86_64__))
+    #ifndef EGAROUCID_NNUE_MAX_WIDTH
+        #define EGAROUCID_NNUE_MAX_WIDTH 512
+    #endif
+    #if EGAROUCID_NNUE_MAX_WIDTH == 512 && !defined(EGAROUCID_NNUE_LEAF_LARGE) && \
+        !defined(EGAROUCID_NNUE_LARGE_PV) && !defined(EGAROUCID_NNUE_LARGE_PV_NEAR) && !defined(EGAROUCID_NNUE_LARGE_NWS)
+        #define EGAROUCID_NNUE_LARGE_PV_NEAR 1
+    #endif
+#endif
+
+// PV leaves can use the large network always or within a distance of alpha.
+// NWS leaves have an independent threshold; LEAF_LARGE applies to both.
+#if defined(EGAROUCID_NNUE_LEAF_LARGE) || defined(EGAROUCID_NNUE_LARGE_PV) || defined(EGAROUCID_NNUE_LARGE_PV_NEAR) || defined(EGAROUCID_NNUE_LARGE_NWS)
+    #ifdef EGAROUCID_NNUE_NO_LARGE
+        #error "EGAROUCID_NNUE_NO_LARGE cannot be combined with a large NNUE leaf policy"
+    #endif
+    #define EGAROUCID_NNUE_HAS_LARGE
+#endif
+#if defined(EGAROUCID_NNUE_LARGE_PV_NEAR)
+static_assert(EGAROUCID_NNUE_LARGE_PV_NEAR >= 0);
+#ifdef EGAROUCID_NNUE_LARGE_PV
+#error "Choose either unconditional or near-alpha large NNUE at PV leaves"
+#endif
+#endif
+#if defined(EGAROUCID_NNUE_LEAF_LARGE) && (defined(EGAROUCID_NNUE_LARGE_PV) || defined(EGAROUCID_NNUE_LARGE_PV_NEAR) || defined(EGAROUCID_NNUE_LARGE_NWS))
+#error "Choose either the symmetric leaf policy or separate PV/NWS policies"
+#endif
+#ifdef EGAROUCID_NNUE_LARGE_NWS
+static_assert(EGAROUCID_NNUE_LARGE_NWS >= 0);
+#endif
 
 #if USE_SIMD_EVALUATION && !USE_ARM && !defined(USE_NNUE_EVALUATION)
     #if defined(EGAROUCID_PATTERN_EVAL_GATHER) && defined(EGAROUCID_PATTERN_EVAL_PACKED64)
