@@ -100,6 +100,9 @@ bin/resources/engine
 # resource files not used by the current builds (experiments, old weights)
 bin/resources/unused/
 
+# Keep the large NNUE weights local.
+bin/resources/nnue_large.egnn
+
 # img
 img/demo
 
