@@ -9,16 +9,17 @@ import numpy as np
 
 from disc_loss_label_layout import arrange_labels
 from history_blend_data import BANDS, LEVELS
+from history_blend_display import MODEL_LABELS, SERIES_LABELS
 from plot_disc_loss_agreement import mean_draws
 from simultaneous_bands import draw_tube
 
 
 LINEAR_THRESHOLD = .01
-COLORS = {"A": ("#D62728", "-", "o", "L21–通常h5"),
-          "B": ("#D98700", "--", "s", "通常h5–L1"),
-          "C": ("#C43F72", "-.", "D", "通常h5–石損h5"),
-          "D": ("#6545A4", "--", "v", "L1–石損h5"),
-          "E": ("#249972", ":", "^", "Egaroucid")}
+COLORS = {"A": ("#D62728", "-", "o"),
+          "B": ("#D98700", "--", "s"),
+          "C": ("#C43F72", "-.", "D"),
+          "D": ("#6545A4", "--", "v"),
+          "E": ("#249972", ":", "^")}
 LABELS = {"wthor_100k": "WTHOR テスト全体", "wthor_val_100k": "WTHOR 検証全体",
           "wthor_loss_ge_2": "WTHOR テスト（2石損以上）"}
 LABELS.update({"quest_" + b: f"オセロクエスト [{b.split('-')[0]}, {b.split('-')[1]})" for b in BANDS})
@@ -70,10 +71,11 @@ def render(output, result, *, smoke=False, only=None):
     names = result["player_order"]
     alphas = result["alphas"]
     additions = result.get("series_additions", {})
-    series = {key: [p0, *[f"{key}{alpha:.1f}" for alpha in alphas[1:-1]], *additions.get(key, ()), p1]
+    series = {key: [p0, *sorted([*[f"{key}{alpha:.1f}" for alpha in alphas[1:-1]], *additions.get(key, ())],
+                               key=lambda name: float(name[1:])), p1]
               for key, (p0, p1) in result["series"].items()}
     series["E"] = [f"L{level}" for level in LEVELS]
-    caps = {"L21": "L21", "L1": "L1", "normal_h5": "通常h5", "loss_h5": "石損h5"}
+    caps = {**MODEL_LABELS, **{f"L{level}": f"Lv. {level}" for level in LEVELS}}
     positions = [result["mean_loss"][n]["mean_disc_loss"] for n in names]
     datasets = [name for name in result["agreement"]
                 if (not smoke or name == "wthor_100k") and (only is None or name in only)]
@@ -107,15 +109,15 @@ def render(output, result, *, smoke=False, only=None):
             axis.grid(alpha=.25)
             labels = {}
             for key, order in series.items():
-                color, style, marker, label = COLORS[key]
+                color, style, marker = COLORS[key]
                 ix = [names.index(n) for n in order]
                 draw_tube(axis, tubes[key], color=color, alpha=.13)
                 axis.plot(point[ix, 0], point[ix, 1] * 100, color=color, linestyle=style,
-                          marker=marker, label=label, clip_on=False)
+                          marker=marker, label=SERIES_LABELS.get(key, "Egaroucid"), clip_on=False)
                 for j, name in enumerate(order):
                     if name in labels:
                         continue
-                    text = caps.get(name, f"α={name[1:]}" if key != "E" else name)
+                    text = caps.get(name, f"α={name[1:]}")
                     labels[name] = axis.annotate(text, (point[ix[j], 0], point[ix[j], 1] * 100), xytext=(9, 8),
                                                  textcoords="offset points", fontsize=10, color=color, zorder=7,
                                                  arrowprops={"arrowstyle": "-", "color": color, "lw": .65})
