@@ -686,6 +686,10 @@ inline void pre_calculate_eval_constant() {
             for (int k = 0; k < nnue_patterns[p].size; ++k) r *= 3;
             mo_rows += r;
         }
+#if USE_PATTERN_EVAL_PACKED64 && defined(__clang__)
+        // Clang can turn these indirect startup lookups into gathers.
+        #pragma clang loop vectorize(disable) interleave(disable)
+#endif
         for (int lane = 0; lane < CEIL_N_PATTERN_FEATURES; ++lane) {
             const int p = nnue_instances[eval_lane_instance[lane]].pattern;
             off_nnue[lane] = nnue_patterns[p].offset;
