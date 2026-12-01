@@ -297,7 +297,7 @@ def save_comparison(output, agreement, data, analysis, readme, markers):
     description = [
         f"完了した{sets:,}セット（{2*sets:,}局）の実験IDは `{data.experiment_id}` です。",
         f"対局記録のSHA-256は `{data.raw_results_sha256}` です。",
-        "平均石損と標準誤差は、前回のL21基準のクエスト70,000局面から集計した値です。",
+        "平均石損と標準誤差は、クエスト70,000局面でレベル21を基準に集計した値です。",
     ]
     content = "\n".join([" ".join(description), "", *table])
     atomic_write_text(output / "elo_and_mean_disc_loss.md", content + "\n")
