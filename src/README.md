@@ -82,18 +82,22 @@ Wasmとして使います。
   * ```em++```
     * バージョン3.1.20で動作確認済み
 
-* ```Egaroucid_web.cpp```をビルドする
+* ```Egaroucid_for_Web.cpp```をビルドする
 
   * コマンドは以下
 
   * ```
-    em++ Egaroucid_web.cpp -s WASM=1 -o ai.js -s "EXPORTED_FUNCTIONS=['_init_ai', '_ai_js', '_calc_value', '_stop', '_resume', '_malloc', '_free']" -O3 -s TOTAL_MEMORY=629145600 -s ALLOW_MEMORY_GROWTH=1
+    em++ Egaroucid_for_Web.cpp -s WASM=1 -o ai.js -s "EXPORTED_FUNCTIONS=['_init_ai', '_ai_js', '_calc_value', '_stop', '_resume', '_malloc', '_free']" -O3 -s TOTAL_MEMORY=67108864 -s ALLOW_MEMORY_GROWTH=1
     ```
+
+  * 初期メモリは64MiBで、不足した場合は自動的に拡張する
 
   * 以下のフォルダ内のコードをインクルードしている
     * ```web```
   
   * ```ai.js```と```ai.wasm```をJavaScriptなどから呼び出して使う
+  * Webページでは`engine.js`が`worker.js`を起動し、AIの初期化・着手・ヒント計算を画面とは別のスレッドで実行する
+  * Workerの回帰テストはリポジトリ直下で`node --test web_resources/test_web_worker.cjs`を実行する
 
 ### Egaroucid Light
 
