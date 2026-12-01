@@ -1,7 +1,7 @@
 # Egaroucid for Web
 
 <div align="center" style="line-height: 1.5;">
-    <span id="ai_info">AI Initializing...</span><span>If loading doesn't finish in 10 seconds, please reload.</span>
+    <span id="ai_info">AI Initializing...</span><span id="ai_loading_notice">If loading doesn't finish in 10 seconds, please reload.</span>
 </div>
 <div align="center">
     <table class="settings_table">
@@ -197,5 +197,5 @@
         Last Updated: 2025/02/05 Evaluation Function Update
     </div>
 </div>
-<script defer src="script.js?v=671-worker"></script>
+<script defer src="script.js?v=671-loading-notice"></script>
 

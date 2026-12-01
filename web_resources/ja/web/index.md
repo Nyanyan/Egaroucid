@@ -1,7 +1,7 @@
 # Egaroucid for Web
 
 <div align="center">
-    <span id="ai_info">AI読み込み中…</span><span>10秒経っても読み込めない場合はリロードしてください。</span>
+    <span id="ai_info">AI読み込み中…</span><span id="ai_loading_notice">10秒経っても読み込めない場合はリロードしてください。</span>
 </div>
 <div align="center">
     <table class="settings_table">
@@ -198,5 +198,5 @@
         最終更新: 2025/02/05 評価関数のアップデート
     </div>
 </div>
-<script defer src="script.js?v=671-worker"></script>
+<script defer src="script.js?v=671-loading-notice"></script>
 

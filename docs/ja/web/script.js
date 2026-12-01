@@ -354,12 +354,15 @@ function watch_engine() {
     ai_initializing = true;
     document.getElementById('start').disabled = true;
     document.getElementById('ai_info').innerText = lang_ai_loading;
+    const loadingNotice = document.getElementById('ai_loading_notice');
+    if (loadingNotice) loadingNotice.hidden = false;
     ready.then(function() {
         if (ready !== Egaroucid.ready) return;
         ai_initializing = false;
         document.getElementById('start').disabled = game_active;
         document.getElementById('reset').disabled = false;
         document.getElementById('ai_info').innerText = lang_ai_loaded;
+        if (loadingNotice) loadingNotice.hidden = true;
         load_graph();
         schedule_ai();
     }).catch(function(error) {
