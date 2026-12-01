@@ -63,7 +63,9 @@ let auto_pass = true;
 let ai_initializing = true;
 let graph_values = [];
 let ctx = document.getElementById("graph");
-let graph = new Chart(ctx, {
+let graph = null;
+let game_generation = 0;
+const graph_config = {
     type: 'line',
     data: {
     labels: [],
@@ -99,7 +101,67 @@ let graph = new Chart(ctx, {
             }]
         },
     }
-});
+};
+
+const optional_scripts = new Map();
+function load_optional_script(url) {
+    if (optional_scripts.has(url)) return optional_scripts.get(url);
+    const promise = new Promise(function(resolve, reject) {
+        const script = document.createElement('script');
+        const timer = setTimeout(function() {
+            script.remove();
+            reject(new Error('Timed out loading ' + url));
+        }, 15000);
+        script.src = url;
+        script.async = true;
+        script.onload = function() { clearTimeout(timer); resolve(); };
+        script.onerror = function() {
+            clearTimeout(timer);
+            reject(new Error('Could not load ' + url));
+        };
+        document.head.appendChild(script);
+    });
+    optional_scripts.set(url, promise);
+    return promise;
+}
+
+function load_graph() {
+    return load_optional_script('https://cdnjs.cloudflare.com/ajax/libs/Chart.js/2.7.2/Chart.bundle.min.js')
+        .then(function() { graph = new Chart(ctx, graph_config); })
+        .catch(function(error) {
+            console.warn(error);
+            const message = document.createElement('p');
+            message.textContent = 'グラフを読み込めませんでした。対局は続けられます。';
+            document.getElementById('chart_container').appendChild(message);
+        });
+}
+
+function render_graph() {
+    if (graph) graph.update();
+}
+
+function clear_result() {
+    ++game_generation;
+    document.getElementById('js-popup').classList.remove('is-show');
+    document.getElementById('game_result').hidden = true;
+    document.getElementById('game_result').removeAttribute('src');
+}
+
+function capture_result_board() {
+    const generation = game_generation;
+    load_optional_script('https://cdnjs.cloudflare.com/ajax/libs/html2canvas/0.4.1/html2canvas.min.js')
+        .then(function() {
+            if (generation !== game_generation || !game_end) return;
+            html2canvas(document.getElementById('table_board'), {
+                onrendered: function(canvas) {
+                    if (generation !== game_generation || !game_end) return;
+                    const image = document.getElementById('game_result');
+                    image.src = canvas.toDataURL();
+                    image.hidden = false;
+                }
+            });
+        }).catch(function(error) { console.warn(error); });
+}
 
 const level_range = document.getElementById('ai_level');
 const level_show = document.getElementById('ai_level_label');
@@ -122,22 +184,24 @@ const rangeOnChange_book = (e) =>{
 }
 
 function start() {
+    clear_result();
+    graph_values = [];
     for (var y = 0; y < hw; ++y){
         for (var x = 0; x < hw; ++x) {
             grid[y][x] = -1;
             bef_grid[y][x] = -1;
         }
     }
-    graph.data.labels = [];
-    graph.data.datasets[0].data = [];
+    graph_config.data.labels = [];
+    graph_config.data.datasets[0].data = [];
     grid[3][3] = 1
     grid[3][4] = 0
     grid[4][3] = 0
     grid[4][4] = 1
     player = 0;
-    graph.data.values = [];
-    graph.data.labels = [];
-    graph.update();
+    graph_config.data.values = [];
+    graph_config.data.labels = [];
+    render_graph();
     game_end = false;
     document.getElementById('start').disabled = true;
     level_range.disabled = true;
@@ -474,9 +538,9 @@ function update_record() {
 
 function update_graph(s) {
     if (show_graph){
-        graph.data.labels.push(record.length);
-        graph.data.datasets[0].data.push(s);
-        graph.update();
+        graph_config.data.labels.push(record.length);
+        graph_config.data.datasets[0].data.push(s);
+        render_graph();
     } else {
         let tmp = [record.length, s];
         graph_values.push(tmp);
@@ -486,11 +550,11 @@ function update_graph(s) {
 function end_game() {
     if (!show_graph){
         for (var i = 0; i < graph_values.length; ++i){
-            graph.data.labels.push(graph_values[i][0]);
-            graph.data.datasets[0].data.push(graph_values[i][1]);
+            graph_config.data.labels.push(graph_values[i][0]);
+            graph_config.data.datasets[0].data.push(graph_values[i][1]);
         }
     }
-    graph.update();
+    render_graph();
     let stones = [0, 0];
     for (var y = 0; y < hw; ++y) {
         for (var x = 0; x < hw; ++x) {
@@ -499,12 +563,7 @@ function end_game() {
             }
         }
     }
-    html2canvas(document.getElementById('table_board'),{
-        onrendered: function(canvas){
-            var imgData = canvas.toDataURL();
-            document.getElementById("game_result").src = imgData;
-        }
-    });
+    capture_result_board();
     var tweet_str = "";
     var hint = lang_without_hint;
     if (show_value)
@@ -522,8 +581,16 @@ function end_game() {
         tweet_str = lang_tweet_str_0_draw + lang_tweet_str_1 + level_names[level_idx] + lang_tweet_str_2 + hint + lang_tweet_str_4 + lang_tweet_str_5_draw;
     }
     var tweet_result = document.getElementById('tweet_result');
-    tweet_result.innerHTML = lang_tweet_result + '<a href="https://twitter.com/share?ref_src=twsrc%5Etfw" class="twitter-share-button" data-text="' + tweet_str + '" data-url="https://www.egaroucid.nyanyan.dev/ja/web/" data-hashtags="egaroucid" data-related="takuto_yamana" data-show-count="false">Tweet</a><script async src="https://platform.twitter.com/widgets.js" charset="utf-8"></script>';
-    twttr.widgets.load();
+    const share = document.createElement('a');
+    share.textContent = lang_tweet_result;
+    share.href = 'https://twitter.com/intent/tweet?' + new URLSearchParams({
+        text: tweet_str,
+        url: 'https://www.egaroucid.nyanyan.dev/' + document.documentElement.lang + '/web/',
+        hashtags: 'egaroucid', related: 'takuto_yamana'
+    });
+    share.target = '_blank';
+    share.rel = 'noopener noreferrer';
+    tweet_result.replaceChildren(share);
     var popup = document.getElementById('js-popup');
     if(!popup) return;
     popup.classList.add('is-show');
@@ -603,6 +670,7 @@ window.addEventListener('DOMContentLoaded', function () {
         document.getElementById('start').disabled = false;
         document.getElementById('reset').disabled = false;
         document.getElementById('ai_info').innerText = lang_ai_loaded;
+        load_graph();
     }).catch(function(error) {
         console.error(error);
         document.getElementById('ai_info').innerText = lang_ai_load_failed;
@@ -610,6 +678,8 @@ window.addEventListener('DOMContentLoaded', function () {
 });
 
 function reset(){
+    clear_result();
+    graph_values = [];
     document.getElementById('start').disabled = false;
     var show_value_elem = document.getElementById('show_value');
     show_value_elem.disabled = false;
@@ -631,16 +701,16 @@ function reset(){
             bef_grid[y][x] = -1;
         }
     }
-    graph.data.labels = [];
-    graph.data.datasets[0].data = [];
+    graph_config.data.labels = [];
+    graph_config.data.datasets[0].data = [];
     grid[3][3] = 1
     grid[3][4] = 0
     grid[4][3] = 0
     grid[4][4] = 1
     player = 0;
-    graph.data.values = [];
-    graph.data.labels = [];
-    graph.update();
+    graph_config.data.values = [];
+    graph_config.data.labels = [];
+    render_graph();
     game_end= true;
     show(-2, -2);
 }
