@@ -91,6 +91,21 @@ label {
     background-color: rgb(255, 255, 255);
     display: inline-block;
 }
+.black_stone,
+.white_stone {
+    position: relative;
+}
+.last_move_mark {
+    position: absolute;
+    left: 32%;
+    top: 32%;
+    width: 36%;
+    height: 36%;
+    /* html2canvas 0.4.1 requires a length radius for the result image. */
+    border-radius: min(min(1000px, 95vw) / 13 * 0.18, 1.08vmin);
+    background-color: #ff4d4d;
+    pointer-events: none;
+}
 .legal_stone_black {
     text-align: center;
     vertical-align: middle;

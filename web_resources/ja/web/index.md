@@ -195,8 +195,8 @@
         </table>
     </div>
     <div class="text">
-        最終更新: 2025/02/05 評価関数のアップデート
+        最終更新: 2026/12/01 読み込みの高速化・表示の微修正
     </div>
 </div>
-<script defer src="script.js?v=671-loading-notice"></script>
+<script defer src="script.js?v=671-last-move"></script>
 

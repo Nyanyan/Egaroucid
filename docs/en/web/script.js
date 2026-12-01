@@ -272,7 +272,6 @@ function show(r, c) {
         for (var x = 0; x < 8; ++x) {
             var stone_id = "stone_" + (y * hw + x);
             var cell_id = "cell_" + (y * hw + x);
-            document.getElementById(cell_id).style.backgroundColor = "#249972";
             document.getElementById(stone_id).innerHTML = "";
             if (grid[y][x] == 0) {
                 if (bef_grid[y][x] != 0) {
@@ -306,9 +305,12 @@ function show(r, c) {
             }
         }
     }
-    if (inside(r, c)) {
-        var cell_id = "cell_" + (r * hw + c);
-        document.getElementById(cell_id).style.backgroundColor = "#d14141";
+    if (record.length) {
+        const [last_y, last_x] = record[record.length - 1];
+        const marker = document.createElement('span');
+        marker.className = 'last_move_mark';
+        marker.setAttribute('aria-hidden', 'true');
+        document.getElementById('stone_' + (last_y * hw + last_x)).appendChild(marker);
     }
     var black_count = 0, white_count = 0;
     for (var y = 0; y < hw; ++y) {

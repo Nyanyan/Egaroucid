@@ -194,8 +194,8 @@
         </table>
     </div>
     <div class="text">
-        Last Updated: 2025/02/05 Evaluation Function Update
+        Last Updated: 2026/12/01 Faster loading and minor display adjustments
     </div>
 </div>
-<script defer src="script.js?v=671-loading-notice"></script>
+<script defer src="script.js?v=671-last-move"></script>
 
