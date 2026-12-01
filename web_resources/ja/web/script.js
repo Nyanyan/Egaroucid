@@ -628,6 +628,60 @@ function end_game() {
         players.item(i).disabled = false;
 }
 
+function create_board() {
+    const board = document.getElementById('table_board');
+    const surface = document.createElement('div');
+    surface.className = 'board_surface';
+    const cells = document.createElement('div');
+    cells.className = 'board_grid';
+    for (let i = 0; i < hw; ++i) {
+        const column = document.createElement('span');
+        column.className = 'board_coord board_coord_column';
+        column.textContent = 'abcdefgh'[i];
+        column.style.left = `calc(var(--board-cell-size) * ${i + 1})`;
+        board.appendChild(column);
+        const row = document.createElement('span');
+        row.className = 'board_coord board_coord_row';
+        row.textContent = i + 1;
+        row.style.top = `calc(var(--board-cell-size) * ${i + 1} + var(--board-frame-size))`;
+        board.appendChild(row);
+    }
+    for (let y = 0; y < hw; ++y) {
+        for (let x = 0; x < hw; ++x) {
+            const cell = document.createElement('div');
+            cell.className = 'cell';
+            cell.id = 'cell_' + (y * hw + x);
+            const stone = document.createElement('span');
+            stone.className = 'empty_stone';
+            stone.id = 'stone_' + (y * hw + x);
+            cell.appendChild(stone);
+            cells.appendChild(cell);
+        }
+    }
+    // Separate overlays keep grid lines centered without shrinking the cells.
+    for (let i = 1; i < hw; ++i) {
+        for (const direction of ['vertical', 'horizontal']) {
+            const line = document.createElement('span');
+            line.className = 'board_line board_line_' + direction;
+            line.setAttribute('aria-hidden', 'true');
+            line.style[direction === 'vertical' ? 'left' : 'top'] = `${i * 100 / hw}%`;
+            cells.appendChild(line);
+        }
+    }
+    for (const y of [25, 75]) {
+        for (const x of [25, 75]) {
+            const star = document.createElement('span');
+            star.className = 'board_star';
+            star.setAttribute('aria-hidden', 'true');
+            star.style.left = `${x}%`;
+            star.style.top = `${y}%`;
+            cells.appendChild(star);
+        }
+    }
+    surface.appendChild(cells);
+    board.appendChild(surface);
+}
+
 window.addEventListener('DOMContentLoaded', function () {
     for (var i = 0; i <= 15; ++i) {
         level_names.push(lang_level + i);
@@ -643,35 +697,7 @@ window.addEventListener('DOMContentLoaded', function () {
     grid[4][3] = 0
     grid[4][4] = 1
     player = 0;
-    var table = document.getElementById('table_board');
-    for (var y = -1; y < hw; ++y) {
-        var row = document.createElement('tr');
-        for (var x = -1; x < hw + 1; ++x) {
-            var cell = document.createElement('td');
-            var stone_elem = document.createElement('span');
-            if (y == -1) {
-                cell.className = "coord_cell";
-                stone_elem.className = "coord";
-                if (0 <= x && x < hw) {
-                    stone_elem.innerHTML = "abcdefgh"[x];
-                }
-            } else if (x == -1 || x == hw) {
-                cell.className = "coord_cell";
-                stone_elem.className = "coord";
-                if (x == -1) {
-                    stone_elem.innerHTML = y + 1;
-                }
-            } else {
-                cell.className = "cell";
-                cell.id = "cell_" + (y * hw + x);
-                stone_elem.className = "empty_stone";
-                stone_elem.id = "stone_" + (y * hw + x);
-            }
-            cell.appendChild(stone_elem);
-            row.appendChild(cell);
-        }
-        table.appendChild(row);
-    }
+    create_board();
     show(-2, -2);
     Egaroucid.onError = engine_failed;
     watch_engine();

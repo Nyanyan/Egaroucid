@@ -50,7 +50,7 @@
     <div class="black-background" id="js-black-bg"></div>
 </div>
 <div class="div_main">
-    <table class="table_board" align="center" id="table_board"></table>
+    <div class="table_board" id="table_board"></div>
     <table class="status" id="status" align="center">
         <tr>
             <td class="status_cell"><span class="state_blank"></span></td>
@@ -197,5 +197,5 @@
         Last Updated: 2026/12/01 Faster loading and minor display adjustments
     </div>
 </div>
-<script defer src="script.js?v=671-last-move"></script>
+<script defer src="script.js?v=671-board-design"></script>
 
