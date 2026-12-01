@@ -82,13 +82,15 @@ Wasmとして使います。
   * ```em++```
     * バージョン3.1.20で動作確認済み
 
-* ```Egaroucid_web.cpp```をビルドする
+* ```Egaroucid_for_Web.cpp```をビルドする
 
   * コマンドは以下
 
   * ```
-    em++ Egaroucid_web.cpp -s WASM=1 -o ai.js -s "EXPORTED_FUNCTIONS=['_init_ai', '_ai_js', '_calc_value', '_stop', '_resume', '_malloc', '_free']" -O3 -s TOTAL_MEMORY=629145600 -s ALLOW_MEMORY_GROWTH=1
+    em++ Egaroucid_for_Web.cpp -s WASM=1 -o ai.js -s "EXPORTED_FUNCTIONS=['_init_ai', '_ai_js', '_calc_value', '_stop', '_resume', '_malloc', '_free']" -O3 -s TOTAL_MEMORY=67108864 -s ALLOW_MEMORY_GROWTH=1
     ```
+
+  * 初期メモリは64MiBで、不足した場合は自動的に拡張する
 
   * 以下のフォルダ内のコードをインクルードしている
     * ```web```
