@@ -52,6 +52,11 @@ let ai_player = -1;
 let level_idx = 0;
 let level_names = [];
 let game_end = false;
+let game_active = false;
+let position_revision = 0;
+let ai_timer = null;
+let ai_request = null;
+let graph_load_started = false;
 let value_calculated = false;
 let record = [];
 let step = 0;
@@ -126,6 +131,8 @@ function load_optional_script(url) {
 }
 
 function load_graph() {
+    if (graph_load_started) return;
+    graph_load_started = true;
     return load_optional_script('https://cdnjs.cloudflare.com/ajax/libs/Chart.js/2.7.2/Chart.bundle.min.js')
         .then(function() { graph = new Chart(ctx, graph_config); })
         .catch(function(error) {
@@ -184,6 +191,9 @@ const rangeOnChange_book = (e) =>{
 }
 
 function start() {
+    if (ai_initializing || game_active) return;
+    cancel_ai_work();
+    game_active = true;
     clear_result();
     graph_values = [];
     for (var y = 0; y < hw; ++y){
@@ -224,21 +234,23 @@ function start() {
     for (var i = 0; i < 2; ++i) {
         players.item(i).disabled = true;
         if (players.item(i).checked) {
-            ai_player = players.item(i).value;
+            ai_player = Number(players.item(i).value);
         }
     }
     console.log("ai player", ai_player);
-    level_idx = level_range.value;
+    level_idx = Number(level_range.value);
     console.log("level", level_idx);
     n_stones = 4;
     show(-1, -1);
-    setInterval(ai_check, 250);
 }
 
 function pass(){
-    var pass_elem = document.getElementById('pass');
-    pass_elem.disabled = true;
+    const button = document.getElementById('pass');
+    if (!game_active || button.disabled) return;
+    button.disabled = true;
+    ++position_revision;
     player = 1 - player;
+    show(-1, -1);
 }
 
 function show(r, c) {
@@ -283,7 +295,7 @@ function show(r, c) {
                     } else {
                         document.getElementById(stone_id).className = "empty_stone";
                     }
-                    document.getElementById(cell_id).setAttribute('onclick', "move(" + y + ", " + x + ")");
+                    document.getElementById(cell_id).setAttribute('onclick', game_active && player !== ai_player ? "move(" + y + ", " + x + ")" : "");
                 } else {
                     document.getElementById(stone_id).className = "empty_stone";
                     document.getElementById(cell_id).setAttribute('onclick', "");
@@ -323,16 +335,88 @@ function show(r, c) {
         end_game();
     }
     value_calculated = false;
+    schedule_ai();
 }
 
-function ai_check() {
-    if (game_end){
-        clearInterval(ai_check);
-    } else if (player == ai_player) {
-        ai();
-    } else if (show_value && !value_calculated) {
-        calc_value();
-        value_calculated = true;
+function engine_failed(error) {
+    console.error(error);
+    ai_initializing = true;
+    game_active = false;
+    clearTimeout(ai_timer);
+    document.getElementById('start').disabled = true;
+    document.getElementById('reset').disabled = false;
+    document.getElementById('pass').disabled = true;
+    document.getElementById('ai_info').innerText = lang_ai_load_failed;
+}
+
+function watch_engine() {
+    const ready = Egaroucid.ready;
+    ai_initializing = true;
+    document.getElementById('start').disabled = true;
+    document.getElementById('ai_info').innerText = lang_ai_loading;
+    ready.then(function() {
+        if (ready !== Egaroucid.ready) return;
+        ai_initializing = false;
+        document.getElementById('start').disabled = game_active;
+        document.getElementById('reset').disabled = false;
+        document.getElementById('ai_info').innerText = lang_ai_loaded;
+        load_graph();
+        schedule_ai();
+    }).catch(function(error) {
+        if (ready === Egaroucid.ready) engine_failed(error);
+    });
+}
+
+function cancel_ai_work() {
+    clearTimeout(ai_timer);
+    ai_request = null;
+    ++position_revision;
+    if (Egaroucid.cancel()) watch_engine();
+}
+
+function schedule_ai() {
+    clearTimeout(ai_timer);
+    if (!game_active || game_end || ai_initializing || ai_request) return;
+    if (player !== ai_player && (!show_value || value_calculated)) return;
+    ai_timer = setTimeout(ai_check, 0);
+}
+
+async function ai_check() {
+    if (!game_active || game_end || ai_initializing || ai_request) return;
+    const is_ai = player === ai_player;
+    if (!is_ai && (!show_value || value_calculated)) return;
+    if (!check_mobility()) return;
+    const request = { generation: game_generation, revision: position_revision, player: player };
+    ai_request = request;
+    const board = grid.flat().map(value => value === 0 || value === 1 ? value : -1);
+    const level = is_ai ? level_idx : Math.max(0, Math.min(7, level_idx - 1));
+    try {
+        const result = await Egaroucid.request(is_ai ? 'move' : 'hint', board, level, player);
+        if (ai_request !== request || request.generation !== game_generation ||
+            request.revision !== position_revision || request.player !== player || !game_active) return;
+        if (is_ai) {
+            const y = Math.floor(result.move / hw), x = result.move % hw;
+            if (!inside(y, x) || grid[y][x] !== 2) throw new Error('AI returned an illegal move');
+            // Include the final AI evaluation before move() opens the result graph.
+            update_graph(result.value, record.length + 1);
+            move(y, x, true);
+        } else {
+            for (let cell = 0; cell < hw2; ++cell) {
+                const value = result.values[cell];
+                if (grid[Math.floor(cell / hw)][cell % hw] === 2 && value >= -64 && value <= 64) {
+                    document.getElementById('stone_' + cell).textContent = value;
+                }
+            }
+            value_calculated = true;
+        }
+    } catch (error) {
+        if (ai_request === request && request.generation === game_generation &&
+            request.revision === position_revision && error.name !== 'AbortError') engine_failed(error);
+    } finally {
+        if (ai_request === request) {
+            ai_request = null;
+            schedule_ai();
+        }
     }
 }
 
@@ -397,94 +481,10 @@ function check_mobility() {
     return res;
 }
 
-async function ai() {
-    let res = [
-        -1, -1, -1, -1, -1, -1, -1, -1, 
-        -1, -1, -1, -1, -1, -1, -1, -1, 
-        -1, -1, -1, -1, -1, -1, -1, -1, 
-        -1, -1, -1, -1, -1, -1, -1, -1, 
-        -1, -1, -1, -1, -1, -1, -1, -1, 
-        -1, -1, -1, -1, -1, -1, -1, -1, 
-        -1, -1, -1, -1, -1, -1, -1, -1, 
-        -1, -1, -1, -1, -1, -1, -1, -1
-    ];
-    for (var y = 0; y < hw; ++y) {
-        for (var x = 0; x < hw; ++x) {
-            if(grid[y][x] == 0)
-                res[y * hw + x] = 0;
-            else if (grid[y][x] == 1)
-                res[y * hw + x] = 1;
-            else
-                res[y * hw + x] = -1;
-        }
-    }
-    var pointer = _malloc(hw2 * 4);
-    var offset = pointer / 4;
-    HEAP32.set(res, offset);
-    var val = _ai_js(pointer, level_idx, ai_player);
-    _free(pointer);
-    console.log('val', val);
-    var y = Math.floor(val / 1000 / hw);
-    var x = Math.floor((val - y * 1000 * hw) / 1000);
-    var dif_stones = val - y * 1000 * hw - x * 1000 - 100;
-    console.log('y', y, 'x', x, 'dif_stones', dif_stones);
-    move(y, x);
-    update_graph(dif_stones);
-}
-
-function calc_value() {
-    if (!check_mobility()) {
-        return;
-    }
-    let res = new Int32Array([
-        -1, -1, -1, -1, -1, -1, -1, -1, 
-        -1, -1, -1, -1, -1, -1, -1, -1, 
-        -1, -1, -1, -1, -1, -1, -1, -1, 
-        -1, -1, -1, -1, -1, -1, -1, -1, 
-        -1, -1, -1, -1, -1, -1, -1, -1, 
-        -1, -1, -1, -1, -1, -1, -1, -1, 
-        -1, -1, -1, -1, -1, -1, -1, -1, 
-        -1, -1, -1, -1, -1, -1, -1, -1
-    ]);
-    for (var y = 0; y < hw; ++y) {
-        for (var x = 0; x < hw; ++x) {
-            if(grid[y][x] == 0)
-                res[y * hw + x] = 0;
-            else if (grid[y][x] == 1)
-                res[y * hw + x] = 1;
-            else
-                res[y * hw + x] = -1;
-        }
-    }
-    var n_byte = res.BYTES_PER_ELEMENT;
-    var pointer_value = _malloc((hw2 + 10) * n_byte);
-    var pointer = _malloc(hw2 * n_byte);
-    HEAP32.set(res, pointer / n_byte);
-    var hint_level = level_idx - 1;
-    if (hint_level < 0){
-        hint_level = 0;
-    }
-    if (hint_level > 7){
-        hint_level = 7;
-    }
-    _calc_value(pointer, pointer_value, hint_level, ai_player);
-    _free(pointer);
-    var output_array = new Int32Array(HEAP32.buffer, pointer_value, hw2 + 10);
-    _free(pointer_value);
-    //console.log(output_array);
-    for (var y = 0; y < hw; ++y) {
-        for (var x = 0; x < hw; ++x) {
-            if (grid[y][x] == 2) {
-                if (-64 <= output_array[10 + y * hw + x] && output_array[10 + y * hw + x] <= 64){
-                    var stone_id = "stone_" + (y * hw + x);
-                    document.getElementById(stone_id).innerHTML = output_array[10 + y * hw + x];
-                }
-            }
-        }
-    }
-}
-
-function move(y, x) {
+function move(y, x, from_ai = false) {
+    if (!game_active || game_end || !inside(y, x) || grid[y][x] !== 2 ||
+        (!from_ai && player === ai_player)) return;
+    ++position_revision;
     for (var yy = 0; yy < hw; ++yy) {
         for (var xx = 0; xx < hw; ++xx) {
             bef_grid[yy][xx] = grid[yy][xx];
@@ -536,18 +536,21 @@ function update_record() {
     record_html.innerHTML += new_coord;
 }
 
-function update_graph(s) {
+function update_graph(s, ply = record.length) {
     if (show_graph){
-        graph_config.data.labels.push(record.length);
+        graph_config.data.labels.push(ply);
         graph_config.data.datasets[0].data.push(s);
         render_graph();
     } else {
-        let tmp = [record.length, s];
+        let tmp = [ply, s];
         graph_values.push(tmp);
     }
 }
 
 function end_game() {
+    game_active = false;
+    clearTimeout(ai_timer);
+    document.getElementById('pass').disabled = true;
     if (!show_graph){
         for (var i = 0; i < graph_values.length; ++i){
             graph_config.data.labels.push(graph_values[i][0]);
@@ -665,22 +668,20 @@ window.addEventListener('DOMContentLoaded', function () {
         table.appendChild(row);
     }
     show(-2, -2);
-    Egaroucid.ready.then(function() {
-        ai_initializing = false;
-        document.getElementById('start').disabled = false;
-        document.getElementById('reset').disabled = false;
-        document.getElementById('ai_info').innerText = lang_ai_loaded;
-        load_graph();
-    }).catch(function(error) {
-        console.error(error);
-        document.getElementById('ai_info').innerText = lang_ai_load_failed;
-    });
+    Egaroucid.onError = engine_failed;
+    watch_engine();
 });
 
 function reset(){
+    game_active = false;
+    cancel_ai_work();
     clear_result();
+    document.getElementById('pass').disabled = true;
+    record = [];
+    document.getElementById('record').textContent = "";
+    n_stones = 4;
     graph_values = [];
-    document.getElementById('start').disabled = false;
+    document.getElementById('start').disabled = ai_initializing;
     var show_value_elem = document.getElementById('show_value');
     show_value_elem.disabled = false;
     show_value = show_value_elem.checked;

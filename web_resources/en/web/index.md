@@ -197,5 +197,5 @@
         Last Updated: 2025/02/05 Evaluation Function Update
     </div>
 </div>
-<script defer src="script.js?v=671-lazy"></script>
+<script defer src="script.js?v=671-worker"></script>
 

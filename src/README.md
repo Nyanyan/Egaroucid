@@ -96,6 +96,8 @@ Wasmとして使います。
     * ```web```
   
   * ```ai.js```と```ai.wasm```をJavaScriptなどから呼び出して使う
+  * Webページでは`engine.js`が`worker.js`を起動し、AIの初期化・着手・ヒント計算を画面とは別のスレッドで実行する
+  * Workerの回帰テストはリポジトリ直下で`node --test web_resources/test_web_worker.cjs`を実行する
 
 ### Egaroucid Light
 
