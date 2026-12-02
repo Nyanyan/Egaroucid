@@ -1,5 +1,23 @@
 # 論文用：対戦Eloと人間の着手一致率の図
 
+## WTHORの着手不一致局面の分析
+
+2026年12月2日の分析は、過去5着手つきのレベル21-通常モデルを、seed 613で抽出したWTHORテスト10万局面で比較します。29方策版の保存着手から対称性込みTop-1を再現し、この系列で一致数が最多のαを選びます。同じ標本に含まれる人間の着手頻度と、修論と同じEgaroucid 7.8.1レベル10の石損を、各出現に対応づけて集計します。
+
+前回の不一致集計を再現するため、同じ向き・手番で3回以上出現した盤面を使い、人間の最多着手は同率を含めます。人間の着手が複数の選択肢に分かれた盤面に限定した集計と、回転・鏡映も含めて同一盤面をまとめた集計も保存します。いずれも同一盤面の出現ごとに保存されたモデル着手を使います。
+
+入力は11月30日の29方策版の選択手、10月20日の旧モデルの分析と予測、元のWTHORテストと棋譜、およびレベル10の保存評価です。モデルの着手についても利用できるレベル10評価を先に照合し、未評価の盤面・着手の組だけを同じエンジン・レベルで解析します。途中結果は出力先に保存し、同じ引数で再開できます。追加探索がある場合は可視PowerShellで実行してください。処理中に空きRAMが12 GiBに近づいた場合は停止します。
+
+```powershell
+$env:OPENBLAS_NUM_THREADS = '1'
+$env:OMP_NUM_THREADS = '1'
+python -u .\analyze_wthor_mismatches.py --workers 12
+python .\plot_wthor_mismatches.py --font (kpsewhich ipaexg.ttf)
+python -m unittest -v test_wthor_mismatches
+```
+
+結果はワークスペースの `experiment_bat/20261202_wthor_mismatch_analysis/` に保存します。定義と出典は `report.md`、集計値は `results.json` とCSV、局面別の照合結果は `sample_analysis.npz`、図はPDFとPNGを参照してください。人間の石損と着手一致だけを集計する場合は、`--aggregate-only` と別の `--output` を指定します。
+
 ## 着手一致率と平均石損
 
 2026年11月27日の実験は、`experiment_bat/20261127_wthor_history_5_blend_disc_loss/` に保存しています。通常モデルと石損モデルには、`experiment_bat/20261127_wthor_policy_history_5_full/models/{normal,mistakes}/selected_model.h5` を使いました。現在局面と過去5着手の盤面を、予測する局面の手番側を基準に12チャネルにします。履歴は元の棋譜から復元し、パスでは履歴を進めず、不足する盤面はゼロで埋めます。
