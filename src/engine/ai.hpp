@@ -9,6 +9,18 @@
 */
 
 #pragma once
+#if IS_GGS_TOURNAMENT && IS_GGS_3MIN && defined(EGAROUCID_GGS3_KEEP_OLD_MPC_STEP) && EGAROUCID_GGS3_KEEP_OLD_MPC_STEP
+    static_assert(EGAROUCID_GGS3_KEEP_OLD_MPC_STEP == 1, "Keep-old MPC step must be 0 or 1");
+    #ifndef EGAROUCID_GGS3_KEEP_OLD_MIN_N_EMPTY
+        #define EGAROUCID_GGS3_KEEP_OLD_MIN_N_EMPTY 43
+    #endif
+    #ifndef EGAROUCID_GGS3_KEEP_OLD_MAX_N_EMPTY
+        #define EGAROUCID_GGS3_KEEP_OLD_MAX_N_EMPTY 50
+    #endif
+    static_assert(EGAROUCID_GGS3_KEEP_OLD_MIN_N_EMPTY >= 0 &&
+        EGAROUCID_GGS3_KEEP_OLD_MAX_N_EMPTY <= 60 &&
+        EGAROUCID_GGS3_KEEP_OLD_MIN_N_EMPTY <= EGAROUCID_GGS3_KEEP_OLD_MAX_N_EMPTY);
+#endif
 #include <cmath>
 #include <iostream>
 #include <future>
@@ -1179,6 +1191,10 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
     int aspiration_predicted = SCORE_UNDEFINED; // raw value of the previous completed main iteration
     int aspiration_researches = 0;
     bool policy_changed_before = true;
+#if IS_GGS_TOURNAMENT && IS_GGS_3MIN && defined(EGAROUCID_GGS3_KEEP_OLD_MPC_STEP) && EGAROUCID_GGS3_KEEP_OLD_MPC_STEP
+    int ggs3_mid93_depth = 0;
+    int ggs3_mid93_policy = MOVE_UNDEFINED;
+#endif
 #if EGAROUCID_TL_KEEP_MID_UNTIL_88
     Search_result first_endgame_mid_fallback;
     bool first_endgame_mid_pending = false;
@@ -1780,8 +1796,28 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
                         previous_result.depth,
                         main_depth
                     );
+#if IS_GGS_3MIN && defined(EGAROUCID_GGS3_KEEP_OLD_MPC_STEP) && EGAROUCID_GGS3_KEEP_OLD_MPC_STEP
+                // Only the 74 -> 88 step is added. Higher prior selectivity
+                // is already covered by the existing timeout rule.
+                const bool ggs3_keep_old =
+                    !can_keep_previous_on_verify_timeout &&
+                    !main_is_end_search && !previous_result.is_end_search &&
+                    max_depth >= EGAROUCID_GGS3_KEEP_OLD_MIN_N_EMPTY &&
+                    max_depth <= EGAROUCID_GGS3_KEEP_OLD_MAX_N_EMPTY &&
+                    previous_result.depth == main_depth &&
+                    previous_result.probability == SELECTIVITY_PERCENTAGE[MPC_74_LEVEL] &&
+                    main_mpc_level == MPC_88_LEVEL &&
+                    !policy_change_new_complete &&
+                    id_result.first <= previous_result.value &&
+                    ggs3_mid93_depth == main_depth - 1 &&
+                    ggs3_mid93_policy == previous_result.policy;
+#endif
                 if (
+#if IS_GGS_3MIN && defined(EGAROUCID_GGS3_KEEP_OLD_MPC_STEP) && EGAROUCID_GGS3_KEEP_OLD_MPC_STEP
+                    (can_keep_previous_on_verify_timeout || ggs3_keep_old) &&
+#else
                     can_keep_previous_on_verify_timeout &&
+#endif
                     is_valid_policy(previous_result.policy) &&
                     (use_legal & (1ULL << previous_result.policy)) &&
                     previous_result.value != SCORE_UNDEFINED &&
@@ -1828,6 +1864,17 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
                               << (keep_previous_on_verify_timeout ? "keep-old" : (use_main_end_fallback ? "use-main-end-strength" : "use-main"))
                               << std::endl;
                 }
+#if IS_GGS_3MIN && defined(EGAROUCID_GGS3_KEEP_OLD_MPC_STEP) && EGAROUCID_GGS3_KEEP_OLD_MPC_STEP
+                if (show_log && ggs3_keep_old && keep_previous_on_verify_timeout) {
+                    std::cerr << "ggs3-keep-old n_empties " << max_depth
+                              << " depth " << main_depth << " mpc 74->88"
+                              << " old=" << idx_to_coord(previous_result.policy)
+                              << " prior=" << previous_result.value
+                              << " new=" << idx_to_coord(policy_change_new_policy)
+                              << " main=" << id_result.first
+                              << " previous93_depth=" << ggs3_mid93_depth << std::endl;
+                }
+#endif
 #else
                 break;
 #endif
@@ -1846,6 +1893,13 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
                 result->is_end_search = main_is_end_search;
                 result->probability = SELECTIVITY_PERCENTAGE[main_mpc_level];
             }
+#if IS_GGS_TOURNAMENT && IS_GGS_3MIN && defined(EGAROUCID_GGS3_KEEP_OLD_MPC_STEP) && EGAROUCID_GGS3_KEEP_OLD_MPC_STEP
+            if (!main_is_end_search && main_mpc_level == MPC_93_LEVEL &&
+                !keep_previous_on_verify_timeout) {
+                ggs3_mid93_depth = main_depth;
+                ggs3_mid93_policy = result->policy;
+            }
+#endif
             if (global_searching && *searching && id_result.first != SCORE_UNDEFINED) {
                 report_search_progress(result->depth, result->probability, result->value);
             }
