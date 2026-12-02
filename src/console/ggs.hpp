@@ -23,6 +23,22 @@
 
 #define GGS_URL "skatgame.net"
 #define GGS_PORT 5000
+// Optional endpoint overrides; an unset variable preserves the upstream default.
+inline const char *ggs_target_host() {
+    const char *value = std::getenv("EGAROUCID_GGS_HOST");
+    return value && *value ? value : GGS_URL;
+}
+inline int ggs_target_port() {
+    const char *value = std::getenv("EGAROUCID_GGS_PORT");
+    if (!value || !*value) return GGS_PORT;
+    char *end = nullptr;
+    const long port = std::strtol(value, &end, 10);
+    if (*end || port < 1 || port > 65535) {
+        std::cerr << "[FATAL] Invalid EGAROUCID_GGS_PORT" << std::endl;
+        std::exit(1);
+    }
+    return static_cast<int>(port);
+}
 #define GGS_READY "READY"
 #define GGS_REPLY_HEADER "GGS RECV> "
 #define GGS_SEND_HEADER "GGS SEND> "
@@ -1051,8 +1067,8 @@ int ggs_connect(WSADATA &wsaData, struct sockaddr_in &server, SOCKET &sock, Opti
         return 1;
     }
 
-    const char* hostname = GGS_URL;
-    const std::string port = std::to_string(GGS_PORT);
+    const char* hostname = ggs_target_host();
+    const std::string port = std::to_string(ggs_target_port());
     ggs_print_debug("resolving " + std::string(hostname) + ":" + port, options);
     struct addrinfo hints;
     struct addrinfo *result = nullptr;
@@ -2479,7 +2495,7 @@ void ggs_client(Options *options) {
     ggs_socket_closing.store(false);
     
     // connect to GGS server
-    ggs_print_info("GGS client start user " + options->ggs_username + " host " + std::string(GGS_URL) + ":" + std::to_string(GGS_PORT), options);
+    ggs_print_info("GGS client start user " + options->ggs_username + " host " + std::string(ggs_target_host()) + ":" + std::to_string(ggs_target_port()), options);
 #if IS_GGS_TOURNAMENT
     transposition_table_auto_reset_importance = false;
     ggs_print_info("disabled TT auto importance reset for GGS tournament", options);
