@@ -227,7 +227,6 @@ def create_thesis_figure(data, key):
 
     fig, (full, zoom) = plt.subplots(2, 1, figsize=np.array(SIZE_CM) / 2.54, dpi=DPI)
     fig.subplots_adjust(left=.112, right=.968, top=.867, bottom=.075, hspace=.24)
-    fig.text(.112, .979, dataset["label"], va="top", fontsize=9.5)
     add_figure_legend(fig, curves)
     full.set_gid("full")
     zoom.set_gid("zoom")
