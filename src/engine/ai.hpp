@@ -33,6 +33,12 @@ constexpr int PONDER_ENDSEARCH_PRESEARCH_OFFSET_TIMELIMIT = 4;
 // Root endgame selectivity limits for the 3-minute GGS profile only.
 constexpr uint_fast8_t ai_endgame_max_mpc_level(int n_empties) {
 #if IS_GGS_3MIN
+#if defined(EGAROUCID_GGS3_MPC_CAP_SHIFT) && EGAROUCID_GGS3_MPC_CAP_SHIFT
+    static_assert(EGAROUCID_GGS3_MPC_CAP_SHIFT == 1, "MPC cap shift must be 0 or 1");
+    if (n_empties >= 41 && n_empties <= 42) return MPC_999_LEVEL;
+    if (n_empties >= 43 && n_empties <= 44) return MPC_99_LEVEL;
+    if (n_empties >= 45 && n_empties <= 46) return MPC_98_LEVEL;
+#endif
     if (n_empties <= 35) return MPC_100_LEVEL;
     if (n_empties <= 40) return MPC_999_LEVEL;
     if (n_empties <= 42) return MPC_99_LEVEL;
@@ -4159,7 +4165,14 @@ Search_result ai_time_limit(Board board, bool use_book, int book_acc_level, bool
     const uint64_t allocated_time_limit = time_limit;
     const Time_management_ggs_plan ggs_plan = time_management_ggs_make_plan(HW2 - board.n_discs(), remaining_time_msec, initial_n_empties);
     // Whole-move bound (probe and boosts included) protecting later phases.
+#if IS_GGS_3MIN && defined(EGAROUCID_GGS3_MID_EXTRA_MSEC) && EGAROUCID_GGS3_MID_EXTRA_MSEC > 0
+    // Snapshot the caller's safe clock before any probe consumes time.
+    const uint64_t mid_extra_msec = time_management_ggs3_mid_extra_msec(HW2 - board.n_discs(), remaining_time_msec);
+    const uint64_t base_move_cap = time_management_ggs_plan_move_cap(ggs_plan, allocated_time_limit);
+    const uint64_t ggs_plan_move_cap = base_move_cap > 0ULL ? base_move_cap + mid_extra_msec : 0ULL;
+#else
     const uint64_t ggs_plan_move_cap = time_management_ggs_plan_move_cap(ggs_plan, allocated_time_limit);
+#endif
     AI_TL_Iteration_Diagnostics iteration_diagnostics;
     if (
         AI_TL_GGS_MATCH_REVALIDATION_ENABLED &&
@@ -4363,6 +4376,12 @@ Search_result ai_time_limit(Board board, bool use_book, int book_acc_level, bool
         } else {
             remaining_time_msec = 1ULL;
         }
+    }
+#endif
+#if IS_GGS_3MIN && defined(EGAROUCID_GGS3_MID_EXTRA_MSEC) && EGAROUCID_GGS3_MID_EXTRA_MSEC > 0
+    if (mid_extra_msec > 0ULL) {
+        // Add once after probes; their elapsed time still counts in the move cap.
+        time_limit = time_management_ggs3_mid_main_limit(time_limit, mid_extra_msec, ggs_plan_move_cap, tim() - strt);
     }
 #endif
     if (show_log) {

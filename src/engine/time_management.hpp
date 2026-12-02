@@ -23,6 +23,37 @@ static_assert(EGAROUCID_GGS_SHIFT_44_41_TIME == 0 || EGAROUCID_GGS_SHIFT_44_41_T
 constexpr int TIME_MANAGEMENT_INITIAL_N_EMPTIES = 50; // 64 - 14 (s8r14)
 
 #if IS_GGS_TOURNAMENT
+#if IS_GGS_3MIN && defined(EGAROUCID_GGS3_MID_EXTRA_MSEC) && EGAROUCID_GGS3_MID_EXTRA_MSEC > 0
+    #ifndef EGAROUCID_GGS3_MID_MIN_N_EMPTY
+        #define EGAROUCID_GGS3_MID_MIN_N_EMPTY 43
+    #endif
+    #ifndef EGAROUCID_GGS3_MID_MAX_N_EMPTY
+        #define EGAROUCID_GGS3_MID_MAX_N_EMPTY 50
+    #endif
+    #ifndef EGAROUCID_GGS3_MID_MIN_REMAINING_MSEC
+        #define EGAROUCID_GGS3_MID_MIN_REMAINING_MSEC 100000
+    #endif
+    static_assert(EGAROUCID_GGS3_MID_MIN_N_EMPTY >= 0 &&
+        EGAROUCID_GGS3_MID_MAX_N_EMPTY <= 60 &&
+        EGAROUCID_GGS3_MID_MIN_N_EMPTY <= EGAROUCID_GGS3_MID_MAX_N_EMPTY);
+    static_assert(EGAROUCID_GGS3_MID_MIN_REMAINING_MSEC >= 0);
+
+    // The GGS caller has already subtracted its communication safety margin.
+    inline uint64_t time_management_ggs3_mid_extra_msec(int n_empties, uint64_t safe_remaining_msec) {
+        return n_empties >= EGAROUCID_GGS3_MID_MIN_N_EMPTY &&
+            n_empties <= EGAROUCID_GGS3_MID_MAX_N_EMPTY &&
+            safe_remaining_msec >= EGAROUCID_GGS3_MID_MIN_REMAINING_MSEC ?
+                EGAROUCID_GGS3_MID_EXTRA_MSEC : 0ULL;
+    }
+
+    inline uint64_t time_management_ggs3_mid_main_limit(uint64_t main_limit, uint64_t extra_msec,
+            uint64_t move_cap, uint64_t elapsed_msec) {
+        const uint64_t extended = main_limit + extra_msec;
+        if (move_cap == 0ULL) return extended;
+        const uint64_t remaining_cap = move_cap > elapsed_msec ? move_cap - elapsed_msec : 1ULL;
+        return std::min(extended, remaining_cap);
+    }
+#endif
     #define TIME_MANAGEMENT_REMAINING_TIME_OFFSET 180 // ms / move
     #define TIME_MANAGEMENT_REMAINING_TIME_OFFSET_BASE 2200 // ms
     #ifndef TIME_MANAGEMENT_GGS_FIRST_MOVE_COE
@@ -269,6 +300,10 @@ inline Time_management_ggs_phase time_management_ggs_phase(int n_empties) {
 
 // initial_n_empties: empty squares of the game's start position (50 for GGS s8r14; FlipSight legs pass theirs).
 inline double time_management_ggs_plan_weight(int n_empties, int initial_n_empties = TIME_MANAGEMENT_INITIAL_N_EMPTIES) {
+#if IS_GGS_3MIN && defined(EGAROUCID_GGS3_W35)
+    static_assert(EGAROUCID_GGS3_W35 > 0, "35-empty weight must be positive");
+    if (n_empties == 35) return EGAROUCID_GGS3_W35;
+#endif
 #if EGAROUCID_GGS_SHIFT_44_41_TIME
     if (n_empties >= 41 && n_empties <= 44) {
         return TIME_MANAGEMENT_GGS_PLAN_44_TO_41_WEIGHT;
