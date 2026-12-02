@@ -248,10 +248,10 @@ def tube_polygons(lower, upper):
     return [convex_hull(np.concatenate((a, b))) for a, b in zip(corners[:-1], corners[1:])]
 
 
-def draw_tube(axis, bounds, *, color, alpha=.15, gid=None):
+def draw_tube(axis, bounds, *, color, alpha=.15, gid=None, y_scale=100):
     lower, upper = np.asarray(bounds["lower"]).copy(), np.asarray(bounds["upper"]).copy()
-    lower[:, 1] *= 100
-    upper[:, 1] *= 100
+    lower[:, 1] *= y_scale
+    upper[:, 1] *= y_scale
     polygons = tube_polygons(lower, upper)
     # One compound path, all subpaths CCW: the nonzero winding fill forms a
     # union and composites alpha once even where adjacent segments overlap.
