@@ -990,7 +990,11 @@ void ybwc_search_young_brothers(Search *search, int *alpha, int *beta, int *v, i
 #if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES)
     if (pv_parent) pv_parent->parallel(pv_trace);
 #endif
+#if IS_GGS_TOURNAMENT && IS_GGS_3MIN && defined(EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP) && EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP == 1
+    if (!cutoff_found && research_idxes.size() && *alpha < *beta && search_cancellation_load(searching)) {
+#else
     if (!cutoff_found && research_idxes.size() && *alpha < *beta && *searching) {
+#endif
         for (const int &research_idx: research_idxes) {
 #if defined(EGAROUCID_PV_STATS) || defined(EGAROUCID_PV_FEATURES)
             if (pv_parent) pv_parent->before();
@@ -1006,7 +1010,11 @@ void ybwc_search_young_brothers(Search *search, int *alpha, int *beta, int *v, i
 #endif
             move_list[research_idx].flip.flip = 0;
             ++n_searched;
+#if IS_GGS_TOURNAMENT && IS_GGS_3MIN && defined(EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP) && EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP == 1
+            if (search_cancellation_load(searching)) {
+#else
             if (*searching) {
+#endif
                 if (*v < g) {
                     *v = g;
                     *best_move = move_list[research_idx].flip.pos;
@@ -1019,7 +1027,11 @@ void ybwc_search_young_brothers(Search *search, int *alpha, int *beta, int *v, i
                 }
             }
         }
+#if IS_GGS_TOURNAMENT && IS_GGS_3MIN && defined(EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP) && EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP == 1
+        if (*alpha < *beta && search_cancellation_load(searching)) {
+#else
         if (*alpha < *beta && *searching) {
+#endif
             ybwc_search_young_brothers(search, alpha, beta, v, best_move, n_moves_seen - n_searched, hash_code, depth, is_end_search, move_list, node_type, need_best_move, searching PV_STATS_PARENT_FORWARD);
         }
     }

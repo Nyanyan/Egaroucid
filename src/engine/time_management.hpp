@@ -35,6 +35,9 @@
         EGAROUCID_GGS3_LOW_CLOCK_MIN_N_EMPTY <= EGAROUCID_GGS3_LOW_CLOCK_MAX_N_EMPTY);
 
     struct Time_management_ggs3_low_clock {
+        using Clock = std::chrono::steady_clock;
+        using Time_point = Clock::time_point;
+        Time_point steady_deadline{};
         bool active = false;
         uint64_t deadline_msec = 0ULL;
         uint64_t cap_msec = 0ULL;
@@ -48,7 +51,7 @@
         Time_management_ggs3_low_clock() = default;
 
         Time_management_ggs3_low_clock(int n_empties, uint64_t initial_remaining_msec,
-                uint64_t old_move_cap_msec, uint64_t start_msec) {
+                uint64_t old_move_cap_msec, uint64_t start_msec, Time_point steady_start = Clock::now()) {
             active = applies(n_empties, initial_remaining_msec);
             if (active) {
                 // Integer arithmetic implements floor(percent * R0 / 100).
@@ -59,7 +62,15 @@
                 cap_msec = old_move_cap_msec > 0ULL ?
                     std::min(old_move_cap_msec, percentage_cap) : percentage_cap;
                 deadline_msec = start_msec + cap_msec;
+                steady_deadline = steady_start + std::chrono::milliseconds(cap_msec);
             }
+        }
+
+        // Capture the phase deadline before launching its task. The whole-move
+        // deadline stays fixed even if the controlling thread is descheduled.
+        Time_point wait_deadline(uint64_t phase_msec, Time_point phase_start = Clock::now()) const {
+            const Time_point phase_deadline = phase_start + std::chrono::milliseconds(phase_msec);
+            return active ? std::min(phase_deadline, steady_deadline) : phase_deadline;
         }
 
         uint64_t limit(uint64_t requested_msec, uint64_t now_msec) const {

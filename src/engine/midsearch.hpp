@@ -734,13 +734,21 @@ std::pair<int, int> first_nega_scout_legal(Search *search, int alpha, int beta, 
                         alpha = v;
                     }
                 }
+#if IS_GGS_TOURNAMENT && IS_GGS_3MIN && defined(EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP) && EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP == 1
+                if (alpha < beta && search_cancellation_load(searching)) {
+#else
                 if (alpha < beta && *searching) {
+#endif
                     ybwc_search_young_brothers(search, &alpha, &beta, &v, &best_move, canput - 1, hash_code, depth, is_end_search, move_list, canput, SEARCH_NODE_PV, true, searching PV_STATS_PARENT_ARG);
                 }
             }
         } else{
 #endif
+#if IS_GGS_TOURNAMENT && IS_GGS_3MIN && defined(EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP) && EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP == 1
+            for (int move_idx = 0; move_idx < canput && search_cancellation_load(searching); ++move_idx) {
+#else
             for (int move_idx = 0; move_idx < canput && *searching; ++move_idx) {
+#endif
                 swap_next_best_move(move_list, move_idx, canput);
                 PV_STATS_BEFORE();
                 search->move(&move_list[move_idx].flip);
@@ -783,7 +791,11 @@ std::pair<int, int> first_nega_scout_legal(Search *search, int alpha, int beta, 
 #if !USE_DIM0_ONLY_EVALUATION
         !search->use_dim0_mpc_eval &&
 #endif
+#if IS_GGS_TOURNAMENT && IS_GGS_3MIN && defined(EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP) && EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP == 1
+        search_cancellation_load(searching) && global_searching && is_all_legal
+#else
         *searching && global_searching && is_all_legal
+#endif
     ) {
         transposition_table.reg(search, hash_code, depth, first_alpha, beta, v, best_move, search->n_nodes - tt_first_n_nodes);
     }

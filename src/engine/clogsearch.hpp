@@ -31,6 +31,20 @@ constexpr int CLOG_NOT_FOUND = -127 * SEARCH_SCORE_SCALE;
 
 constexpr int CLOG_SEARCH_MAX_DEPTH = 5;
 
+#if IS_GGS_TOURNAMENT && IS_GGS_3MIN && defined(EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP) && EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP == 1
+// Each split adds its parent's flag; all tasks share the caller and deadline.
+struct Clog_cancellation_context {
+    Search_cancellation_context flags;
+    const std::chrono::steady_clock::time_point *deadline;
+};
+
+inline bool clog_is_searching(bool *searching, const Clog_cancellation_context *context) {
+    return global_searching && search_cancellation_load(searching) &&
+        (context == nullptr || (is_searching(context->flags) &&
+            (context->deadline == nullptr || std::chrono::steady_clock::now() < *context->deadline)));
+}
+#endif
+
 #if USE_PARALLEL_CLOG_SEARCH
 // Do parallel clog search until depth CLOG_SEARCH_SPLIT_DEPTH
 constexpr int CLOG_SEARCH_SPLIT_DEPTH = 2;
@@ -46,7 +60,11 @@ struct Parallel_clog_task {
     int val;
 };
 
+#if IS_GGS_TOURNAMENT && IS_GGS_3MIN && defined(EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP) && EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP == 1
+int clog_search(Search *search, int depth, bool *searching, const Clog_cancellation_context *context = nullptr);
+#else
 int clog_search(Search *search, int depth, bool *searching);
+#endif
 
 /*
     @brief Wrapper for parallel clog search
@@ -57,10 +75,18 @@ int clog_search(Search *search, int depth, bool *searching);
     @param depth                remaining depth
     @return search result in Parallel_clog_task structure
 */
+#if IS_GGS_TOURNAMENT && IS_GGS_3MIN && defined(EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP) && EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP == 1
+Parallel_clog_task clog_do_task(uint64_t player, uint64_t opponent, int depth, bool *searching, const Clog_cancellation_context *context) {
+#else
 Parallel_clog_task clog_do_task(uint64_t player, uint64_t opponent, int depth, bool *searching) {
+#endif
     Search search(player, opponent, MPC_100_LEVEL, true, false);
     Parallel_clog_task task;
+#if IS_GGS_TOURNAMENT && IS_GGS_3MIN && defined(EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP) && EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP == 1
+    task.val = clog_search(&search, depth, searching, context);
+#else
     task.val = clog_search(&search, depth, searching);
+#endif
     task.n_nodes = search.n_nodes;
     return task;
 }
@@ -76,12 +102,20 @@ Parallel_clog_task clog_do_task(uint64_t player, uint64_t opponent, int depth, b
     @param parallel_tasks       if task splitted, push the task in this vector
     @return task splitted?
 */
+#if IS_GGS_TOURNAMENT && IS_GGS_3MIN && defined(EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP) && EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP == 1
+inline bool clog_split(const Search *search, const int canput, const int pv_idx, int depth, bool *searching, std::vector<std::future<Parallel_clog_task>> &parallel_tasks, const Clog_cancellation_context *context) {
+#else
 inline bool clog_split(const Search *search, const int canput, const int pv_idx, int depth, bool *searching, std::vector<std::future<Parallel_clog_task>> &parallel_tasks) {
+#endif
     if (thread_pool.get_n_idle() &&
         pv_idx < canput - 1 && 
         depth >= CLOG_SEARCH_SPLIT_DEPTH) {
             bool pushed;
+#if IS_GGS_TOURNAMENT && IS_GGS_3MIN && defined(EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP) && EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP == 1
+            parallel_tasks.emplace_back(thread_pool.push(&pushed, std::bind(&clog_do_task, search->board.player, search->board.opponent, depth, searching, context)));
+#else
             parallel_tasks.emplace_back(thread_pool.push(&pushed, std::bind(&clog_do_task, search->board.player, search->board.opponent, depth, searching)));
+#endif
             if (!pushed) {
                 parallel_tasks.pop_back();
             }
@@ -98,8 +132,16 @@ inline bool clog_split(const Search *search, const int canput, const int pv_idx,
     @param depth                remaining depth
     @return best score
 */
+#if IS_GGS_TOURNAMENT && IS_GGS_3MIN && defined(EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP) && EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP == 1
+int clog_search(Search *search, int depth, bool *searching, const Clog_cancellation_context *context) {
+#else
 int clog_search(Search *search, int depth, bool *searching) {
+#endif
+#if IS_GGS_TOURNAMENT && IS_GGS_3MIN && defined(EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP) && EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP == 1
+    if (!clog_is_searching(searching, context)) {
+#else
     if (!global_searching) {
+#endif
         return CLOG_NOT_FOUND;
     }
     ++search->n_nodes;
@@ -116,7 +158,11 @@ int clog_search(Search *search, int depth, bool *searching) {
             if (search->board.get_legal() == 0ULL) {
                 res = search_score_from_disc(search->board.score_player());
             } else{
+#if IS_GGS_TOURNAMENT && IS_GGS_3MIN && defined(EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP) && EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP == 1
+                res = clog_search(search, depth, searching, context);
+#else
                 res = clog_search(search, depth, searching);
+#endif
             }
         search->pass();
         if (res != CLOG_NOT_FOUND) {
@@ -143,11 +189,28 @@ int clog_search(Search *search, int depth, bool *searching) {
 #if USE_PARALLEL_CLOG_SEARCH
     std::vector<std::future<Parallel_clog_task>> parallel_tasks;
     bool n_searching = true;
+#if IS_GGS_TOURNAMENT && IS_GGS_3MIN && defined(EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP) && EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP == 1
+    const Clog_cancellation_context child_context{
+        {searching, context != nullptr ? &context->flags : nullptr},
+        context != nullptr ? context->deadline : nullptr};
+#endif
+#if IS_GGS_TOURNAMENT && IS_GGS_3MIN && defined(EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP) && EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP == 1
+    for (int move_idx = 0; move_idx < canput && res < beta && clog_is_searching(searching, context); ++move_idx) {
+#else
     for (int move_idx = 0; move_idx < canput && res < beta && *searching; ++move_idx) {
+#endif
         swap_next_best_move(move_list, move_idx, canput);
         search->move(&move_list[move_idx].flip);
+#if IS_GGS_TOURNAMENT && IS_GGS_3MIN && defined(EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP) && EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP == 1
+            if (!clog_split(search, canput, move_idx, depth - 1, &n_searching, parallel_tasks, &child_context)) {
+#else
             if (!clog_split(search, canput, move_idx, depth - 1, &n_searching, parallel_tasks)) {
+#endif
+#if IS_GGS_TOURNAMENT && IS_GGS_3MIN && defined(EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP) && EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP == 1
+                g = clog_search(search, depth - 1, searching, context);
+#else
                 g = clog_search(search, depth - 1, searching);
+#endif
                 if (g != CLOG_NOT_FOUND) {
                     res = std::max(res, -g);
                 } else {
@@ -156,7 +219,11 @@ int clog_search(Search *search, int depth, bool *searching) {
             }
         search->undo(&move_list[move_idx].flip);
     }
+#if IS_GGS_TOURNAMENT && IS_GGS_3MIN && defined(EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP) && EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP == 1
+    if (res < beta && clog_is_searching(searching, context)) {
+#else
     if (res < beta && *searching) {
+#endif
         Parallel_clog_task got_task;
         for (std::future<Parallel_clog_task> &task: parallel_tasks) {
             got_task = task.get();
@@ -168,16 +235,28 @@ int clog_search(Search *search, int depth, bool *searching) {
             search->n_nodes += got_task.n_nodes;
         }
     } else {
+#if IS_GGS_TOURNAMENT && IS_GGS_3MIN && defined(EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP) && EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP == 1
+        search_cancellation_store(&n_searching, false);
+#else
         n_searching = false;
+#endif
         for (std::future<Parallel_clog_task> &task: parallel_tasks) {
             search->n_nodes += task.get().n_nodes;
         }
     }
 #else
+#if IS_GGS_TOURNAMENT && IS_GGS_3MIN && defined(EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP) && EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP == 1
+    for (int move_idx = 0; move_idx < canput && res < beta && clog_is_searching(searching, context); ++move_idx) {
+#else
     for (int move_idx = 0; move_idx < canput && res < beta && *searching && global_searching; ++move_idx) {
+#endif
         swap_next_best_move(move_list, move_idx, canput);
         search->move(&move_list[move_idx].flip);
+#if IS_GGS_TOURNAMENT && IS_GGS_3MIN && defined(EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP) && EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP == 1
+            g = clog_search(search, depth - 1, searching, context);
+#else
             g = clog_search(search, depth - 1, searching);
+#endif
         search->undo(&move_list[move_idx].flip);
         if (g != CLOG_NOT_FOUND) {
             res = std::max(res, -g);
@@ -186,7 +265,11 @@ int clog_search(Search *search, int depth, bool *searching) {
         }
     }
 #endif
+#if IS_GGS_TOURNAMENT && IS_GGS_3MIN && defined(EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP) && EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP == 1
+    if (res < beta && !clog_is_searching(searching, context)) {
+#else
     if (res < beta && (!(*searching) || !global_searching)) {
+#endif
         // The search was stopped before all moves were searched.
         // res is the best of the moves searched so far (the other moves can be better), so it must not be returned as the exact value.
         return CLOG_NOT_FOUND;
@@ -204,16 +287,32 @@ int clog_search(Search *search, int depth, bool *searching) {
     @param n_nodes              number of nodes visited
     @return vector of all moves and scores that leads early game over
 */
+#if IS_GGS_TOURNAMENT && IS_GGS_3MIN && defined(EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP) && EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP == 1
+std::vector<Clog_result> first_clog_search(Board board, uint64_t *n_nodes, int depth, uint64_t legal, bool *searching, const Clog_cancellation_context *context = nullptr) {
+#else
 std::vector<Clog_result> first_clog_search(Board board, uint64_t *n_nodes, int depth, uint64_t legal, bool *searching) {
+#endif
     Search search(&board, MPC_100_LEVEL, true, false);
     std::vector<Clog_result> res;
     Flip flip;
     int g;
+#if IS_GGS_TOURNAMENT && IS_GGS_3MIN && defined(EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP) && EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP == 1
+    for (uint_fast8_t cell = first_bit(&legal); legal && clog_is_searching(searching, context); cell = next_bit(&legal)) {
+#else
     for (uint_fast8_t cell = first_bit(&legal); legal && *searching && global_searching; cell = next_bit(&legal)) {
+#endif
         calc_flip(&flip, &search.board, cell);
         search.move(&flip);
+#if IS_GGS_TOURNAMENT && IS_GGS_3MIN && defined(EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP) && EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP == 1
+            g = clog_search(&search, depth - 1, searching, context);
+#else
             g = clog_search(&search, depth - 1, searching);
+#endif
+#if IS_GGS_TOURNAMENT && IS_GGS_3MIN && defined(EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP) && EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP == 1
+            if (g != CLOG_NOT_FOUND && clog_is_searching(searching, context)) {
+#else
             if (g != CLOG_NOT_FOUND) {
+#endif
                 Clog_result result;
                 result.pos = cell;
                 result.val = search_score_to_disc(-g);
