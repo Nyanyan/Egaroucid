@@ -11,6 +11,67 @@
 #pragma once
 #include "ai.hpp"
 
+// Whole-move budget; the caller supplies its initial clock after safety deductions.
+#if IS_GGS_TOURNAMENT && IS_GGS_3MIN && defined(EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP) && EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP
+    #define EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED 1
+    static_assert(EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP == 1, "Low-clock move cap must be 0 or 1");
+    #ifndef EGAROUCID_GGS3_LOW_CLOCK_MAX_REMAINING_MSEC
+        #define EGAROUCID_GGS3_LOW_CLOCK_MAX_REMAINING_MSEC 60000
+    #endif
+    #ifndef EGAROUCID_GGS3_LOW_CLOCK_MOVE_USE_PERCENT
+        #define EGAROUCID_GGS3_LOW_CLOCK_MOVE_USE_PERCENT 40
+    #endif
+    #ifndef EGAROUCID_GGS3_LOW_CLOCK_MIN_N_EMPTY
+        #define EGAROUCID_GGS3_LOW_CLOCK_MIN_N_EMPTY 29
+    #endif
+    #ifndef EGAROUCID_GGS3_LOW_CLOCK_MAX_N_EMPTY
+        #define EGAROUCID_GGS3_LOW_CLOCK_MAX_N_EMPTY 36
+    #endif
+    static_assert(EGAROUCID_GGS3_LOW_CLOCK_MAX_REMAINING_MSEC > 0);
+    static_assert(EGAROUCID_GGS3_LOW_CLOCK_MOVE_USE_PERCENT > 0 &&
+        EGAROUCID_GGS3_LOW_CLOCK_MOVE_USE_PERCENT <= 100);
+    static_assert(EGAROUCID_GGS3_LOW_CLOCK_MIN_N_EMPTY >= 0 &&
+        EGAROUCID_GGS3_LOW_CLOCK_MAX_N_EMPTY <= 60 &&
+        EGAROUCID_GGS3_LOW_CLOCK_MIN_N_EMPTY <= EGAROUCID_GGS3_LOW_CLOCK_MAX_N_EMPTY);
+
+    struct Time_management_ggs3_low_clock {
+        bool active = false;
+        uint64_t deadline_msec = 0ULL;
+        uint64_t cap_msec = 0ULL;
+
+        static bool applies(int n_empties, uint64_t initial_remaining_msec) {
+            return n_empties >= EGAROUCID_GGS3_LOW_CLOCK_MIN_N_EMPTY &&
+                n_empties <= EGAROUCID_GGS3_LOW_CLOCK_MAX_N_EMPTY &&
+                initial_remaining_msec < EGAROUCID_GGS3_LOW_CLOCK_MAX_REMAINING_MSEC;
+        }
+
+        Time_management_ggs3_low_clock() = default;
+
+        Time_management_ggs3_low_clock(int n_empties, uint64_t initial_remaining_msec,
+                uint64_t old_move_cap_msec, uint64_t start_msec) {
+            active = applies(n_empties, initial_remaining_msec);
+            if (active) {
+                // Integer arithmetic implements floor(percent * R0 / 100).
+                const uint64_t percentage_cap = initial_remaining_msec / 100ULL *
+                    EGAROUCID_GGS3_LOW_CLOCK_MOVE_USE_PERCENT +
+                    initial_remaining_msec % 100ULL * EGAROUCID_GGS3_LOW_CLOCK_MOVE_USE_PERCENT / 100ULL;
+                // The existing plan uses zero to mean no whole-move bound.
+                cap_msec = old_move_cap_msec > 0ULL ?
+                    std::min(old_move_cap_msec, percentage_cap) : percentage_cap;
+                deadline_msec = start_msec + cap_msec;
+            }
+        }
+
+        uint64_t limit(uint64_t requested_msec, uint64_t now_msec) const {
+            if (!active) return requested_msec;
+            const uint64_t remaining = deadline_msec > now_msec ? deadline_msec - now_msec : 0ULL;
+            return std::min(requested_msec, remaining);
+        }
+    };
+#else
+    #define EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED 0
+#endif
+
 // X1 time shift: two own moves at 44-41 gain 1500 each; the one own
 // move at 36-35 gives up 3000. Total planned weight stays the same.
 #ifndef EGAROUCID_GGS_SHIFT_44_41_TIME

@@ -247,6 +247,9 @@ struct AI_Time_Limit_Match_Context {
 };
 
 struct AI_TL_Iteration_Diagnostics {
+#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+    Time_management_ggs3_low_clock low_clock;
+#endif
     bool enable_match_revalidation;
     bool enable_pair_outcome_nws;
     int pair_value;
@@ -283,6 +286,13 @@ struct AI_TL_Iteration_Diagnostics {
 #endif
           {}
 };
+
+// Every phase receives the remaining portion of the same absolute deadline.
+#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+inline uint64_t ai_tl_ggs3_low_clock_limit(uint64_t requested_msec, const AI_TL_Iteration_Diagnostics *diagnostics) {
+    return diagnostics != nullptr ? diagnostics->low_clock.limit(requested_msec, tim()) : requested_msec;
+}
+#endif
 
 inline bool ai_search_result_has_exact_value(int n_discs, const Search_result &result) {
     return
@@ -344,7 +354,11 @@ inline AI_TL_GGS_Pair_Outcome_Proof ai_tl_ggs_pair_target_nws(
     uint64_t budget,
     bool use_multi_thread,
     thread_id_t thread_id,
+#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+    bool *searching, const Time_management_ggs3_low_clock *low_clock = nullptr
+#else
     bool *searching
+#endif
 );
 
 inline bool ai_tl_ggs_should_replace_complete_search_with_pair_outcome_nws(
@@ -539,10 +553,18 @@ struct Ponder_elem {
 };
 
 std::vector<Ponder_elem> ai_ponder(Board board, bool show_log, thread_id_t thread_id, bool *searching);
+#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+std::vector<Ponder_elem> ai_get_values(Board board, bool show_log, uint64_t time_limit, thread_id_t thread_id, const Time_management_ggs3_low_clock *low_clock = nullptr);
+#else
 std::vector<Ponder_elem> ai_get_values(Board board, bool show_log, uint64_t time_limit, thread_id_t thread_id);
+#endif
 std::pair<int, int> ponder_selfplay(Board board_start, int root_depth, uint_fast8_t root_mpc_level, bool show_log, bool use_multi_thread, bool *searching);
 std::vector<Ponder_elem> ai_align_move_levels(Board board, bool show_log, std::vector<Ponder_elem> move_list, int n_good_moves, uint64_t time_limit, thread_id_t thread_id, int aligned_min_level);
+#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+std::vector<Ponder_elem> ai_additional_selfplay(Board board, bool show_log, std::vector<Ponder_elem> move_list, int n_good_moves, double threshold, uint64_t time_limit, thread_id_t thread_id, int initial_level = 21, uint64_t *elapsed_out = nullptr, bool *early_confident_out = nullptr, const Time_management_ggs3_low_clock *low_clock = nullptr);
+#else
 std::vector<Ponder_elem> ai_additional_selfplay(Board board, bool show_log, std::vector<Ponder_elem> move_list, int n_good_moves, double threshold, uint64_t time_limit, thread_id_t thread_id, int initial_level = 21, uint64_t *elapsed_out = nullptr, bool *early_confident_out = nullptr);
+#endif
 Search_result ai_legal_window(Board board, int alpha, int beta, int level, bool use_book, int book_acc_level, bool use_multi_thread, bool show_log, uint64_t use_legal);
 Search_result selfplay_and_analyze_search_result(Board board, int level, bool show_log, thread_id_t thread_id, bool *searching);
 
@@ -1231,6 +1253,9 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
     uint64_t previous_iteration_nodes = 0;
 #endif
     while (global_searching && (*searching) && ((tim() - strt < active_time_limit) || main_depth <= 1)) {
+#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+        if (ai_tl_ggs3_low_clock_limit(TIME_LIMIT_INF, diagnostics) == 0ULL) break;
+#endif
 #if EGAROUCID_EARLY_ENDGAME_SCHEDULE
         const uint64_t prior_iteration_time = previous_iteration_time;
         const uint64_t prior_iteration_nodes = previous_iteration_nodes;
@@ -1279,6 +1304,9 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
         bool search_success = false;
         bool main_searching = true;
         uint64_t time_limit_this_search = get_this_search_time_limit(active_time_limit, tim() - strt);
+#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+        time_limit_this_search = ai_tl_ggs3_low_clock_limit(time_limit_this_search, diagnostics);
+#endif
 #if IS_GGS_TOURNAMENT
         uint64_t early_pair_probe_elapsed_this_iteration = 0ULL;
 #endif
@@ -1319,7 +1347,11 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
                     early_pair_budget,
                     use_multi_thread,
                     thread_id,
+#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+                    searching, diagnostics != nullptr ? &diagnostics->low_clock : nullptr
+#else
                     searching
+#endif
                 );
             } else {
                 win_proof.complete = true;
@@ -1361,7 +1393,11 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
                     early_pair_budget,
                     use_multi_thread,
                     thread_id,
+#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+                    searching, diagnostics != nullptr ? &diagnostics->low_clock : nullptr
+#else
                     searching
+#endif
                 );
                 result->nodes += draw_proof.nodes;
                 result->time = tim() - strt;
@@ -1416,7 +1452,11 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
                     pair_outcome_budget,
                     use_multi_thread,
                     thread_id,
+#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+                    searching, diagnostics != nullptr ? &diagnostics->low_clock : nullptr
+#else
                     searching
+#endif
                 );
             } else {
                 win_proof.complete = true;
@@ -1461,7 +1501,11 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
                 pair_outcome_budget,
                 use_multi_thread,
                 thread_id,
+#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+                searching, diagnostics != nullptr ? &diagnostics->low_clock : nullptr
+#else
                 searching
+#endif
             );
             result->nodes += draw_proof.nodes;
             result->time = tim() - strt;
@@ -1502,7 +1546,14 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
         }
 #endif
         aspiration_researches = 0;
+#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+        time_limit_this_search = ai_tl_ggs3_low_clock_limit(time_limit_this_search, diagnostics);
+        if (diagnostics != nullptr && diagnostics->low_clock.active && time_limit_this_search == 0ULL) break;
+#endif
         std::future<std::pair<int, int>> f = std::async(std::launch::async, first_nega_scout_legal_aspiration, &main_search, alpha, beta, aspiration_predicted, main_depth, main_is_end_search, clogs, use_legal, strt, &main_searching, &aspiration_researches);
+#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+        time_limit_this_search = ai_tl_ggs3_low_clock_limit(time_limit_this_search, diagnostics);
+#endif
         if (f.wait_for(std::chrono::milliseconds(time_limit_this_search)) == std::future_status::ready) {
             id_result = f.get();
             search_success = true;
@@ -1673,6 +1724,9 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
 #else
                     time_limit_verify = get_this_search_time_limit(time_limit, tim() - strt);
 #endif
+#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+                    time_limit_verify = ai_tl_ggs3_low_clock_limit(time_limit_verify, diagnostics);
+#endif
                     if (time_limit_verify == 0ULL) {
                         return false;
                     }
@@ -1695,6 +1749,9 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
                         strt,
                         &verify_searching
                     );
+#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+                    time_limit_verify = ai_tl_ggs3_low_clock_limit(time_limit_verify, diagnostics);
+#endif
                     if (verify_f.wait_for(std::chrono::milliseconds(time_limit_verify)) == std::future_status::ready) {
                         *value = verify_f.get().first;
                         if (verify_searching && global_searching && *value != SCORE_UNDEFINED) {
@@ -1939,7 +1996,14 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
                         std::cerr << "trying early break@" << SELECTIVITY_PERCENTAGE[early_break_mpc_level] << "% [" << nws_alpha << ", " << nws_alpha + 1 << "] ";
                     }
                     uint64_t time_limit_nws = get_this_search_time_limit(time_limit, tim() - strt);
+#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+                    time_limit_nws = ai_tl_ggs3_low_clock_limit(time_limit_nws, diagnostics);
+                    if (diagnostics != nullptr && diagnostics->low_clock.active && time_limit_nws == 0ULL) break;
+#endif
                     std::future<std::pair<int, int>> nws_f = std::async(std::launch::async, first_nega_scout_legal, &nws_search, nws_alpha, nws_alpha + 1, main_depth, main_is_end_search, clogs, legal_without_bestmove, strt, &nws_searching);
+#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+                    time_limit_nws = ai_tl_ggs3_low_clock_limit(time_limit_nws, diagnostics);
+#endif
                     int nws_value = SCORE_INF;
                     int nws_move = MOVE_NOMOVE;
                     bool nws_success = false;
@@ -2210,6 +2274,22 @@ inline Search_result tree_search_legal(Board board, int alpha, int beta, int dep
         if (use_time_limit) {
             clog_depth = CLOG_SEARCH_MAX_DEPTH;
         }
+#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+        if (diagnostics != nullptr && diagnostics->low_clock.active) {
+            const uint64_t clog_budget = ai_tl_ggs3_low_clock_limit(time_limit, diagnostics);
+            if (clog_budget > 0ULL && global_searching && *searching) {
+                bool clog_searching = true;
+                auto clog_future = std::async(std::launch::async, first_clog_search,
+                    board, &clog_nodes, clog_depth, use_legal, &clog_searching);
+                if (clog_future.wait_for(std::chrono::milliseconds(
+                        ai_tl_ggs3_low_clock_limit(clog_budget, diagnostics))) != std::future_status::ready) {
+                    clog_searching = false;
+                }
+                // Join before proceeding; cancellation and joining consume the same budget.
+                clogs = clog_future.get();
+            }
+        } else
+#endif
         clogs = first_clog_search(board, &clog_nodes, clog_depth, use_legal, searching);
         clog_time = tim() - strt;
         if (show_log) {
@@ -2239,6 +2319,9 @@ inline Search_result tree_search_legal(Board board, int alpha, int beta, int dep
                 time_limit_proc -= tim() - strt_selfplay;
             }
             */
+#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+            time_limit_proc = ai_tl_ggs3_low_clock_limit(time_limit_proc, diagnostics);
+#endif
             iterative_deepening_search_time_limit(board, alpha, beta, show_log, clogs, use_legal, use_multi_thread, thread_id, &res, time_limit_proc, searching, diagnostics);
         } else {
             iterative_deepening_search(board, alpha, beta, depth, mpc_level, show_log, clogs, use_legal, use_multi_thread, thread_id, &res, searching);
@@ -3826,7 +3909,11 @@ inline AI_TL_GGS_Selfplay_Resolve_Result ai_time_limit_ggs_selfplay_resolve(
     uint64_t time_limit,
     uint64_t remaining_time_msec,
     thread_id_t thread_id,
+#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+    bool show_log, const Time_management_ggs3_low_clock *low_clock = nullptr
+#else
     bool show_log
+#endif
 ) {
     AI_TL_GGS_Selfplay_Resolve_Result result;
     uint64_t selfplay_time = ai_time_limit_ggs_selfplay_resolve_time(board, time_limit, remaining_time_msec);
@@ -3876,7 +3963,11 @@ inline AI_TL_GGS_Selfplay_Resolve_Result ai_time_limit_ggs_selfplay_resolve(
         thread_id,
         AI_TL_GGS_SELFPLAY_RESOLVE_INITIAL_LEVEL,
         &result.elapsed_time,
+#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+        &result.early_confident, low_clock
+#else
         &result.early_confident
+#endif
     );
     if (selfplay_move_list.empty() || selfplay_move_list[0].count <= 0) {
         return result;
@@ -3969,8 +4060,15 @@ inline bool ai_tl_ggs_run_bounded_root_search(
     uint64_t time_limit,
     int *value,
     int *policy,
+#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+    uint64_t *nodes, const Time_management_ggs3_low_clock *low_clock = nullptr
+#else
     uint64_t *nodes
+#endif
 ) {
+#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+    if (low_clock != nullptr) time_limit = low_clock->limit(time_limit, tim());
+#endif
     if (legal == 0ULL || time_limit == 0ULL || !global_searching) {
         return false;
     }
@@ -3992,6 +4090,9 @@ inline bool ai_tl_ggs_run_bounded_root_search(
         &local_searching
     );
     bool complete = false;
+#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+    if (low_clock != nullptr) time_limit = low_clock->limit(time_limit, tim());
+#endif
     if (future.wait_for(std::chrono::milliseconds(time_limit)) == std::future_status::ready) {
         const std::pair<int, int> raw = future.get();
         if (local_searching && global_searching && is_valid_policy(raw.second) && (legal & (1ULL << raw.second))) {
@@ -4023,7 +4124,11 @@ inline AI_TL_GGS_Match_Revalidation_Pair ai_tl_ggs_match_revalidate(
     thread_id_t thread_id,
     bool *searching,
     uint64_t *nodes,
+#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+    bool show_log, const Time_management_ggs3_low_clock *low_clock = nullptr
+#else
     bool show_log
+#endif
 ) {
     AI_TL_GGS_Match_Revalidation_Pair deepest_pair;
     if (
@@ -4078,7 +4183,11 @@ inline AI_TL_GGS_Match_Revalidation_Pair ai_tl_ggs_match_revalidate(
                 alternative_budget,
                 &alternative_value,
                 &alternative_policy,
+#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+                nodes, low_clock
+#else
                 nodes
+#endif
             )) {
             break;
         }
@@ -4107,7 +4216,11 @@ inline AI_TL_GGS_Match_Revalidation_Pair ai_tl_ggs_match_revalidate(
                 remaining,
                 &current_value,
                 &current_policy,
+#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+                nodes, low_clock
+#else
                 nodes
+#endif
             )) {
             break;
         }
@@ -4140,10 +4253,17 @@ inline AI_TL_GGS_Pair_Outcome_Proof ai_tl_ggs_pair_target_nws(
     uint64_t budget,
     bool use_multi_thread,
     thread_id_t thread_id,
+#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+    bool *searching, const Time_management_ggs3_low_clock *low_clock
+#else
     bool *searching
+#endif
 ) {
     AI_TL_GGS_Pair_Outcome_Proof proof;
     proof.target = target;
+#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+    if (low_clock != nullptr) budget = low_clock->limit(budget, tim());
+#endif
     const uint64_t legal = board.get_legal();
     if (
         budget == 0ULL ||
@@ -4182,6 +4302,9 @@ inline AI_TL_GGS_Pair_Outcome_Proof ai_tl_ggs_pair_target_nws(
         start,
         &local_searching
     );
+#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+    if (low_clock != nullptr) budget = low_clock->limit(budget, tim());
+#endif
     if (future.wait_for(std::chrono::milliseconds(budget)) == std::future_status::ready) {
         const std::pair<int, int> raw = future.get();
         proof.complete =
@@ -4213,6 +4336,9 @@ inline AI_TL_GGS_Pair_Outcome_Proof ai_tl_ggs_pair_target_nws(
 #endif
 
 Search_result ai_time_limit(Board board, bool use_book, int book_acc_level, bool use_multi_thread, bool show_log, uint64_t remaining_time_msec, thread_id_t thread_id, bool *searching, const AI_Time_Limit_Match_Context *match_context = nullptr) {
+#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+    const uint64_t low_clock_start = tim();
+#endif
     const int initial_n_empties = match_context != nullptr ? match_context->initial_n_empties : TIME_MANAGEMENT_INITIAL_N_EMPTIES;
     uint64_t time_limit = calc_time_limit_ply(board, remaining_time_msec, show_log, initial_n_empties);
 #if IS_GGS_TOURNAMENT
@@ -4228,6 +4354,19 @@ Search_result ai_time_limit(Board board, bool use_book, int book_acc_level, bool
     const uint64_t ggs_plan_move_cap = time_management_ggs_plan_move_cap(ggs_plan, allocated_time_limit);
 #endif
     AI_TL_Iteration_Diagnostics iteration_diagnostics;
+#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+    iteration_diagnostics.low_clock = Time_management_ggs3_low_clock(
+        HW2 - board.n_discs(), remaining_time_msec, ggs_plan_move_cap, low_clock_start);
+    if (iteration_diagnostics.low_clock.active) {
+        time_limit = ai_tl_ggs3_low_clock_limit(time_limit, &iteration_diagnostics);
+        if (show_log) {
+            std::cerr << "ggs3-low-clock-cap n_empties=" << HW2 - board.n_discs()
+                      << " r0_ms=" << remaining_time_msec
+                      << " cap_ms=" << iteration_diagnostics.low_clock.cap_msec
+                      << " old_limit_ms=" << ggs_plan_move_cap << std::endl;
+        }
+    }
+#endif
     if (
         AI_TL_GGS_MATCH_REVALIDATION_ENABLED &&
         ai_tl_ggs_match_revalidation_gate(board, allocated_time_limit, match_context)
@@ -4369,6 +4508,9 @@ Search_result ai_time_limit(Board board, bool use_book, int book_acc_level, bool
     if (ai_time_limit_ggs_plan_skips_ambiguity_probe(ggs_plan, HW2 - board.n_discs())) {
         ambiguity_probe_time = 0ULL;
     }
+#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+    ambiguity_probe_time = ai_tl_ggs3_low_clock_limit(ambiguity_probe_time, &iteration_diagnostics);
+#endif
     if (ambiguity_probe_time > 0ULL) {
         // The existing, larger-budget ambiguity path already compares root
         // candidates.  Do not stack the low-budget match-boundary reserve on
@@ -4380,7 +4522,11 @@ Search_result ai_time_limit(Board board, bool use_book, int book_acc_level, bool
             std::cerr << "ggs ambiguity probe tl " << ambiguity_probe_time << std::endl;
         }
         uint64_t strt_ambiguity_probe = tim();
+#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+        ambiguity_move_list = ai_get_values(board, show_log, ambiguity_probe_time, thread_id, &iteration_diagnostics.low_clock);
+#else
         ambiguity_move_list = ai_get_values(board, show_log, ambiguity_probe_time, thread_id);
+#endif
         has_ambiguity_move_list = true;
         uint64_t elapsed_ambiguity_probe = tim() - strt_ambiguity_probe;
         time_limit = std::max<uint64_t>(1ULL, get_this_search_time_limit(time_limit, elapsed_ambiguity_probe));
@@ -4414,6 +4560,9 @@ Search_result ai_time_limit(Board board, bool use_book, int book_acc_level, bool
         }
     }
     if (AI_TL_GGS_SELFPLAY_RESOLVE_ENABLED && has_ambiguity_move_list && global_searching && *searching) {
+#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+        time_limit = ai_tl_ggs3_low_clock_limit(time_limit, &iteration_diagnostics);
+#endif
         uint64_t strt_selfplay_resolve = tim();
         selfplay_resolve_result = ai_time_limit_ggs_selfplay_resolve(
             board,
@@ -4421,7 +4570,11 @@ Search_result ai_time_limit(Board board, bool use_book, int book_acc_level, bool
             time_limit,
             remaining_time_msec,
             thread_id,
+#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+            show_log, &iteration_diagnostics.low_clock
+#else
             show_log
+#endif
         );
         uint64_t elapsed_selfplay_resolve = tim() - strt_selfplay_resolve;
         time_limit = std::max<uint64_t>(1ULL, get_this_search_time_limit(time_limit, elapsed_selfplay_resolve));
@@ -4437,6 +4590,9 @@ Search_result ai_time_limit(Board board, bool use_book, int book_acc_level, bool
         // Add once after probes; their elapsed time still counts in the move cap.
         time_limit = time_management_ggs3_mid_main_limit(time_limit, mid_extra_msec, ggs_plan_move_cap, tim() - strt);
     }
+#endif
+#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+    time_limit = ai_tl_ggs3_low_clock_limit(time_limit, &iteration_diagnostics);
 #endif
     if (show_log) {
         std::cerr << "ai_common main search tl " << time_limit << std::endl;
@@ -4456,13 +4612,21 @@ Search_result ai_time_limit(Board board, bool use_book, int book_acc_level, bool
         thread_id,
         searching,
 #if IS_GGS_TOURNAMENT
+#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+        (iteration_diagnostics.enable_match_revalidation || iteration_diagnostics.enable_pair_outcome_nws || iteration_diagnostics.low_clock.active) ?
+#else
         (iteration_diagnostics.enable_match_revalidation || iteration_diagnostics.enable_pair_outcome_nws) ?
+#endif
             &iteration_diagnostics : nullptr
 #else
         nullptr
 #endif
     );
 #if IS_GGS_TOURNAMENT
+#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+    iteration_diagnostics.reserved_time_msec = ai_tl_ggs3_low_clock_limit(
+        iteration_diagnostics.reserved_time_msec, &iteration_diagnostics);
+#endif
     if (
         !search_result.is_exact_lower_bound &&
         iteration_diagnostics.reserve_held &&
@@ -4478,7 +4642,11 @@ Search_result ai_time_limit(Board board, bool use_book, int book_acc_level, bool
             thread_id,
             searching,
             &revalidation_nodes,
+#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+            show_log, &iteration_diagnostics.low_clock
+#else
             show_log
+#endif
         );
         search_result.nodes += revalidation_nodes;
         // ai_common reports only the iterative-deepening portion.  The held
@@ -5425,7 +5593,11 @@ inline int ai_get_values_stage2_candidate_count(const std::vector<Ponder_elem> &
 }
 #endif
 
+#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+std::vector<Ponder_elem> ai_get_values(Board board, bool show_log, uint64_t time_limit, thread_id_t thread_id, const Time_management_ggs3_low_clock *low_clock) {
+#else
 std::vector<Ponder_elem> ai_get_values(Board board, bool show_log, uint64_t time_limit, thread_id_t thread_id) {
+#endif
     uint64_t strt = tim();
     uint64_t legal = board.get_legal();
     if (legal == 0) {
@@ -5470,7 +5642,11 @@ std::vector<Ponder_elem> ai_get_values(Board board, bool show_log, uint64_t time
                   << " candidate parallel eligible " << use_candidate_parallel
                   << " usable threads " << n_usable_threads << std::endl;
     }
+#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+    const uint64_t final_deadline = strt + (low_clock != nullptr ? low_clock->limit(time_limit, strt) : time_limit);
+#else
     const uint64_t final_deadline = strt + time_limit;
+#endif
 #if IS_GGS_TOURNAMENT
     const bool use_two_stage = canput >= 3 && time_limit >= AI_GET_VALUES_TWO_STAGE_MIN_TIME;
     const uint64_t stage1_time = use_two_stage ?
@@ -5670,8 +5846,15 @@ std::vector<Ponder_elem> ai_align_move_levels(Board board, bool show_log, std::v
     return move_list;
 }
 
+#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+std::vector<Ponder_elem> ai_additional_selfplay(Board board, bool show_log, std::vector<Ponder_elem> move_list, int n_good_moves, double threshold, uint64_t time_limit, thread_id_t thread_id, int initial_level, uint64_t *elapsed_out, bool *early_confident_out, const Time_management_ggs3_low_clock *low_clock) {
+#else
 std::vector<Ponder_elem> ai_additional_selfplay(Board board, bool show_log, std::vector<Ponder_elem> move_list, int n_good_moves, double threshold, uint64_t time_limit, thread_id_t thread_id, int initial_level, uint64_t *elapsed_out, bool *early_confident_out) {
+#endif
     uint64_t strt = tim();
+#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+    if (low_clock != nullptr) time_limit = low_clock->limit(time_limit, strt);
+#endif
     if (elapsed_out != nullptr) {
         *elapsed_out = 0ULL;
     }
@@ -5774,8 +5957,17 @@ std::vector<Ponder_elem> ai_additional_selfplay(Board board, bool show_log, std:
         if (elapsed_now < time_limit) {
             tl_selfplay = time_limit - elapsed_now;
         }
+#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+        if (low_clock != nullptr) {
+            tl_selfplay = low_clock->limit(tl_selfplay, tim());
+            if (low_clock->active && tl_selfplay == 0ULL) break;
+        }
+#endif
         bool searching = true;
         std::future<double> selfplay_future = std::async(std::launch::async, selfplay_and_analyze, n_board, level, true, thread_id, move_list[selected_idx].value, &searching);
+#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+        if (low_clock != nullptr) tl_selfplay = low_clock->limit(tl_selfplay, tim());
+#endif
         if (selfplay_future.wait_for(std::chrono::milliseconds(tl_selfplay)) == std::future_status::ready) {
             double selfplay_val = selfplay_future.get();
             if (selfplay_val != SCORE_UNDEFINED) {
