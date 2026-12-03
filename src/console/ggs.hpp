@@ -2052,13 +2052,6 @@ bool ggs_retry_rejected_move(const std::string &line, GGS_Sent_Move_Table *sent_
     return true;
 }
 
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
-inline void ggs_stop_ai_search(std::future<Search_result> &previous, bool *searching) {
-    search_cancellation_store(searching, false);
-    if (previous.valid()) (void)previous.get();
-}
-#endif
-
 void ggs_launch_ai_search(
     std::future<Search_result> ai_futures[],
     bool ai_searchings[],
@@ -2086,7 +2079,6 @@ void ggs_launch_ai_search(
     }
 #endif
 #if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
-    ggs_stop_ai_search(ai_futures[search_slot], &ai_searchings[search_slot]);
     search_cancellation_store(&ai_searchings[search_slot], true);
 #else
     ai_searchings[search_slot] = true;
@@ -2334,10 +2326,6 @@ void ggs_terminate_ponder(
     Options *options
 );
 
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
-bool ggs_has_valid_ponder_future(std::future<std::vector<Ponder_elem>> ponder_futures[][GGS_N_PONDER_PARALLEL], int synchro_id);
-#endif
-
 void ggs_start_ponder(
     std::future<std::vector<Ponder_elem>> ponder_futures[][GGS_N_PONDER_PARALLEL],
     const GGS_Board &ponder_board,
@@ -2352,7 +2340,7 @@ void ggs_start_ponder(
         synchro_id = GGS_NON_SYNCHRO_ID;
     }
 #if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
-    if (search_cancellation_load(&ponder_searchings[synchro_id]) || ggs_has_valid_ponder_future(ponder_futures, synchro_id)) {
+    if (search_cancellation_load(&ponder_searchings[synchro_id])) {
 #else
     if (ponder_searchings[synchro_id]) {
 #endif
@@ -2815,7 +2803,7 @@ void ggs_client(Options *options) {
                         sent_moves.clear();
                         for (int i = 0; i < 2; ++i) {
 #if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
-                            ggs_stop_ai_search(ai_futures[i], &ai_searchings[i]);
+                            search_cancellation_store(&ai_searchings[i], false);
 #else
                             ai_searchings[i] = false;
 #endif
@@ -2933,7 +2921,7 @@ void ggs_client(Options *options) {
                         sent_moves.clear();
                         for (int i = 0; i < 2; ++i) {
 #if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
-                            ggs_stop_ai_search(ai_futures[i], &ai_searchings[i]);
+                            search_cancellation_store(&ai_searchings[i], false);
 #else
                             ai_searchings[i] = false;
 #endif
