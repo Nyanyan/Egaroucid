@@ -44,6 +44,13 @@ constexpr int PONDER_ENDSEARCH_PRESEARCH_OFFSET_TIMELIMIT = 4;
 
 // Root endgame selectivity limits for the 3-minute GGS profile only.
 constexpr uint_fast8_t ai_endgame_max_mpc_level(int n_empties) {
+#if IS_GGS_TOURNAMENT && IS_GGS_3MIN && defined(EGAROUCID_GGS3_MPC_CAP_SHIFT_41_42) && EGAROUCID_GGS3_MPC_CAP_SHIFT_41_42
+    static_assert(EGAROUCID_GGS3_MPC_CAP_SHIFT_41_42 == 1, "41-42 MPC cap shift must be 0 or 1");
+    #if defined(EGAROUCID_GGS3_MPC_CAP_SHIFT) && EGAROUCID_GGS3_MPC_CAP_SHIFT
+        #error "Select only one GGS3 MPC cap shift"
+    #endif
+    if (n_empties >= 41 && n_empties <= 42) return MPC_999_LEVEL;
+#endif
 #if IS_GGS_3MIN
 #if defined(EGAROUCID_GGS3_MPC_CAP_SHIFT) && EGAROUCID_GGS3_MPC_CAP_SHIFT
     static_assert(EGAROUCID_GGS3_MPC_CAP_SHIFT == 1, "MPC cap shift must be 0 or 1");
