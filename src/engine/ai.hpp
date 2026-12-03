@@ -247,6 +247,9 @@ struct AI_Time_Limit_Match_Context {
 };
 
 struct AI_TL_Iteration_Diagnostics {
+#if EGAROUCID_GGS3_VERIFY_RESCUE_ENABLED
+    Time_management_ggs3_verify_rescue verify_rescue;
+#endif
 #if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
     Time_management_ggs3_low_clock low_clock;
 #endif
@@ -776,6 +779,40 @@ inline bool ai_tl_ggs_can_keep_previous_on_verify_timeout(
             previous_probability >= AI_TL_GGS_VERIFY_TIMEOUT_KEEP_MIN_PROBABILITY &&
             previous_depth + 1 >= main_depth
         );
+}
+#endif
+
+#if EGAROUCID_GGS3_VERIFY_RESCUE_ENABLED
+struct AI_TL_GGS3_Verify_Timeout_Decision {
+    bool use_main_end;
+    bool keep_old;
+    bool keep_old_mpc_step;
+};
+
+// Shared by the rescue gate and final timeout fallback so they cannot disagree.
+inline AI_TL_GGS3_Verify_Timeout_Decision ai_tl_ggs3_verify_timeout_decision(
+        uint64_t time_limit, int n_empties, int main_depth, uint_fast8_t main_mpc_level,
+        bool main_is_end_search, const Search_result &previous, int main_value, uint64_t legal,
+        bool new_complete, int new_value, bool previous_nws_complete, int previous_nws_value,
+        int mid93_depth = -1, int mid93_policy = MOVE_UNDEFINED) {
+    const bool use_main_end = ai_tl_ggs_should_use_main_on_verify_timeout(
+        main_is_end_search, previous.is_end_search, SELECTIVITY_PERCENTAGE[main_mpc_level],
+        previous.probability, new_complete, previous_nws_complete, previous_nws_value, new_value);
+    const bool can_keep = !use_main_end && ai_tl_ggs_can_keep_previous_on_verify_timeout(
+        time_limit, previous.probability, previous.depth, main_depth);
+    bool keep_old_mpc_step = false;
+#if defined(EGAROUCID_GGS3_KEEP_OLD_MPC_STEP) && EGAROUCID_GGS3_KEEP_OLD_MPC_STEP
+    keep_old_mpc_step = !can_keep && !main_is_end_search && !previous.is_end_search &&
+        n_empties >= EGAROUCID_GGS3_KEEP_OLD_MIN_N_EMPTY &&
+        n_empties <= EGAROUCID_GGS3_KEEP_OLD_MAX_N_EMPTY &&
+        previous.depth == main_depth && previous.probability == SELECTIVITY_PERCENTAGE[MPC_74_LEVEL] &&
+        main_mpc_level == MPC_88_LEVEL && !new_complete && main_value <= previous.value &&
+        mid93_depth == main_depth - 1 && mid93_policy == previous.policy;
+#endif
+    const bool keep_old = (can_keep || keep_old_mpc_step) && is_valid_policy(previous.policy) &&
+        (legal & (1ULL << previous.policy)) && previous.value != SCORE_UNDEFINED &&
+        main_value <= previous.value + AI_TL_VERIFY_TIMEOUT_KEEP_MARGIN;
+    return {use_main_end, keep_old, keep_old_mpc_step};
 }
 #endif
 
@@ -1711,6 +1748,19 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
             uint64_t policy_change_verify_budget = 0ULL;
             uint64_t policy_change_verify_elapsed = 0ULL;
 #endif
+#if EGAROUCID_GGS3_VERIFY_RESCUE_ENABLED
+            bool verify_rescue_active = false;
+            auto verify_timeout_decision = [&]() {
+                return ai_tl_ggs3_verify_timeout_decision(time_limit, max_depth, main_depth, main_mpc_level,
+                    main_is_end_search, previous_result, id_result.first, use_legal,
+                    policy_change_new_complete, policy_change_new_value,
+                    policy_change_previous_probe_complete, policy_change_previous_probe_value
+#if defined(EGAROUCID_GGS3_KEEP_OLD_MPC_STEP) && EGAROUCID_GGS3_KEEP_OLD_MPC_STEP
+                    , ggs3_mid93_depth, ggs3_mid93_policy
+#endif
+                );
+            };
+#endif
 #if IS_GGS_TOURNAMENT
             if (
                 ai_tl_ggs_should_keep_high_confidence_previous(
@@ -1770,11 +1820,25 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
                         (uint64_t)((double)active_time_limit * AI_TL_GGS_POLICY_CHANGE_VERIFY_TIME_COE)
                     )
                 );
+#if EGAROUCID_GGS3_VERIFY_RESCUE_ENABLED
+                const auto verify_steady_start = std::chrono::steady_clock::now();
+#endif
                 uint64_t verify_strt = tim();
                 policy_change_verify_budget = verify_budget;
                 uint64_t time_limit_verify = get_this_search_time_limit(verify_budget, tim() - verify_strt);
 #else
                 uint64_t time_limit_verify = get_this_search_time_limit(time_limit, tim() - strt);
+#endif
+#if EGAROUCID_GGS3_VERIFY_RESCUE_ENABLED
+                const auto normal_verify_deadline = verify_steady_start + std::chrono::milliseconds(verify_budget);
+                auto begin_verify_rescue = [&]() {
+                    if (diagnostics == nullptr || !global_searching || !*searching) return false;
+                    const auto decision = verify_timeout_decision();
+                    if (decision.keep_old || decision.use_main_end) return false;
+                    verify_rescue_active = diagnostics->verify_rescue.begin(
+                        verify_strt + verify_budget, normal_verify_deadline, tim());
+                    return verify_rescue_active;
+                };
 #endif
                 auto run_policy_verify = [&](int verify_alpha, int verify_beta, int policy, int *value) {
 #if IS_GGS_TOURNAMENT
@@ -1785,6 +1849,14 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
 #if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
                     time_limit_verify = ai_tl_ggs3_low_clock_limit(time_limit_verify, diagnostics);
 #endif
+#if EGAROUCID_GGS3_VERIFY_RESCUE_ENABLED
+                    if (verify_rescue_active || (time_limit_verify == 0ULL && begin_verify_rescue())) {
+                        time_limit_verify = diagnostics->verify_rescue.remaining(tim());
+#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+                        time_limit_verify = ai_tl_ggs3_low_clock_limit(time_limit_verify, diagnostics);
+#endif
+                    }
+#endif
                     if (time_limit_verify == 0ULL) {
                         return false;
                     }
@@ -1794,7 +1866,16 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
                     Search candidate_verify_search(&board, verify_mpc_level, use_multi_thread, false);
                     candidate_verify_search.thread_id = thread_id;
                     candidate_verify_search.tt_nonexact_bound_min_ply = 2;
+#if EGAROUCID_GGS3_VERIFY_RESCUE_ENABLED
+                    const bool rescue_eligible = diagnostics != nullptr && diagnostics->verify_rescue.eligible;
+                    auto verify_f_deadline = verify_rescue_active ? diagnostics->verify_rescue.deadline : normal_verify_deadline;
 #if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+                    if (ai_tl_ggs3_clock(diagnostics) != nullptr && ai_tl_ggs3_clock(diagnostics)->active) {
+                        const auto low_deadline = ai_tl_ggs3_clock(diagnostics)->wait_deadline(time_limit_verify);
+                        verify_f_deadline = rescue_eligible ? std::min(verify_f_deadline, low_deadline) : low_deadline;
+                    }
+#endif
+#elif EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
                     const auto verify_f_deadline = ai_tl_ggs3_clock(diagnostics) != nullptr ?
                         ai_tl_ggs3_clock(diagnostics)->wait_deadline(time_limit_verify) : std::chrono::steady_clock::time_point{};
 #endif
@@ -1814,7 +1895,26 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
 #if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
                     time_limit_verify = ai_tl_ggs3_low_clock_limit(time_limit_verify, diagnostics);
 #endif
+#if EGAROUCID_GGS3_VERIFY_RESCUE_ENABLED
+                    auto verify_status = rescue_eligible ? verify_f.wait_until(verify_f_deadline) :
 #if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+                        (ai_tl_ggs3_clock(diagnostics) != nullptr && ai_tl_ggs3_clock(diagnostics)->active ?
+                            verify_f.wait_until(verify_f_deadline) : verify_f.wait_for(std::chrono::milliseconds(time_limit_verify)));
+#else
+                        verify_f.wait_for(std::chrono::milliseconds(time_limit_verify));
+#endif
+                    if (verify_status != std::future_status::ready && !verify_rescue_active && begin_verify_rescue()) {
+                        // Continue the same live task; completed earlier comparisons stay intact.
+                        auto rescue_deadline = diagnostics->verify_rescue.deadline;
+#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+                        if (ai_tl_ggs3_clock(diagnostics) != nullptr && ai_tl_ggs3_clock(diagnostics)->active) {
+                            rescue_deadline = std::min(rescue_deadline, ai_tl_ggs3_clock(diagnostics)->steady_deadline);
+                        }
+#endif
+                        verify_status = verify_f.wait_until(rescue_deadline);
+                    }
+                    if (verify_status == std::future_status::ready) {
+#elif EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
                     if ((ai_tl_ggs3_clock(diagnostics) != nullptr && ai_tl_ggs3_clock(diagnostics)->active ? verify_f.wait_until(verify_f_deadline) : verify_f.wait_for(std::chrono::milliseconds(time_limit_verify))) == std::future_status::ready) {
 #else
                     if (verify_f.wait_for(std::chrono::milliseconds(time_limit_verify)) == std::future_status::ready) {
@@ -1902,6 +2002,10 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
             }
             if (verify_timeout) {
 #if IS_GGS_TOURNAMENT
+#if EGAROUCID_GGS3_VERIFY_RESCUE_ENABLED
+                const auto timeout_decision = verify_timeout_decision();
+                const bool use_main_end_fallback = timeout_decision.use_main_end;
+#else
                 const bool use_main_end_fallback = ai_tl_ggs_should_use_main_on_verify_timeout(
                     main_is_end_search,
                     previous_result.is_end_search,
@@ -1912,9 +2016,16 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
                     policy_change_previous_probe_value,
                     policy_change_new_value
                 );
+#endif
                 if (use_main_end_fallback && policy_change_new_complete) {
                     id_result = std::make_pair(policy_change_new_value, policy_change_new_policy);
                 }
+#if EGAROUCID_GGS3_VERIFY_RESCUE_ENABLED
+#if defined(EGAROUCID_GGS3_KEEP_OLD_MPC_STEP) && EGAROUCID_GGS3_KEEP_OLD_MPC_STEP
+                const bool ggs3_keep_old = timeout_decision.keep_old_mpc_step;
+#endif
+                if (timeout_decision.keep_old) {
+#else
                 const bool can_keep_previous_on_verify_timeout =
                     !use_main_end_fallback &&
                     ai_tl_ggs_can_keep_previous_on_verify_timeout(
@@ -1950,6 +2061,7 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
                     previous_result.value != SCORE_UNDEFINED &&
                     id_result.first <= previous_result.value + AI_TL_VERIFY_TIMEOUT_KEEP_MARGIN
                 ) {
+#endif
                     const uint64_t accumulated_nodes = result->nodes;
                     const uint64_t elapsed = tim() - strt;
                     const uint64_t nps = calc_nps(accumulated_nodes, elapsed);
@@ -2006,6 +2118,18 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
                 break;
 #endif
             }
+#if EGAROUCID_GGS3_VERIFY_RESCUE_ENABLED
+            if (show_log && verify_rescue_active) {
+                std::cerr << "ggs3-verify-rescue n_empties=" << max_depth
+                          << " r0_ms=" << diagnostics->verify_rescue.r0_msec
+                          << " extra_ms=" << diagnostics->verify_rescue.extra_msec
+                          << " result=" << (verify_timeout ? "timeout" : "completed")
+                          << " old=" << idx_to_coord(policy_change_previous_policy)
+                          << " new=" << idx_to_coord(policy_change_new_policy)
+                          << " chosen=" << idx_to_coord(keep_previous_on_verify_timeout ? previous_result.policy : id_result.second)
+                          << std::endl;
+            }
+#endif
             bool policy_changed = false;
             if (!keep_previous_on_verify_timeout) {
                 if (result->value != SCORE_UNDEFINED && !main_is_end_search) {
@@ -4466,6 +4590,10 @@ inline AI_TL_GGS_Pair_Outcome_Proof ai_tl_ggs_pair_target_nws(
 #endif
 
 Search_result ai_time_limit(Board board, bool use_book, int book_acc_level, bool use_multi_thread, bool show_log, uint64_t remaining_time_msec, thread_id_t thread_id, bool *searching, const AI_Time_Limit_Match_Context *match_context = nullptr) {
+#if EGAROUCID_GGS3_VERIFY_RESCUE_ENABLED
+    const auto verify_rescue_steady_start = std::chrono::steady_clock::now();
+    const uint64_t verify_rescue_start = tim();
+#endif
 #if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
     const auto low_clock_steady_start = std::chrono::steady_clock::now();
     const uint64_t low_clock_start = tim();
@@ -4485,6 +4613,11 @@ Search_result ai_time_limit(Board board, bool use_book, int book_acc_level, bool
     const uint64_t ggs_plan_move_cap = time_management_ggs_plan_move_cap(ggs_plan, allocated_time_limit);
 #endif
     AI_TL_Iteration_Diagnostics iteration_diagnostics;
+#if EGAROUCID_GGS3_VERIFY_RESCUE_ENABLED
+    iteration_diagnostics.verify_rescue = Time_management_ggs3_verify_rescue(
+        HW2 - board.n_discs(), remaining_time_msec, ggs_plan_move_cap,
+        verify_rescue_start, verify_rescue_steady_start);
+#endif
 #if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
     iteration_diagnostics.low_clock = Time_management_ggs3_low_clock(
         HW2 - board.n_discs(), remaining_time_msec, ggs_plan_move_cap, low_clock_start, low_clock_steady_start);
@@ -4751,7 +4884,14 @@ Search_result ai_time_limit(Board board, bool use_book, int book_acc_level, bool
         thread_id,
         searching,
 #if IS_GGS_TOURNAMENT
+#if EGAROUCID_GGS3_VERIFY_RESCUE_ENABLED
+        (iteration_diagnostics.enable_match_revalidation || iteration_diagnostics.enable_pair_outcome_nws ||
+            iteration_diagnostics.verify_rescue.eligible
 #if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+            || iteration_diagnostics.low_clock.active
+#endif
+        ) ?
+#elif EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
         (iteration_diagnostics.enable_match_revalidation || iteration_diagnostics.enable_pair_outcome_nws || iteration_diagnostics.low_clock.active) ?
 #else
         (iteration_diagnostics.enable_match_revalidation || iteration_diagnostics.enable_pair_outcome_nws) ?

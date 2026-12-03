@@ -11,6 +11,79 @@
 #pragma once
 #include "ai.hpp"
 
+// Only a timed-out policy comparison may spend this once-per-own-move budget.
+#if IS_GGS_TOURNAMENT && IS_GGS_3MIN && defined(EGAROUCID_GGS3_VERIFY_RESCUE_MSEC) && EGAROUCID_GGS3_VERIFY_RESCUE_MSEC > 0
+    #define EGAROUCID_GGS3_VERIFY_RESCUE_ENABLED 1
+    #ifndef EGAROUCID_GGS3_VERIFY_RESCUE_MIN_N_EMPTY
+        #define EGAROUCID_GGS3_VERIFY_RESCUE_MIN_N_EMPTY 43
+    #endif
+    #ifndef EGAROUCID_GGS3_VERIFY_RESCUE_MAX_N_EMPTY
+        #define EGAROUCID_GGS3_VERIFY_RESCUE_MAX_N_EMPTY 50
+    #endif
+    #ifndef EGAROUCID_GGS3_VERIFY_RESCUE_MIN_REMAINING_MSEC
+        #define EGAROUCID_GGS3_VERIFY_RESCUE_MIN_REMAINING_MSEC 100000
+    #endif
+    static_assert(EGAROUCID_GGS3_VERIFY_RESCUE_MSEC <= 3000,
+        "Verification rescue must not exceed 3000 milliseconds per move");
+    static_assert(EGAROUCID_GGS3_VERIFY_RESCUE_MIN_N_EMPTY >= 0 &&
+        EGAROUCID_GGS3_VERIFY_RESCUE_MAX_N_EMPTY <= 60 &&
+        EGAROUCID_GGS3_VERIFY_RESCUE_MIN_N_EMPTY <= EGAROUCID_GGS3_VERIFY_RESCUE_MAX_N_EMPTY);
+    static_assert(EGAROUCID_GGS3_VERIFY_RESCUE_MIN_REMAINING_MSEC >= 0);
+
+    struct Time_management_ggs3_verify_rescue {
+        using Clock = std::chrono::steady_clock;
+        using Time_point = Clock::time_point;
+        bool eligible = false;
+        bool used = false;
+        uint64_t r0_msec = 0ULL;
+        uint64_t extra_msec = 0ULL;
+        uint64_t move_deadline_msec = 0ULL;
+        uint64_t safe_deadline_msec = 0ULL;
+        uint64_t deadline_msec = 0ULL;
+        Time_point move_deadline{};
+        Time_point safe_deadline{};
+        Time_point deadline{};
+
+        static bool applies(int n_empties, uint64_t r0) {
+            return n_empties >= EGAROUCID_GGS3_VERIFY_RESCUE_MIN_N_EMPTY &&
+                n_empties <= EGAROUCID_GGS3_VERIFY_RESCUE_MAX_N_EMPTY &&
+                r0 >= EGAROUCID_GGS3_VERIFY_RESCUE_MIN_REMAINING_MSEC;
+        }
+
+        Time_management_ggs3_verify_rescue() = default;
+
+        Time_management_ggs3_verify_rescue(int n_empties, uint64_t r0,
+                uint64_t move_cap, uint64_t start, Time_point steady_start = Clock::now())
+            : eligible(applies(n_empties, r0)), r0_msec(r0) {
+            const uint64_t cap = move_cap > 0ULL ? std::min(move_cap, r0) : r0;
+            move_deadline_msec = start + cap;
+            safe_deadline_msec = start + r0;
+            move_deadline = steady_start + std::chrono::milliseconds(cap);
+            safe_deadline = steady_start + std::chrono::milliseconds(r0);
+        }
+
+        bool begin(uint64_t verify_deadline_msec, Time_point verify_deadline,
+                uint64_t now, Time_point steady_now = Clock::now()) {
+            if (!eligible || used) return false;
+            used = true;
+            // Anchor to the expired comparison deadline, never to a late wakeup.
+            deadline_msec = std::min({verify_deadline_msec + EGAROUCID_GGS3_VERIFY_RESCUE_MSEC,
+                move_deadline_msec + EGAROUCID_GGS3_VERIFY_RESCUE_MSEC, safe_deadline_msec});
+            const auto extra = std::chrono::milliseconds(EGAROUCID_GGS3_VERIFY_RESCUE_MSEC);
+            deadline = std::min({verify_deadline + extra, move_deadline + extra, safe_deadline});
+            if (deadline_msec <= now || deadline <= steady_now) return false;
+            extra_msec = deadline_msec > verify_deadline_msec ? deadline_msec - verify_deadline_msec : 0ULL;
+            return extra_msec > 0ULL;
+        }
+
+        uint64_t remaining(uint64_t now) const {
+            return deadline_msec > now ? deadline_msec - now : 0ULL;
+        }
+    };
+#else
+    #define EGAROUCID_GGS3_VERIFY_RESCUE_ENABLED 0
+#endif
+
 // Whole-move budget; the caller supplies its initial clock after safety deductions.
 #if IS_GGS_TOURNAMENT && IS_GGS_3MIN && defined(EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP) && EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP
     #define EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED 1
