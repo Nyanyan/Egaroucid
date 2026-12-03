@@ -61,6 +61,27 @@ struct Parallel_clog_task {
 };
 
 #if IS_GGS_TOURNAMENT && IS_GGS_3MIN && defined(EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP) && EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP == 1
+// Destroy this guard before the parent flags/context, even on an exception.
+class Clog_task_group {
+    std::vector<std::future<Parallel_clog_task>> &tasks;
+    bool *searching;
+public:
+    Clog_task_group(std::vector<std::future<Parallel_clog_task>> &tasks, bool *searching, size_t capacity)
+        : tasks(tasks), searching(searching) {
+        tasks.reserve(capacity); // no allocation after a child has been submitted
+    }
+    Clog_task_group(const Clog_task_group &) = delete;
+    Clog_task_group &operator=(const Clog_task_group &) = delete;
+    ~Clog_task_group() {
+        search_cancellation_store(searching, false);
+        for (auto &task : tasks) {
+            if (task.valid()) task.wait();
+        }
+    }
+};
+#endif
+
+#if IS_GGS_TOURNAMENT && IS_GGS_3MIN && defined(EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP) && EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP == 1
 int clog_search(Search *search, int depth, bool *searching, const Clog_cancellation_context *context = nullptr);
 #else
 int clog_search(Search *search, int depth, bool *searching);
@@ -193,6 +214,7 @@ int clog_search(Search *search, int depth, bool *searching) {
     const Clog_cancellation_context child_context{
         {searching, context != nullptr ? &context->flags : nullptr},
         context != nullptr ? context->deadline : nullptr};
+    Clog_task_group task_group(parallel_tasks, &n_searching, canput);
 #endif
 #if IS_GGS_TOURNAMENT && IS_GGS_3MIN && defined(EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP) && EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP == 1
     for (int move_idx = 0; move_idx < canput && res < beta && clog_is_searching(searching, context); ++move_idx) {
