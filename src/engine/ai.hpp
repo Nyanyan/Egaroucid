@@ -279,17 +279,20 @@ struct AI_Time_Limit_Match_Context {
 
 #if EGAROUCID_GGS3_E45_STEP98_ENABLED
 constexpr const char *ai_tl_ggs3_e45_step98_reason(bool own_main, int n_empties,
-        uint64_t clock_msec, uint64_t completed93_msec) {
+        uint64_t clock_msec, std::chrono::steady_clock::time_point main_start,
+        std::chrono::steady_clock::time_point completed93_at) {
     if (!own_main) return "skip-not-main";
     if (n_empties != 45) return "skip-empties";
     if (clock_msec < 100000ULL) return "skip-clock";
-    if (completed93_msec > 1000ULL) return "skip-slow93";
+    if (completed93_at > main_start + std::chrono::seconds(1)) return "skip-slow93";
     return "eligible";
 }
 
 constexpr bool ai_tl_ggs3_e45_step98_can_start(bool own_main, int n_empties,
-        uint64_t clock_msec, uint64_t completed93_msec) {
-    return own_main && n_empties == 45 && clock_msec >= 100000ULL && completed93_msec <= 1000ULL;
+        uint64_t clock_msec, std::chrono::steady_clock::time_point main_start,
+        std::chrono::steady_clock::time_point completed93_at) {
+    return own_main && n_empties == 45 && clock_msec >= 100000ULL &&
+        completed93_at <= main_start + std::chrono::seconds(1);
 }
 
 inline std::chrono::steady_clock::time_point ai_tl_ggs3_e45_step98_deadline(
@@ -1082,7 +1085,7 @@ inline std::pair<int, int> first_nega_scout_legal_aspiration(Search *search, int
         int lower_move = MOVE_UNDEFINED; // the move that failed high in that search (its value is >= a)
         while (alpha < a || b < beta) {
             const std::pair<int, int> r = first_nega_scout_legal(search, a, b, depth, is_end_search, clogs, legal, strt, searching);
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
             if (!(search_cancellation_load(searching)) || !global_searching || r.first == SCORE_UNDEFINED || (a < r.first && r.first < b)) {
 #else
             if (!(*searching) || !global_searching || r.first == SCORE_UNDEFINED || (a < r.first && r.first < b)) {
@@ -1163,7 +1166,7 @@ inline Lazy_smp_worker_result lazy_smp_worker(
     const int depth_bias = lazy_smp_depth_bias(worker_idx);
     int aspiration_predicted = SCORE_UNDEFINED; // raw value of the previous completed iteration
 
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
     while (main_depth <= depth && main_mpc_level <= mpc_level && global_searching && search_cancellation_load(searching)) {
 #else
     while (main_depth <= depth && main_mpc_level <= mpc_level && global_searching && *searching) {
@@ -1198,7 +1201,7 @@ inline Lazy_smp_worker_result lazy_smp_worker(
         ybwc_stats_wasted_nodes.fetch_add(main_search.n_ybwc_wasted, std::memory_order_relaxed);
 #endif
 
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
         if (search_cancellation_load(searching)) {
 #else
         if (*searching) {
@@ -1221,7 +1224,7 @@ inline Lazy_smp_worker_result lazy_smp_worker(
 
         result->time = tim() - strt;
         result->nps = calc_nps(result->nodes, result->time);
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
         if (search_cancellation_load(searching) && global_searching && id_result.first != SCORE_UNDEFINED) {
 #else
         if (*searching && global_searching && id_result.first != SCORE_UNDEFINED) {
@@ -1302,7 +1305,7 @@ void iterative_deepening_search(Board board, int alpha, int beta, int depth, uin
     std::vector<std::future<Lazy_smp_worker_result>> helper_tasks;
     bool helper_searching = true;
     if (use_root_lazy_smp) {
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
         for (int worker_idx = 1; worker_idx < n_lazy_workers && global_searching && search_cancellation_load(searching); ++worker_idx) {
 #else
         for (int worker_idx = 1; worker_idx < n_lazy_workers && global_searching && *searching; ++worker_idx) {
@@ -1319,7 +1322,7 @@ void iterative_deepening_search(Board board, int alpha, int beta, int depth, uin
     }
 
     Lazy_smp_worker_result main_worker_result = lazy_smp_worker(board, alpha, beta, depth, mpc_level, clogs, use_legal, 0, thread_id, strt, searching, show_log, use_tree_parallel, use_root_lazy_smp && is_end_search);
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
     search_cancellation_store(&helper_searching, false);
 #else
     helper_searching = false;
@@ -1430,7 +1433,7 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
 #if EGAROUCID_EARLY_ENDGAME_SCHEDULE
     uint64_t previous_iteration_nodes = 0;
 #endif
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
     while (global_searching && (search_cancellation_load(searching)) && ((tim() - strt < active_time_limit) || main_depth <= 1)) {
 #else
     while (global_searching && (*searching) && ((tim() - strt < active_time_limit) || main_depth <= 1)) {
@@ -1760,6 +1763,7 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
         if (e45_iteration) {
             if (std::chrono::steady_clock::now() >= e45_step98.deadline) {
                 e45_step98.status = "deadline";
+                if (show_log) std::cerr << std::endl;
                 break;
             }
             e45_step98.started = true;
@@ -1815,7 +1819,7 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
 #endif
             aspiration_predicted = id_result.first;
         } else {
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
             search_cancellation_store(&main_searching, false);
 #else
             main_searching = false;
@@ -1843,6 +1847,7 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
 #endif
 #if EGAROUCID_GGS3_E45_STEP98_ENABLED
         if (e45_iteration && !search_success) {
+            if (show_log && e45_f_status == std::future_status::ready) std::cerr << std::endl;
             e45_step98.status = global_searching && search_cancellation_load(searching) ? "deadline" : "stopped";
             e45_step98.restore(result);
             break;
@@ -2016,7 +2021,7 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
 #if EGAROUCID_GGS3_E45_STEP98_ENABLED
                     if (e45_iteration) return false;
 #endif
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
                     if (diagnostics == nullptr || !global_searching || !search_cancellation_load(searching)) return false;
 #else
                     if (diagnostics == nullptr || !global_searching || !*searching) return false;
@@ -2163,13 +2168,17 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
                         }
                         if (e45_iteration) e45_finished_at = e45_verify_finished_at;
 #endif
+#if EGAROUCID_GGS3_E45_STEP98_ENABLED
+                        if (search_cancellation_load(&verify_searching) && global_searching && *value != SCORE_UNDEFINED) {
+#else
                         if (verify_searching && global_searching && *value != SCORE_UNDEFINED) {
+#endif
                             report_search_progress(main_depth, SELECTIVITY_PERCENTAGE[verify_mpc_level], *value);
                         }
                         policy_verify_nodes += candidate_verify_search.n_nodes;
                         return true;
                     }
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
                     search_cancellation_store(&verify_searching, false);
 #else
                     verify_searching = false;
@@ -2247,6 +2256,7 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
             // The opt-in step commits only after every required comparison completes.
             if (e45_iteration && (verify_timeout || e45_finished_at > e45_step98.deadline ||
                     !global_searching || !search_cancellation_load(searching))) {
+                if (show_log) std::cerr << std::endl;
                 e45_step98.status = global_searching && search_cancellation_load(searching) ? "deadline" : "stopped";
                 e45_step98.restore(result);
                 break;
@@ -2397,18 +2407,19 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
                 result->probability = SELECTIVITY_PERCENTAGE[main_mpc_level];
             }
 #if EGAROUCID_GGS3_E45_STEP98_ENABLED
-            if (diagnostics != nullptr && diagnostics->enable_e45_step98 &&
+            if (diagnostics != nullptr && diagnostics->enable_e45_step98 && !verify_timeout &&
                     main_is_end_search && main_depth == 45 && main_mpc_level == MPC_93_LEVEL &&
                     result->depth == 45 && result->probability == SELECTIVITY_PERCENTAGE[MPC_93_LEVEL] &&
                     result->value != SCORE_UNDEFINED) {
                 const auto completed93_at = std::chrono::steady_clock::now();
                 e45_step98.observed93 = true;
-                e45_step98.completed93_msec = tim() - strt;
+                e45_step98.completed93_msec = static_cast<uint64_t>(std::chrono::duration_cast<
+                    std::chrono::milliseconds>(completed93_at - main_steady_start).count());
                 e45_step98.saved93 = *result;
                 e45_step98.status = ai_tl_ggs3_e45_step98_reason(true, max_depth,
-                    diagnostics->e45_clock_msec, e45_step98.completed93_msec);
+                    diagnostics->e45_clock_msec, main_steady_start, completed93_at);
                 e45_step98.active = ai_tl_ggs3_e45_step98_can_start(true, max_depth,
-                    diagnostics->e45_clock_msec, e45_step98.completed93_msec);
+                    diagnostics->e45_clock_msec, main_steady_start, completed93_at);
                 if (e45_step98.active) {
                     e45_step98.deadline = ai_tl_ggs3_e45_step98_deadline(completed93_at, main_steady_start, active_time_limit);
                     e45_step98.status = "deadline";
@@ -2422,7 +2433,7 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
                 ggs3_mid93_policy = result->policy;
             }
 #endif
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
             if (global_searching && search_cancellation_load(searching) && id_result.first != SCORE_UNDEFINED) {
 #else
             if (global_searching && *searching && id_result.first != SCORE_UNDEFINED) {
@@ -2519,7 +2530,7 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
                         nws_move = nws_result.second;
                         nws_success = true;
                     } else {
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
                         search_cancellation_store(&nws_searching, false);
 #else
                         nws_searching = false;
@@ -2532,7 +2543,11 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
                             std::cerr << "terminate early cut nws by time limit " << tim() - strt << " ms" << std::endl;
                         }
                     }
+#if EGAROUCID_GGS3_E45_STEP98_ENABLED
+                    if (nws_success && search_cancellation_load(&nws_searching) && global_searching && nws_value != SCORE_UNDEFINED) {
+#else
                     if (nws_success && nws_searching && global_searching && nws_value != SCORE_UNDEFINED) {
+#endif
                         report_search_progress(main_depth, SELECTIVITY_PERCENTAGE[early_break_mpc_level], nws_value);
                     }
                     result->nodes += nws_search.n_nodes;
@@ -2544,7 +2559,11 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
                                 std::cerr << "SUCCEEDED second best " << idx_to_coord(nws_move) << " value <= " << nws_value << " time " << tim() - strt << std::endl;
                             }
                             break;
+#if EGAROUCID_GGS3_E45_STEP98_ENABLED
+                        } else if (search_cancellation_load(&nws_searching)) {
+#else
                         } else if (nws_searching) {
+#endif
                             if (show_log) {
                                 std::cerr << "FAILED second best " << idx_to_coord(nws_move) << " value >= " << nws_value << " time " << tim() - strt << std::endl;
                             }
@@ -3607,7 +3626,7 @@ inline int ai_time_limit_presearch_find_record(const Board &board, const std::ve
 
 inline bool ai_time_limit_presearch_search(Board board, int alpha, int beta, uint64_t use_legal, bool use_multi_thread, uint64_t time_limit, uint64_t strt, thread_id_t thread_id, bool *searching, Search_result *result) {
     uint64_t remaining = get_ai_time_limit_presearch_remaining(time_limit, strt);
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
     if (remaining == 0 || !global_searching || !(search_cancellation_load(searching))) {
 #else
     if (remaining == 0 || !global_searching || !(*searching)) {
@@ -3625,14 +3644,18 @@ inline bool ai_time_limit_presearch_search(Board board, int alpha, int beta, uin
             *result = search_future.get();
             search_finished = true;
         } else {
+#if EGAROUCID_GGS3_E45_STEP98_ENABLED
+            search_cancellation_store(&presearch_searching, false);
+#else
             presearch_searching = false;
+#endif
             try {
                 *result = search_future.get();
             } catch (const std::exception &e) {
             }
         }
     }
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
     return search_finished && global_searching && search_cancellation_load(searching) && is_valid_policy(result->policy) && (use_legal & (1ULL << result->policy));
 #else
     return search_finished && global_searching && *searching && is_valid_policy(result->policy) && (use_legal & (1ULL << result->policy));
@@ -3669,7 +3692,7 @@ inline Search_result ai_time_limit_presearch_raw_search_body(Board board, int al
 
 inline bool ai_time_limit_presearch_raw_search(Board board, int alpha, int beta, uint64_t use_legal, bool use_multi_thread, uint64_t time_limit, uint64_t strt, thread_id_t thread_id, bool *searching, Search_result *result) {
     uint64_t remaining = get_ai_time_limit_presearch_remaining(time_limit, strt);
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
     if (remaining == 0 || !global_searching || !(search_cancellation_load(searching))) {
 #else
     if (remaining == 0 || !global_searching || !(*searching)) {
@@ -3687,14 +3710,18 @@ inline bool ai_time_limit_presearch_raw_search(Board board, int alpha, int beta,
             *result = search_future.get();
             search_finished = true;
         } else {
+#if EGAROUCID_GGS3_E45_STEP98_ENABLED
+            search_cancellation_store(&presearch_searching, false);
+#else
             presearch_searching = false;
+#endif
             try {
                 *result = search_future.get();
             } catch (const std::exception &e) {
             }
         }
     }
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
     return search_finished && global_searching && search_cancellation_load(searching) && is_valid_policy(result->policy) && (use_legal & (1ULL << result->policy));
 #else
     return search_finished && global_searching && *searching && is_valid_policy(result->policy) && (use_legal & (1ULL << result->policy));
@@ -3703,7 +3730,7 @@ inline bool ai_time_limit_presearch_raw_search(Board board, int alpha, int beta,
 
 inline bool ai_time_limit_presearch_once(Board board, const std::vector<int> &line, bool use_multi_thread, uint64_t time_limit, uint64_t strt, thread_id_t thread_id, bool *searching, Search_result *result, std::vector<AI_TL_Presearch_Record> *searched_boards, bool *already_searched, bool *passed, bool allow_mask_search, bool *used_mask_search, bool delete_tt_before_search) {
     uint64_t remaining = get_ai_time_limit_presearch_remaining(time_limit, strt);
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
     if (remaining == 0 || !global_searching || !(search_cancellation_load(searching))) {
 #else
     if (remaining == 0 || !global_searching || !(*searching)) {
@@ -3802,7 +3829,7 @@ inline bool ai_time_limit_presearch(Board board, bool use_multi_thread, bool sho
     std::vector<AI_TL_Presearch_Path> path;
     path.push_back(AI_TL_Presearch_Path{board, std::vector<int>()});
     bool going_down = true;
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
     while (get_ai_time_limit_presearch_remaining(time_limit, strt) > 0 && global_searching && search_cancellation_load(searching)) {
 #else
     while (get_ai_time_limit_presearch_remaining(time_limit, strt) > 0 && global_searching && *searching) {
@@ -4657,13 +4684,17 @@ inline bool ai_tl_ggs_run_bounded_root_search(
     if (future.wait_for(std::chrono::milliseconds(time_limit)) == std::future_status::ready) {
 #endif
         const std::pair<int, int> raw = future.get();
+#if EGAROUCID_GGS3_E45_STEP98_ENABLED
+        if (search_cancellation_load(&local_searching) && global_searching && is_valid_policy(raw.second) && (legal & (1ULL << raw.second))) {
+#else
         if (local_searching && global_searching && is_valid_policy(raw.second) && (legal & (1ULL << raw.second))) {
+#endif
             *value = raw.first;
             *policy = raw.second;
             complete = true;
         }
     } else {
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
         search_cancellation_store(&local_searching, false);
 #else
         local_searching = false;
@@ -4700,7 +4731,7 @@ inline AI_TL_GGS_Match_Revalidation_Pair ai_tl_ggs_match_revalidate(
     if (
         budget == 0ULL ||
         searching == nullptr ||
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
         !search_cancellation_load(searching) ||
 #else
         !*searching ||
@@ -4725,7 +4756,7 @@ inline AI_TL_GGS_Match_Revalidation_Pair ai_tl_ggs_match_revalidate(
     );
     const uint64_t start = tim();
     uint64_t selected_alternative = alternative_legal;
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
     for (int depth = start_depth; depth <= maximum_depth && global_searching && search_cancellation_load(searching); ++depth) {
 #else
     for (int depth = start_depth; depth <= maximum_depth && global_searching && *searching; ++depth) {
@@ -4847,7 +4878,7 @@ inline AI_TL_GGS_Pair_Outcome_Proof ai_tl_ggs_pair_target_nws(
         budget == 0ULL ||
         !ai_endgame_mpc_level_allowed(HW2 - board.n_discs(), MPC_100_LEVEL) ||
         searching == nullptr ||
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
         !search_cancellation_load(searching) ||
 #else
         !*searching ||
@@ -4894,9 +4925,13 @@ inline AI_TL_GGS_Pair_Outcome_Proof ai_tl_ggs_pair_target_nws(
 #endif
         const std::pair<int, int> raw = future.get();
         proof.complete =
+#if EGAROUCID_GGS3_E45_STEP98_ENABLED
+            search_cancellation_load(&local_searching) &&
+#else
             local_searching &&
+#endif
             global_searching &&
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
             search_cancellation_load(searching) &&
 #else
             *searching &&
@@ -4909,7 +4944,7 @@ inline AI_TL_GGS_Pair_Outcome_Proof ai_tl_ggs_pair_target_nws(
             proof.proved = raw.first >= proof.target;
         }
     } else {
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
         search_cancellation_store(&local_searching, false);
 #else
         local_searching = false;
@@ -5129,7 +5164,7 @@ Search_result ai_time_limit(Board board, bool use_book, int book_acc_level, bool
         // the exact 1.8-second overlap.
         iteration_diagnostics.enable_match_revalidation = false;
     }
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
     if (ambiguity_probe_time > 0ULL && global_searching && search_cancellation_load(searching)) {
 #else
     if (ambiguity_probe_time > 0ULL && global_searching && *searching) {
@@ -5175,7 +5210,7 @@ Search_result ai_time_limit(Board board, bool use_book, int book_acc_level, bool
             }
         }
     }
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
     if (AI_TL_GGS_SELFPLAY_RESOLVE_ENABLED && has_ambiguity_move_list && global_searching && search_cancellation_load(searching)) {
 #else
     if (AI_TL_GGS_SELFPLAY_RESOLVE_ENABLED && has_ambiguity_move_list && global_searching && *searching) {
@@ -5545,7 +5580,7 @@ double selfplay_and_analyze(Board board, int level, bool show_log, thread_id_t t
     std::vector<Board> boards;
     Flip flip;
     int score_sgn = -1;
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
     while (search_cancellation_load(searching)) {
 #else
     while (*searching) {
@@ -5561,13 +5596,13 @@ double selfplay_and_analyze(Board board, int level, bool show_log, thread_id_t t
             }
         }
         boards.emplace_back(board);
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
         if (search_cancellation_load(searching)) {
 #else
         if (*searching) {
 #endif
             Search_result search_result = ai_searching_thread_id(board, level, false, 0, true, false, thread_id, searching);
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
             if (search_cancellation_load(searching) && is_valid_policy(search_result.policy)) {
 #else
             if (*searching && is_valid_policy(search_result.policy)) {
@@ -5586,7 +5621,7 @@ double selfplay_and_analyze(Board board, int level, bool show_log, thread_id_t t
                 score_sgn *= -1;
             }
         }
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
         if (!(search_cancellation_load(searching))) {
 #else
         if (!(*searching)) {
@@ -5597,7 +5632,7 @@ double selfplay_and_analyze(Board board, int level, bool show_log, thread_id_t t
             break;
         }
     }
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
     if (!(search_cancellation_load(searching))) {
 #else
     if (!(*searching)) {
@@ -5610,14 +5645,14 @@ double selfplay_and_analyze(Board board, int level, bool show_log, thread_id_t t
     // analyze
     double res = SCORE_UNDEFINED;
     for (int i = boards.size() - 1; i >= 0; --i) {
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
         if (search_cancellation_load(searching)) {
 #else
         if (*searching) {
 #endif
             transposition_table.del(&boards[i], boards[i].hash());
             Search_result search_result = ai_searching_thread_id(boards[i], level, false, 0, true, false, thread_id, searching);
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
             if (search_cancellation_load(searching)) {
 #else
             if (*searching) {
@@ -5635,7 +5670,7 @@ double selfplay_and_analyze(Board board, int level, bool show_log, thread_id_t t
                 }
             }
         }
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
         if (!(search_cancellation_load(searching))) {
 #else
         if (!(*searching)) {
@@ -5660,7 +5695,7 @@ Search_result selfplay_and_analyze_search_result(Board board, int level, bool sh
     std::vector<Board> boards;
     Flip flip;
     int score_sgn = -1;
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
     while (search_cancellation_load(searching)) {
 #else
     while (*searching) {
@@ -5676,13 +5711,13 @@ Search_result selfplay_and_analyze_search_result(Board board, int level, bool sh
             }
         }
         boards.emplace_back(board);
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
         if (search_cancellation_load(searching)) {
 #else
         if (*searching) {
 #endif
             Search_result search_result = ai_searching_thread_id(board, level, false, 0, true, false, thread_id, searching);
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
             if (search_cancellation_load(searching) && is_valid_policy(search_result.policy)) {
 #else
             if (*searching && is_valid_policy(search_result.policy)) {
@@ -5701,7 +5736,7 @@ Search_result selfplay_and_analyze_search_result(Board board, int level, bool sh
                 score_sgn *= -1;
             }
         }
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
         if (!(search_cancellation_load(searching))) {
 #else
         if (!(*searching)) {
@@ -5712,7 +5747,7 @@ Search_result selfplay_and_analyze_search_result(Board board, int level, bool sh
             break;
         }
     }
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
     if (!(search_cancellation_load(searching))) {
 #else
     if (!(*searching)) {
@@ -5724,14 +5759,14 @@ Search_result selfplay_and_analyze_search_result(Board board, int level, bool sh
     }
     // analyze
     for (int i = boards.size() - 1; i >= 0; --i) {
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
         if (search_cancellation_load(searching)) {
 #else
         if (*searching) {
 #endif
             transposition_table.del(&boards[i], boards[i].hash());
             Search_result search_result = ai_searching_thread_id(boards[i], level, false, 0, true, false, thread_id, searching);
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
             if (search_cancellation_load(searching)) {
 #else
             if (*searching) {
@@ -5746,7 +5781,7 @@ Search_result selfplay_and_analyze_search_result(Board board, int level, bool sh
                 }
             }
         }
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
         if (!(search_cancellation_load(searching))) {
 #else
         if (!(*searching)) {
@@ -5909,7 +5944,7 @@ std::vector<Ponder_elem> ai_ponder(Board board, bool show_log, thread_id_t threa
     std::vector<Visit> visits;
 #endif
     int n_searched_all = 0;
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
     while (search_cancellation_load(searching)) {
 #else
     while (*searching) {
@@ -6003,7 +6038,7 @@ std::vector<Ponder_elem> ai_ponder(Board board, bool show_log, thread_id_t threa
                 }
             }
         }
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
         if (search_cancellation_load(searching)) {
 #else
         if (*searching) {
@@ -6057,7 +6092,7 @@ std::vector<Ponder_elem> ai_ponder(Board board, bool show_log, thread_id_t threa
                 search_result.probability) - SELECTIVITY_PERCENTAGE);
         visits.push_back({static_cast<int>(move_list[selected_idx].flip.pos), visit_stage,
             search_result.depth, visit_mpc, visit_member, search_result.is_end_search,
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
             !search_cancellation_load(searching), v, tim() - visit_start});
 #else
             !*searching, v, tim() - visit_start});
@@ -6709,7 +6744,7 @@ std::vector<Ponder_elem> ai_additional_selfplay(Board board, bool show_log, std:
                 ++levels[selected_idx];
             }
         } else {
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
             search_cancellation_store(&searching, false);
 #else
             searching = false;

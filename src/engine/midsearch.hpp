@@ -734,7 +734,7 @@ std::pair<int, int> first_nega_scout_legal(Search *search, int alpha, int beta, 
                         alpha = v;
                     }
                 }
-#if IS_GGS_TOURNAMENT && IS_GGS_3MIN && defined(EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP) && EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP == 1
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
                 if (alpha < beta && search_cancellation_load(searching)) {
 #else
                 if (alpha < beta && *searching) {
@@ -744,7 +744,7 @@ std::pair<int, int> first_nega_scout_legal(Search *search, int alpha, int beta, 
             }
         } else{
 #endif
-#if IS_GGS_TOURNAMENT && IS_GGS_3MIN && defined(EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP) && EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP == 1
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
             for (int move_idx = 0; move_idx < canput && search_cancellation_load(searching); ++move_idx) {
 #else
             for (int move_idx = 0; move_idx < canput && *searching; ++move_idx) {
@@ -791,7 +791,7 @@ std::pair<int, int> first_nega_scout_legal(Search *search, int alpha, int beta, 
 #if !USE_DIM0_ONLY_EVALUATION
         !search->use_dim0_mpc_eval &&
 #endif
-#if IS_GGS_TOURNAMENT && IS_GGS_3MIN && defined(EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP) && EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP == 1
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
         search_cancellation_load(searching) && global_searching && is_all_legal
 #else
         *searching && global_searching && is_all_legal

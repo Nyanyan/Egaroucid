@@ -2078,7 +2078,7 @@ void ggs_launch_ai_search(
         std::cerr << "exact ponder candidate before search " << ggs_board.game_id << " " << idx_to_coord(ponder_result.policy) << std::endl;
     }
 #endif
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
     search_cancellation_store(&ai_searchings[search_slot], true);
 #else
     ai_searchings[search_slot] = true;
@@ -2339,7 +2339,7 @@ void ggs_start_ponder(
     if (synchro_id < 0) {
         synchro_id = GGS_NON_SYNCHRO_ID;
     }
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
     if (search_cancellation_load(&ponder_searchings[synchro_id])) {
 #else
     if (ponder_searchings[synchro_id]) {
@@ -2347,7 +2347,7 @@ void ggs_start_ponder(
         ggs_terminate_ponder(ponder_futures, ponder_searchings, synchro_id, ponder_results, ponder_log, options);
     }
     ggs_begin_ponder_log(ponder_log, synchro_id, ponder_board);
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
     search_cancellation_store(&ponder_searchings[synchro_id], true);
 #else
     ponder_searchings[synchro_id] = true;
@@ -2368,7 +2368,7 @@ void ggs_terminate_ponder(
     if (synchro_id < 0) {
         synchro_id = GGS_NON_SYNCHRO_ID;
     }
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
     search_cancellation_store(&ponder_searchings[synchro_id], false); // terminate ponder
 #else
     ponder_searchings[synchro_id] = false; // terminate ponder
@@ -2414,7 +2414,7 @@ void ggs_terminate_all_ponders(
     Options *options
 ) {
     for (int i = 0; i < 2; ++i) {
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
         if (search_cancellation_load(&ponder_searchings[i]) || ggs_has_valid_ponder_future(ponder_futures, i)) {
 #else
         if (ponder_searchings[i] || ggs_has_valid_ponder_future(ponder_futures, i)) {
@@ -2435,7 +2435,7 @@ void ggs_terminate_ponder_if_active(
     if (synchro_id < 0 || synchro_id >= 2) {
         return;
     }
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
     if (search_cancellation_load(&ponder_searchings[synchro_id]) || ggs_has_valid_ponder_future(ponder_futures, synchro_id)) {
 #else
     if (ponder_searchings[synchro_id] || ggs_has_valid_ponder_future(ponder_futures, synchro_id)) {
@@ -2445,7 +2445,7 @@ void ggs_terminate_ponder_if_active(
 }
 
 bool ggs_any_ai_searching(const bool ai_searchings[]) {
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
     return search_cancellation_load(&ai_searchings[0]) || search_cancellation_load(&ai_searchings[1]);
 #else
     return ai_searchings[0] || ai_searchings[1];
@@ -2491,7 +2491,7 @@ inline int ggs_synchro_ponder_slot(
         !other_board.is_valid() ||
         ggs_synchro_match_id(other_board.game_id) != ggs_synchro_match_id(ggs_board.game_id) ||
         other_position.is_end() ||
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
         search_cancellation_load(&ai_searchings[other])
 #else
         ai_searchings[other]
@@ -2634,12 +2634,12 @@ void ggs_client(Options *options) {
     // about to be launched as running. Returns true when a size changed.
     auto update_thread_sizes = [&](int starting_search_slot) -> bool {
         const bool searchings[2] = {
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
             search_cancellation_load(&ai_searchings[0]) || starting_search_slot == 0,
 #else
             ai_searchings[0] || starting_search_slot == 0,
 #endif
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
             search_cancellation_load(&ai_searchings[1]) || starting_search_slot == 1
 #else
             ai_searchings[1] || starting_search_slot == 1
@@ -2690,7 +2690,7 @@ void ggs_client(Options *options) {
                 if (searchings[0]) { // 0 is searching
                     if (searchings[1]) { // 1 is searching
                         // not occurs
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
                     } else if (search_cancellation_load(&ponder_searchings[1])) { // 1 is pondering
 #else
                     } else if (ponder_searchings[1]) { // 1 is pondering
@@ -2701,7 +2701,7 @@ void ggs_client(Options *options) {
                         thread_sizes[0] = full_threads;
                         thread_sizes[1] = 0;
                     }
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
                 } else if (search_cancellation_load(&ponder_searchings[0])) { // 0 is pondering
 #else
                 } else if (ponder_searchings[0]) { // 0 is pondering
@@ -2709,7 +2709,7 @@ void ggs_client(Options *options) {
                     if (searchings[1]) { // 1 is searching
                         thread_sizes[0] = non_prioritized_threads;
                         thread_sizes[1] = prioritized_threads;
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
                     } else if (search_cancellation_load(&ponder_searchings[1])) { // 1 is pondering
 #else
                     } else if (ponder_searchings[1]) { // 1 is pondering
@@ -2802,7 +2802,7 @@ void ggs_client(Options *options) {
                         playing_same_board = true;
                         sent_moves.clear();
                         for (int i = 0; i < 2; ++i) {
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
                             search_cancellation_store(&ai_searchings[i], false);
 #else
                             ai_searchings[i] = false;
@@ -2920,7 +2920,7 @@ void ggs_client(Options *options) {
                         match_playing = false;
                         sent_moves.clear();
                         for (int i = 0; i < 2; ++i) {
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
                             search_cancellation_store(&ai_searchings[i], false);
 #else
                             ai_searchings[i] = false;
@@ -3035,7 +3035,7 @@ void ggs_client(Options *options) {
                                         } else {
                                             ggs_terminate_ponder_if_active(ponder_futures, ponder_searchings, ggs_board.synchro_id, &ponder_results, &ponder_log, options);
                                         }
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
                                         if (!ggs_board.board.is_end() && !search_cancellation_load(&ai_searchings[ggs_board.synchro_id])) {
 #else
                                         if (!ggs_board.board.is_end() && !ai_searchings[ggs_board.synchro_id]) {
@@ -3062,7 +3062,7 @@ void ggs_client(Options *options) {
                                             const bool redirected = ponder_slot != ggs_board.synchro_id;
                                             const GGS_Board ponder_board = redirected ? ggs_boards[ponder_slot][ggs_boards_n_discs[ponder_slot]] : ggs_board;
                                             Board ponder_position = ponder_board.board;
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
                                             if (!ponder_position.is_end() && !(redirected && search_cancellation_load(&ponder_searchings[ponder_slot]))) {
 #else
                                             if (!ponder_position.is_end() && !(redirected && ponder_searchings[ponder_slot])) {
@@ -3114,7 +3114,7 @@ void ggs_client(Options *options) {
         }
         if (match_playing) {
             for (int i = 0; i < 2; ++i) {
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
                 if (search_cancellation_load(&ai_searchings[i])) {
 #else
                 if (ai_searchings[i]) {
@@ -3122,7 +3122,7 @@ void ggs_client(Options *options) {
                     if (ai_futures[i].valid()) {
                         if (ai_futures[i].wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
                             Search_result search_result = ai_futures[i].get();
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
                             search_cancellation_store(&ai_searchings[i], false);
 #else
                             ai_searchings[i] = false;
@@ -3145,7 +3145,7 @@ void ggs_client(Options *options) {
                 }
             }
             for (int i = 0; i < 2; ++i) {
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
                 if (search_cancellation_load(&ponder_searchings[i])) {
 #else
                 if (ponder_searchings[i]) {
@@ -3155,7 +3155,7 @@ void ggs_client(Options *options) {
                             if (ponder_futures[i][ponder_i].wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
                                 std::vector<Ponder_elem> ponder_result = ponder_futures[i][ponder_i].get();
                                 int n_recorded = ggs_record_ponder_results(&ponder_results, ponder_result);
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
                                 search_cancellation_store(&ponder_searchings[i], false);
 #else
                                 ponder_searchings[i] = false;
@@ -3177,7 +3177,7 @@ void ggs_client(Options *options) {
         // thread manager
         const bool thread_sizes_changed = update_thread_sizes(-1);
         if (new_calculation_start || thread_sizes_changed) {
-#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
             std::string msg = "thread info synchro " + std::to_string(playing_synchro_game) + " same " + std::to_string(playing_same_board) + " ai " + std::to_string(search_cancellation_load(&ai_searchings[0])) + " " + std::to_string(search_cancellation_load(&ai_searchings[1])) + " ponder " + std::to_string(search_cancellation_load(&ponder_searchings[0])) + " " + std::to_string(search_cancellation_load(&ponder_searchings[1])) + " thread size " + std::to_string(thread_sizes[0]) + " " + std::to_string(thread_sizes[1]);
 #else
             std::string msg = "thread info synchro " + std::to_string(playing_synchro_game) + " same " + std::to_string(playing_same_board) + " ai " + std::to_string(ai_searchings[0]) + " " + std::to_string(ai_searchings[1]) + " ponder " + std::to_string(ponder_searchings[0]) + " " + std::to_string(ponder_searchings[1]) + " thread size " + std::to_string(thread_sizes[0]) + " " + std::to_string(thread_sizes[1]);

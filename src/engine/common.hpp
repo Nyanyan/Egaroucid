@@ -204,6 +204,14 @@ constexpr uint64_t bit_d9down[HW2] = {
 
 
 
+#if IS_GGS_TOURNAMENT && IS_GGS_3MIN && \
+    ((defined(EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP) && EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP == 1) || \
+     (defined(EGAROUCID_GGS3_E45_STEP98) && EGAROUCID_GGS3_E45_STEP98 == 1))
+    #define EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED 1
+#else
+    #define EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED 0
+#endif
+
 // Search cancellation is shared by the controlling thread and worker threads.
 // Keep the very hot polling path relaxed: cancellation only needs eventual
 // visibility and does not publish any accompanying search data.
