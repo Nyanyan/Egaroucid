@@ -36,6 +36,15 @@
 #include "time_management.hpp"
 #include "search_progress.hpp"
 
+#ifndef EGAROUCID_GGS3_S34_EXACT_CAP_MSEC
+    #define EGAROUCID_GGS3_S34_EXACT_CAP_MSEC 0
+#endif
+#if IS_GGS_TOURNAMENT && IS_GGS_3MIN && EGAROUCID_GGS3_S34_EXACT_CAP_MSEC > 0
+    #define EGAROUCID_GGS3_S34_EXACT_CAP_ENABLED 1
+#else
+    #define EGAROUCID_GGS3_S34_EXACT_CAP_ENABLED 0
+#endif
+
 constexpr int AI_TYPE_BOOK = 1000;
 
 constexpr int IDSEARCH_ENDSEARCH_PRESEARCH_OFFSET = 8;
@@ -254,6 +263,9 @@ struct AI_Time_Limit_Match_Context {
 };
 
 struct AI_TL_Iteration_Diagnostics {
+#if EGAROUCID_GGS3_S34_EXACT_CAP_ENABLED
+    bool enable_s34_exact_cap = false;
+#endif
 #if EGAROUCID_GGS3_VERIFY_RESCUE_ENABLED
     Time_management_ggs3_verify_rescue verify_rescue;
 #endif
@@ -1283,6 +1295,9 @@ void iterative_deepening_search(Board board, int alpha, int beta, int depth, uin
 
 void iterative_deepening_search_time_limit(Board board, int alpha, int beta, bool show_log, std::vector<Clog_result> clogs, uint64_t use_legal, bool use_multi_thread, thread_id_t thread_id, Search_result *result, uint64_t time_limit, bool *searching, AI_TL_Iteration_Diagnostics *diagnostics = nullptr, bool conservative_start = false) {
     const int n_usable_threads = thread_pool.get_max_thread_size(thread_id);
+#if EGAROUCID_GGS3_S34_EXACT_CAP_ENABLED
+    auto s34_exact_deadline = std::chrono::steady_clock::time_point::max();
+#endif
 #if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
     const auto main_steady_start = std::chrono::steady_clock::now();
 #endif
@@ -1652,11 +1667,31 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
         const auto f_deadline = ai_tl_ggs3_clock(diagnostics) != nullptr ?
             ai_tl_ggs3_clock(diagnostics)->wait_deadline(active_time_limit, main_steady_start) : std::chrono::steady_clock::time_point{};
 #endif
+#if EGAROUCID_GGS3_S34_EXACT_CAP_ENABLED
+        // Pair-outcome proofs above retain their existing budgets and deadlines.
+        const bool s34_exact_capped = main_is_complete_search &&
+            s34_exact_deadline != std::chrono::steady_clock::time_point::max();
+        auto s34_wait_deadline = s34_exact_deadline;
+#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+        if (s34_exact_capped && ai_tl_ggs3_clock(diagnostics) != nullptr && ai_tl_ggs3_clock(diagnostics)->active) {
+            s34_wait_deadline = std::min(s34_wait_deadline, f_deadline);
+        }
+#endif
+        if (s34_exact_capped && std::chrono::steady_clock::now() >= s34_wait_deadline) break;
+#endif
         std::future<std::pair<int, int>> f = std::async(std::launch::async, first_nega_scout_legal_aspiration, &main_search, alpha, beta, aspiration_predicted, main_depth, main_is_end_search, clogs, use_legal, strt, &main_searching, &aspiration_researches);
 #if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
         time_limit_this_search = ai_tl_ggs3_low_clock_limit(time_limit_this_search, diagnostics);
 #endif
+#if EGAROUCID_GGS3_S34_EXACT_CAP_ENABLED
+        const auto f_status = s34_exact_capped ? f.wait_until(s34_wait_deadline) :
 #if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+            (ai_tl_ggs3_clock(diagnostics) != nullptr && ai_tl_ggs3_clock(diagnostics)->active ? f.wait_until(f_deadline) : f.wait_for(std::chrono::milliseconds(time_limit_this_search)));
+#else
+            f.wait_for(std::chrono::milliseconds(time_limit_this_search));
+#endif
+        if (f_status == std::future_status::ready) {
+#elif EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
         if ((ai_tl_ggs3_clock(diagnostics) != nullptr && ai_tl_ggs3_clock(diagnostics)->active ? f.wait_until(f_deadline) : f.wait_for(std::chrono::milliseconds(time_limit_this_search))) == std::future_status::ready) {
 #else
         if (f.wait_for(std::chrono::milliseconds(time_limit_this_search)) == std::future_status::ready) {
@@ -2193,6 +2228,28 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
 #endif
                           << std::endl;
             }
+#if EGAROUCID_GGS3_S34_EXACT_CAP_ENABLED
+            if (diagnostics != nullptr && diagnostics->enable_s34_exact_cap && max_depth == 34 &&
+                main_is_end_search && main_mpc_level == MPC_999_LEVEL &&
+                result->depth == max_depth && result->probability == SELECTIVITY_PERCENTAGE[MPC_999_LEVEL] &&
+                result->value != SCORE_UNDEFINED) {
+                const auto s34_completed_at = std::chrono::steady_clock::now();
+                const uint64_t s34_completed_elapsed = tim() - strt;
+                uint64_t s34_old_remaining = get_this_search_time_limit(active_time_limit, s34_completed_elapsed);
+#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+                s34_old_remaining = ai_tl_ggs3_low_clock_limit(s34_old_remaining, diagnostics);
+#endif
+                const uint64_t s34_new_remaining = std::min<uint64_t>(s34_old_remaining, EGAROUCID_GGS3_S34_EXACT_CAP_MSEC);
+                s34_exact_deadline = s34_completed_at + std::chrono::milliseconds(s34_new_remaining);
+                if (show_log) {
+                    std::cerr << "ggs3-s34-exact-cap n_empties=" << max_depth
+                              << " completed_ms=" << s34_completed_elapsed
+                              << " old_remaining_ms=" << s34_old_remaining
+                              << " new_remaining_ms=" << s34_new_remaining
+                              << " shortened=" << (s34_new_remaining < s34_old_remaining) << std::endl;
+                }
+            }
+#endif
 #if USE_YBWC_SPLIT_STATISTICS
             if (show_log && main_is_end_search) {
                 ybwc_split_stats_print();
@@ -4664,6 +4721,9 @@ Search_result ai_time_limit(Board board, bool use_book, int book_acc_level, bool
     const uint64_t ggs_plan_move_cap = time_management_ggs_plan_move_cap(ggs_plan, allocated_time_limit);
 #endif
     AI_TL_Iteration_Diagnostics iteration_diagnostics;
+#if EGAROUCID_GGS3_S34_EXACT_CAP_ENABLED
+    iteration_diagnostics.enable_s34_exact_cap = HW2 - board.n_discs() == 34;
+#endif
 #if EGAROUCID_GGS3_VERIFY_RESCUE_ENABLED
     iteration_diagnostics.verify_rescue = Time_management_ggs3_verify_rescue(
         HW2 - board.n_discs(), remaining_time_msec, ggs_plan_move_cap,
@@ -4935,6 +4995,9 @@ Search_result ai_time_limit(Board board, bool use_book, int book_acc_level, bool
         thread_id,
         searching,
 #if IS_GGS_TOURNAMENT
+#if EGAROUCID_GGS3_S34_EXACT_CAP_ENABLED
+        iteration_diagnostics.enable_s34_exact_cap ? &iteration_diagnostics :
+#endif
 #if EGAROUCID_GGS3_VERIFY_RESCUE_ENABLED
         (iteration_diagnostics.enable_match_revalidation || iteration_diagnostics.enable_pair_outcome_nws ||
             iteration_diagnostics.verify_rescue.eligible
