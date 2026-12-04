@@ -28,7 +28,6 @@ const std::vector<String> allow_multi_input_keys = {
 
 class Shortcut_key_setting : public App::Scene {
 private:
-    Button default_button;
     Button ok_button;
     Scroll_manager scroll_manager;
     int changing_idx;
@@ -46,7 +45,6 @@ public:
         shortcut_buttons.clear_invalid_functions();
         mouse_additional_buttons.clear_invalid_functions();
         changing_idx = SHORTCUT_KEY_SETTINGS_IDX_NOT_CHANGING;
-        default_button.init(GO_BACK_BUTTON_BACK_SX, GO_BACK_BUTTON_SY, GO_BACK_BUTTON_WIDTH, GO_BACK_BUTTON_HEIGHT, GO_BACK_BUTTON_RADIUS, language.get("common", "use_default"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
         ok_button.init(GO_BACK_BUTTON_GO_SX, GO_BACK_BUTTON_SY, GO_BACK_BUTTON_WIDTH, GO_BACK_BUTTON_HEIGHT, GO_BACK_BUTTON_RADIUS, language.get("common", "ok"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
         for (int i = 0; i < (int)shortcut_keys.shortcut_keys.size(); ++i) {
             Button change_button;
@@ -169,10 +167,6 @@ public:
             if (ok_button.clicked() || (KeyEnter.down() && !search_area.active)) {
                 getData().graph_resources.need_init = false;
                 changeScene(U"Main_scene", SCENE_FADE_TIME);
-            }
-            default_button.draw();
-            if (default_button.clicked()) {
-                shortcut_keys.set_default();
             }
         }
         if (changing_idx != SHORTCUT_KEY_SETTINGS_IDX_NOT_CHANGING) {
