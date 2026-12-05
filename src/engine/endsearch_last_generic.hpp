@@ -25,14 +25,14 @@
     @return the final score
 */
 inline int last1(Search *search, uint64_t player, int alpha, uint_fast8_t p0) {
-    ++search->n_nodes;
+    EGAROUCID_COUNT_SEARCH_NODE(search);
 #if USE_SEARCH_STATISTICS
     ++search->n_nodes_discs[63];
 #endif
     int n_flip, score;
 #if LAST1_OBVIOUS_PASS_OPT
     if ((~player & bit_around[p0]) == 0) { // obvious pass
-        ++search->n_nodes;
+        EGAROUCID_COUNT_SEARCH_NODE(search);
 #if USE_SEARCH_STATISTICS
         ++search->n_nodes_discs[63];
 #endif
@@ -55,7 +55,7 @@ inline int last1(Search *search, uint64_t player, int alpha, uint_fast8_t p0) {
 #endif
         score = 2 * (pop_count_ull(player) + n_flip + 1) - HW2;	// (P + n_flip + 1) - (HW2 - 1 - P - n_flip)
         if (n_flip == 0) {
-            ++search->n_nodes;
+            EGAROUCID_COUNT_SEARCH_NODE(search);
 #if USE_SEARCH_STATISTICS
             ++search->n_nodes_discs[63];
 #endif
@@ -92,7 +92,7 @@ inline int last1(Search *search, uint64_t player, int alpha, uint_fast8_t p0) {
     @return the final min score
 */
 static int last2(Search *search, int alpha, int beta, uint_fast8_t p0, uint_fast8_t p1, Board board) {
-    ++search->n_nodes;
+    EGAROUCID_COUNT_SEARCH_NODE(search);
 #if USE_SEARCH_STATISTICS
     ++search->n_nodes_discs[62];
 #endif
@@ -112,7 +112,7 @@ static int last2(Search *search, int alpha, int beta, uint_fast8_t p0, uint_fast
     } else if ((bit_around[p1] & board.opponent) && calc_flip(&flip, &board, p1)) { // p1 only
         v = last1(search, board.opponent ^ flip.flip, alpha, p0);
     } else {	// pass
-        ++search->n_nodes;
+        EGAROUCID_COUNT_SEARCH_NODE(search);
 #if USE_SEARCH_STATISTICS
         ++search->n_nodes_discs[62];
 #endif
@@ -174,7 +174,7 @@ static int last3(Search *search, int alpha, int beta, uint_fast8_t p0, uint_fast
     int v = -SCORE_INF;
     int pol = 1;
     do {
-        ++search->n_nodes;
+        EGAROUCID_COUNT_SEARCH_NODE(search);
 #if USE_SEARCH_STATISTICS
         ++search->n_nodes_discs[61];
 #endif
@@ -291,7 +291,7 @@ int last4(Search *search, int alpha, int beta PV_LAST4_PARAM) {
     int v = SCORE_INF;	// min stage
     int pol = 1;
     do {
-        ++search->n_nodes;
+        EGAROUCID_COUNT_SEARCH_NODE(search);
 #if USE_SEARCH_STATISTICS
         ++search->n_nodes_discs[60];
 #endif

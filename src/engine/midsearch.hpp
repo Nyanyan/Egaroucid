@@ -74,7 +74,7 @@ inline void apply_lazy_smp_root_order_bias(Search *search, Flip_value move_list[
     @return the value
 */
 inline int nega_alpha_eval1(Search *search, int alpha, int beta, const bool skipped) {
-    ++search->n_nodes;
+    EGAROUCID_COUNT_SEARCH_NODE(search);
 #if USE_SEARCH_STATISTICS
     ++search->n_nodes_discs[search->n_discs];
 #endif
@@ -96,7 +96,7 @@ inline int nega_alpha_eval1(Search *search, int alpha, int beta, const bool skip
         for (uint_fast8_t cell = first_bit(&l); l; cell = next_bit(&l)) {
             calc_flip(&flip, &search->board, cell);
             search->move(&flip);
-                ++search->n_nodes;
+                EGAROUCID_COUNT_SEARCH_NODE(search);
                 g = -mid_evaluate_for_search_near<true>(search, -alpha);
             search->undo(&flip);
             if (v < g) {
@@ -244,13 +244,13 @@ int nega_scout_node(Search *search, int alpha, int beta, const int depth, const 
             return nega_alpha_eval1(search, alpha, beta, skipped);
         }
         if (depth == 0) {
-            ++search->n_nodes;
+            EGAROUCID_COUNT_SEARCH_NODE(search);
             return mid_evaluate_for_search_near<true>(search, alpha, Nnue_lazy_site::depth0);
         }
     }
     PV_STATS_FRAME(search, depth, is_end_search, alpha, beta, false, is_pv_node(node_type));
     MO_STATS_FRAME(search, depth, !is_end_search && is_pv_node(node_type) ? 1 : -1, beta);
-    ++search->n_nodes;
+    EGAROUCID_COUNT_SEARCH_NODE(search);
     int first_alpha = alpha;
     int first_beta = beta;
 #if USE_SEARCH_STATISTICS
@@ -655,6 +655,9 @@ inline int aspiration_search(Search *search, int alpha, int beta, int predicted_
     @return pair of value and best move
 */
 std::pair<int, int> first_nega_scout_legal(Search *search, int alpha, int beta, const int depth, const bool is_end_search, const std::vector<Clog_result> clogs, uint64_t legal, uint64_t strt, bool *searching) {
+#if EGAROUCID_GGS3_SCREEN_NODE_BUDGET_ENABLED
+    try {
+#endif
     const uint64_t tt_first_n_nodes = search->n_nodes;
     alpha = search_alpha_from_disc(alpha);
     beta = search_beta_from_disc(beta);
@@ -664,7 +667,7 @@ std::pair<int, int> first_nega_scout_legal(Search *search, int alpha, int beta, 
     search->configure_move_ordering(depth, is_end_search);
     search->configure_pv_extension(depth, is_end_search);
     PV_STATS_FRAME(search, depth, is_end_search, alpha, beta, true, true);
-    ++search->n_nodes;
+    EGAROUCID_COUNT_SEARCH_NODE(search);
 #if USE_SEARCH_STATISTICS
     ++search->n_nodes_discs[search->n_discs];
 #endif
@@ -801,6 +804,12 @@ std::pair<int, int> first_nega_scout_legal(Search *search, int alpha, int beta, 
     }
     (void)PV_STATS_FINAL(v, best_move);
     return std::make_pair(search_score_to_disc(v), best_move);
+#if EGAROUCID_GGS3_SCREEN_NODE_BUDGET_ENABLED
+    } catch (const Search_node_budget_exhausted &) {
+        search->screen_node_interrupted = true;
+        return {SCORE_UNDEFINED, MOVE_UNDEFINED};
+    }
+#endif
 }
 
 /*
@@ -831,7 +840,7 @@ Analyze_result first_nega_scout_analyze(Search *search, int alpha, int beta, con
 #endif
     search->configure_move_ordering(depth, is_end_search);
     search->configure_pv_extension(depth, is_end_search);
-    ++search->n_nodes;
+    EGAROUCID_COUNT_SEARCH_NODE(search);
 #if USE_SEARCH_STATISTICS
     ++search->n_nodes_discs[search->n_discs];
 #endif

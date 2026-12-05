@@ -25,7 +25,7 @@
     @return the final min score
 */
 static int last2_nws(Search *search, int alpha, uint_fast8_t p0, uint_fast8_t p1, Board board) {
-    ++search->n_nodes;
+    EGAROUCID_COUNT_SEARCH_NODE(search);
     ALL_SPLIT_COUNT_NWS_VISIT();
 #if USE_SEARCH_STATISTICS
     ++search->n_nodes_discs[62];
@@ -46,7 +46,7 @@ static int last2_nws(Search *search, int alpha, uint_fast8_t p0, uint_fast8_t p1
     } else if ((bit_around[p1] & board.opponent) && calc_flip(&flip, &board, p1)) { // p1 only
         v = last1(search, board.opponent ^ flip.flip, alpha, p0);
     } else { // pass
-        ++search->n_nodes;
+        EGAROUCID_COUNT_SEARCH_NODE(search);
         ALL_SPLIT_COUNT_NWS_VISIT();
 #if USE_SEARCH_STATISTICS
         ++search->n_nodes_discs[62];
@@ -108,7 +108,7 @@ static int last3_nws(Search *search, int alpha, uint_fast8_t p0, uint_fast8_t p1
     int v = -SCORE_INF;
     int pol = 1;
     do {
-        ++search->n_nodes;
+        EGAROUCID_COUNT_SEARCH_NODE(search);
         ALL_SPLIT_COUNT_NWS_VISIT();
 #if USE_SEARCH_STATISTICS
         ++search->n_nodes_discs[61];
@@ -219,7 +219,7 @@ int last4_nws(Search *search, int alpha) {
     int v = SCORE_INF; // min stage
     int pol = 1;
     do {
-        ++search->n_nodes;
+        EGAROUCID_COUNT_SEARCH_NODE(search);
         ALL_SPLIT_COUNT_NWS_VISIT();
 #if USE_SEARCH_STATISTICS
         ++search->n_nodes_discs[60];

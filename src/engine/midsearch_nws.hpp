@@ -63,7 +63,7 @@ inline Midsearch_nws_after_eval1_test_hook midsearch_nws_after_eval1_test_hook =
     @return the value
 */
 inline int nega_alpha_eval1_nws(Search *search, int alpha, const Nws_node_hint node_hint, uint64_t legal) {
-    ++search->n_nodes;
+    EGAROUCID_COUNT_SEARCH_NODE(search);
     ALL_SPLIT_COUNT_NWS_VISIT();
 #if USE_SEARCH_STATISTICS
     ++search->n_nodes_discs[search->n_discs];
@@ -88,7 +88,7 @@ inline int nega_alpha_eval1_nws(Search *search, int alpha, const Nws_node_hint n
         for (uint_fast8_t cell = first_bit(&l); l; cell = next_bit(&l)) {
             calc_flip(&flip, &search->board, cell);
             search->move(&flip);
-                ++search->n_nodes;
+                EGAROUCID_COUNT_SEARCH_NODE(search);
                 ALL_SPLIT_COUNT_NWS_VISIT();
                 g = mid_evaluate_for_search_nws_leaf(search, alpha);
             search->undo(&flip);
@@ -123,7 +123,7 @@ int nega_alpha_eval2_nws(Search *search, int alpha, const Nws_node_hint node_hin
     if (!global_searching || !search_cancellation_load(searching)) {
         return SEARCH_SCORE_UNDEFINED;
     }
-    ++search->n_nodes;
+    EGAROUCID_COUNT_SEARCH_NODE(search);
     ALL_SPLIT_COUNT_NWS_VISIT();
 #if USE_SEARCH_STATISTICS
     ++search->n_nodes_discs[search->n_discs];
@@ -235,12 +235,12 @@ int nega_alpha_ordering_nws_simple(Search *search, int alpha, const int depth, c
         return nega_alpha_eval1_nws(search, alpha, node_hint, legal);
     }
     if (depth == 0) {
-        ++search->n_nodes;
+        EGAROUCID_COUNT_SEARCH_NODE(search);
         ALL_SPLIT_COUNT_NWS_VISIT();
         return mid_evaluate_for_search_near(search, alpha, Nnue_lazy_site::depth0);
     }
     MO_STATS_FRAME(search, depth, 0, alpha + 1);
-    ++search->n_nodes;
+    EGAROUCID_COUNT_SEARCH_NODE(search);
     ALL_SPLIT_COUNT_NWS_VISIT();
 #if USE_SEARCH_STATISTICS
     ++search->n_nodes_discs[search->n_discs];
@@ -474,7 +474,7 @@ int nega_alpha_ordering_nws(Search *search, int alpha, const int depth, const Nw
     }
     int v = -SEARCH_SCORE_INF;
     MO_STATS_FRAME(search, depth, is_end_search ? 2 : 0, alpha + 1);
-    ++search->n_nodes;
+    EGAROUCID_COUNT_SEARCH_NODE(search);
     ALL_SPLIT_COUNT_NWS_VISIT();
 #if EGAROUCID_YBWC_ALL_SPLIT_STATS
     all_split_nws_visits.fetch_add(1, std::memory_order_relaxed);

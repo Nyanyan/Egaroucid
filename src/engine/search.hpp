@@ -447,6 +447,13 @@ struct Analyze_result {
     @param eval_feature_reversed    need to swap player in evaluation?
     @param use_multi_thread     use parallel search?
 */
+#if EGAROUCID_GGS3_SCREEN_NODE_BUDGET_ENABLED
+struct Search_node_budget_exhausted {};
+#define EGAROUCID_COUNT_SEARCH_NODE(search) (search)->count_screen_node()
+#else
+#define EGAROUCID_COUNT_SEARCH_NODE(search) ++search->n_nodes
+#endif
+
 class Search {
     public:
         Board board;
@@ -457,6 +464,16 @@ class Search {
         uint8_t mpc_probe_nesting = 0;
         bool in_end_mpc_probe = false;  // inside an MPC probe started from an endgame node
         uint64_t n_nodes;
+#if EGAROUCID_GGS3_SCREEN_NODE_BUDGET_ENABLED
+        uint64_t screen_node_limit = UINT64_MAX;
+        bool screen_node_interrupted = false;
+
+        inline void count_screen_node() {
+            // The timed ladder installs limits only for single-thread searches.
+            if (n_nodes == screen_node_limit) throw Search_node_budget_exhausted{};
+            ++n_nodes;
+        }
+#endif
 #if EGAROUCID_YBWC_ALL_SPLIT_STATS
         uint64_t n_ybwc_wasted = 0; // union of wasted subtrees, never nested double counts
 #endif

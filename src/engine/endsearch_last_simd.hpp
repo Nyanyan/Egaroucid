@@ -31,7 +31,7 @@
 static inline int vectorcall last1(Search *search, __m128i PO, int alpha, int place) {
     const uint64_t P = _mm_extract_epi64(PO, 1);
 
-    ++search->n_nodes;
+    EGAROUCID_COUNT_SEARCH_NODE(search);
 #if USE_SEARCH_STATISTICS
     ++search->n_nodes_discs[63];
 #endif
@@ -54,7 +54,7 @@ static inline int vectorcall last1(Search *search, __m128i PO, int alpha, int pl
     int score = 2 * (pop_count_ull(P) + n_flip + 1) - HW2;	// (n_P + n_flip + 1) - (HW2 - 1 - n_P - n_flip)
 
     if (n_flip == 0) {
-        ++search->n_nodes;
+        EGAROUCID_COUNT_SEARCH_NODE(search);
         #if USE_SEARCH_STATISTICS
             ++search->n_nodes_discs[63];
         #endif
@@ -98,7 +98,7 @@ static int vectorcall last2(Search *search, __m128i OP, int alpha, int beta, uin
     __m128i flipped;
     uint64_t opponent = _mm_extract_epi64(OP, 1);
 
-    ++search->n_nodes;
+    EGAROUCID_COUNT_SEARCH_NODE(search);
 #if USE_SEARCH_STATISTICS
     ++search->n_nodes_discs[62];
 #endif
@@ -123,7 +123,7 @@ static int vectorcall last2(Search *search, __m128i OP, int alpha, int beta, uin
         }
     }
 
-    ++search->n_nodes;
+    EGAROUCID_COUNT_SEARCH_NODE(search);
 #if USE_SEARCH_STATISTICS
     ++search->n_nodes_discs[62];
 #endif
@@ -174,7 +174,7 @@ static int vectorcall last3(Search *search, __m128i OP, int alpha, int beta, uin
     int v = -SCORE_INF;
     int pol = 1;
     do {
-        ++search->n_nodes;
+        EGAROUCID_COUNT_SEARCH_NODE(search);
 #if USE_SEARCH_STATISTICS
         ++search->n_nodes_discs[61];
 #endif
@@ -298,7 +298,7 @@ int last4(Search *search, int alpha, int beta PV_LAST4_PARAM) {
     int v = SCORE_INF;	// min stage
     int pol = 1;
     do {
-        ++search->n_nodes;
+        EGAROUCID_COUNT_SEARCH_NODE(search);
 #if USE_SEARCH_STATISTICS
         ++search->n_nodes_discs[60];
 #endif

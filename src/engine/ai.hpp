@@ -738,6 +738,19 @@ struct AI_TL_Early_Endgame_Decision {
           endgame_reserve_msec(0ULL) {}
 };
 
+#if EGAROUCID_GGS3_ROOT_WINNER_RECHECK_ENABLED
+inline double ai_tl_next_iteration_growth(uint64_t nodes, uint64_t previous_nodes,
+                                          uint64_t msec, uint64_t previous_msec) {
+    double growth = 1.0;
+    if (previous_nodes > 0ULL) {
+        growth = (double)nodes / (double)previous_nodes;
+    } else if (previous_msec > 0ULL) {
+        growth = (double)msec / (double)previous_msec;
+    }
+    return std::clamp(growth, 1.25, 3.0);
+}
+#endif
+
 inline AI_TL_Early_Endgame_Decision ai_tl_early_endgame_decision(
     int n_empties,
     int depth,
@@ -794,12 +807,17 @@ inline AI_TL_Early_Endgame_Decision ai_tl_early_endgame_decision(
         return decision;
     }
 
+#if EGAROUCID_GGS3_ROOT_WINNER_RECHECK_ENABLED
+    decision.node_growth = ai_tl_next_iteration_growth(iteration_nodes, previous_iteration_nodes,
+                                                       iteration_msec, previous_iteration_msec);
+#else
     if (previous_iteration_nodes > 0ULL) {
         decision.node_growth = (double)iteration_nodes / (double)previous_iteration_nodes;
     } else if (previous_iteration_msec > 0ULL) {
         decision.node_growth = (double)iteration_msec / (double)previous_iteration_msec;
     }
     decision.node_growth = std::max(1.25, std::min(3.0, decision.node_growth));
+#endif
     decision.predicted_next_mid_msec = std::max<uint64_t>(
         iteration_msec,
         (uint64_t)std::ceil((double)iteration_msec * decision.node_growth)
@@ -1371,7 +1389,105 @@ void iterative_deepening_search(Board board, int alpha, int beta, int depth, uin
 #endif
 }
 
+#if EGAROUCID_GGS3_SCREEN_NODE_BUDGET_ENABLED
+struct AI_TL_Screen_Node_Budget {
+    uint64_t nodes;
+    uint64_t winner_reserve_nodes;
+    uint64_t policy_verify_node_limit;
+
+    uint64_t remaining(uint64_t used) const {
+        return used < nodes ? nodes - used : 0ULL;
+    }
+};
+#endif
+
+#if EGAROUCID_GGS3_ROOT_WINNER_RECHECK_ENABLED
+struct AI_TL_Root_Winner {
+    int policy = MOVE_UNDEFINED;
+    int depth = 0;
+    double mpc = 0;
+};
+
+inline void ai_tl_ggs3_recheck_winner(Board &board, const std::vector<Clog_result> &clogs,
+    const AI_TL_Root_Winner &challenger, Search_result *result, bool use_multi_thread,
+    thread_id_t thread_id, uint64_t strt, std::chrono::steady_clock::time_point deadline,
+    bool *searching, bool show_log
+#if EGAROUCID_GGS3_SCREEN_NODE_BUDGET_ENABLED
+    , uint64_t recheck_nodes
+#endif
+) {
+    using Clock = std::chrono::steady_clock;
+    const auto started = Clock::now();
+    const AI_TL_Root_Winner incumbent{result->policy, result->depth, result->probability};
+    const int depth = incumbent.depth;
+    uint64_t nodes = 0ULL;
+
+    auto masked_value = [&](int move, int alpha, int beta, int &value) {
+        if (Clock::now() >= deadline || !global_searching || !search_cancellation_load(searching)) {
+            return false;
+        }
+        Search check(&board, MPC_93_LEVEL, use_multi_thread, false);
+        check.thread_id = thread_id;
+        check.tt_nonexact_bound_min_ply = 2;
+#if EGAROUCID_GGS3_SCREEN_NODE_BUDGET_ENABLED
+        if (nodes >= recheck_nodes) return false;
+        check.screen_node_limit = recheck_nodes - nodes;
+#endif
+        alignas(std::atomic_ref<bool>::required_alignment) bool checking = true;
+        auto finished = Clock::time_point::max();
+        auto task = std::async(std::launch::async, [&]() {
+            const auto raw = first_nega_scout_legal(&check, alpha, beta, depth, false, clogs,
+                                                    1ULL << move, strt, &checking);
+            finished = Clock::now();
+            return raw;
+        });
+        const bool ready = task.wait_until(deadline) == std::future_status::ready;
+        if (!ready) search_cancellation_store(&checking, false);
+        const auto raw = task.get();
+        nodes += check.n_nodes;
+        value = raw.first;
+        return ready && finished <= deadline && global_searching && search_cancellation_load(searching)
+            && raw.first != SCORE_UNDEFINED && raw.second == move;
+    };
+
+    const char *decision = "timeout";
+    int challenger_value = SCORE_UNDEFINED;
+    int incumbent_bound = SCORE_UNDEFINED;
+    if (masked_value(challenger.policy, -SCORE_MAX, SCORE_MAX, challenger_value)) {
+        if (challenger_value <= -SCORE_MAX) {
+            decision = "keep";
+        } else if (masked_value(incumbent.policy, challenger_value - 1, challenger_value, incumbent_bound)) {
+            decision = "keep";
+            if (incumbent_bound < challenger_value) {
+                result->policy = challenger.policy;
+                result->value = challenger_value;
+                result->probability = SELECTIVITY_PERCENTAGE[MPC_93_LEVEL];
+                decision = "replace";
+            }
+        }
+    }
+    result->nodes += nodes;
+    result->time = tim() - strt;
+    result->nps = calc_nps(result->nodes, result->time);
+    if (show_log) {
+        std::cerr << "ggs3-winner-recheck empties=" << HW2 - board.n_discs()
+                  << " current=" << idx_to_coord(incumbent.policy) << "@" << incumbent.depth
+                  << "/" << incumbent.mpc << "% remembered=" << idx_to_coord(challenger.policy)
+                  << "@" << challenger.depth << "/" << challenger.mpc << "%"
+                  << " compare=" << depth << "@93% result=" << decision
+                  << " challenger_value=" << challenger_value << " incumbent_bound=" << incumbent_bound
+                  << " nodes=" << nodes
+                  << " used_ms=" << std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - started).count()
+                  << std::endl;
+    }
+}
+#endif
+
+#if EGAROUCID_GGS3_SCREEN_NODE_BUDGET_ENABLED
+void iterative_deepening_search_time_limit(Board board, int alpha, int beta, bool show_log, std::vector<Clog_result> clogs, uint64_t use_legal, bool use_multi_thread, thread_id_t thread_id, Search_result *result, uint64_t time_limit, bool *searching, AI_TL_Iteration_Diagnostics *diagnostics = nullptr, bool conservative_start = false, const AI_TL_Screen_Node_Budget *screen = nullptr) {
+#else
 void iterative_deepening_search_time_limit(Board board, int alpha, int beta, bool show_log, std::vector<Clog_result> clogs, uint64_t use_legal, bool use_multi_thread, thread_id_t thread_id, Search_result *result, uint64_t time_limit, bool *searching, AI_TL_Iteration_Diagnostics *diagnostics = nullptr, bool conservative_start = false) {
+#endif
     const int n_usable_threads = thread_pool.get_max_thread_size(thread_id);
 #if EGAROUCID_GGS3_S34_EXACT_CAP_ENABLED
     auto s34_exact_deadline = std::chrono::steady_clock::time_point::max();
@@ -1403,6 +1519,14 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
     int aspiration_predicted = SCORE_UNDEFINED; // raw value of the previous completed main iteration
     int aspiration_researches = 0;
     bool policy_changed_before = true;
+#if EGAROUCID_GGS3_ROOT_WINNER_RECHECK_ENABLED
+    AI_TL_Root_Winner latest_winner, previous_winner;
+    const bool recheck_eligible = max_depth >= 45 && max_depth <= 50;
+#endif
+#if EGAROUCID_GGS3_SCREEN_NODE_BUDGET_ENABLED
+    // Screening uses the ordinary standalone ladder with one worker.
+    assert(!screen || (!use_multi_thread && diagnostics == nullptr));
+#endif
 #if IS_GGS_TOURNAMENT && IS_GGS_3MIN && defined(EGAROUCID_GGS3_KEEP_OLD_MPC_STEP) && EGAROUCID_GGS3_KEEP_OLD_MPC_STEP
     int ggs3_mid93_depth = 0;
     int ggs3_mid93_policy = MOVE_UNDEFINED;
@@ -1439,7 +1563,7 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
     uint64_t first_endgame_mid_nodes = 0ULL;
     double first_endgame_growth = 2.0;
 #endif
-#if EGAROUCID_EARLY_ENDGAME_SCHEDULE
+#if EGAROUCID_EARLY_ENDGAME_SCHEDULE || EGAROUCID_GGS3_ROOT_WINNER_RECHECK_ENABLED
     uint64_t previous_iteration_nodes = 0;
 #endif
 #if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
@@ -1450,7 +1574,10 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
 #if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
         if (ai_tl_ggs3_low_clock_limit(TIME_LIMIT_INF, diagnostics) == 0ULL) break;
 #endif
-#if EGAROUCID_EARLY_ENDGAME_SCHEDULE
+#if EGAROUCID_GGS3_SCREEN_NODE_BUDGET_ENABLED
+        if (screen && screen->remaining(result->nodes) == 0ULL) break;
+#endif
+#if EGAROUCID_EARLY_ENDGAME_SCHEDULE || EGAROUCID_GGS3_ROOT_WINNER_RECHECK_ENABLED
         const uint64_t prior_iteration_time = previous_iteration_time;
         const uint64_t prior_iteration_nodes = previous_iteration_nodes;
 #endif
@@ -1502,6 +1629,9 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
 #endif
         Search main_search(&board, main_mpc_level, use_multi_thread, false);
         main_search.thread_id = thread_id;
+#if EGAROUCID_GGS3_SCREEN_NODE_BUDGET_ENABLED
+        if (screen) main_search.screen_node_limit = screen->remaining(result->nodes);
+#endif
         std::pair<int, int> id_result;
         bool search_success = false;
         bool main_searching = true;
@@ -1818,6 +1948,12 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
 #endif
             id_result = f.get();
             search_success = true;
+#if EGAROUCID_GGS3_SCREEN_NODE_BUDGET_ENABLED
+            if (main_search.screen_node_interrupted) {
+                search_success = false;
+                if (show_log) std::cerr << "terminated node-budget" << std::endl;
+            }
+#endif
 #if EGAROUCID_GGS3_E45_STEP98_ENABLED
             if (e45_iteration) {
                 e45_step98.candidate98 = id_result;
@@ -1868,7 +2004,7 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
             main_iteration_time - early_pair_probe_elapsed_this_iteration : 1ULL;
 #endif
         previous_iteration_time = std::max<uint64_t>(1ULL, main_iteration_time);
-#if EGAROUCID_EARLY_ENDGAME_SCHEDULE
+#if EGAROUCID_EARLY_ENDGAME_SCHEDULE || EGAROUCID_GGS3_ROOT_WINNER_RECHECK_ENABLED
         previous_iteration_nodes = main_search.n_nodes;
 #endif
 #if IS_GGS_TOURNAMENT
@@ -2054,6 +2190,11 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
 #else
                     time_limit_verify = get_this_search_time_limit(time_limit, tim() - strt);
 #endif
+#if EGAROUCID_GGS3_SCREEN_NODE_BUDGET_ENABLED
+                    // The offline replay converts the per-recheck time cap to
+                    // nodes so host scheduling cannot change the cutoff.
+                    if (screen) time_limit_verify = get_this_search_time_limit(active_time_limit, tim() - strt);
+#endif
 #if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
                     time_limit_verify = ai_tl_ggs3_low_clock_limit(time_limit_verify, diagnostics);
 #endif
@@ -2080,6 +2221,15 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
                     Search candidate_verify_search(&board, verify_mpc_level, use_multi_thread, false);
                     candidate_verify_search.thread_id = thread_id;
                     candidate_verify_search.tt_nonexact_bound_min_ply = 2;
+#if EGAROUCID_GGS3_SCREEN_NODE_BUDGET_ENABLED
+                    if (screen) {
+                        if (policy_verify_nodes >= screen->policy_verify_node_limit) return false;
+                        candidate_verify_search.screen_node_limit = std::min(
+                            screen->remaining(result->nodes + policy_verify_nodes),
+                            screen->policy_verify_node_limit - policy_verify_nodes);
+                        if (candidate_verify_search.screen_node_limit == 0ULL) return false;
+                    }
+#endif
 #if EGAROUCID_GGS3_VERIFY_RESCUE_ENABLED
                     const bool rescue_eligible = diagnostics != nullptr && diagnostics->verify_rescue.eligible;
                     auto verify_f_deadline = verify_rescue_active ? diagnostics->verify_rescue.deadline : normal_verify_deadline;
@@ -2169,6 +2319,12 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
                     if (verify_f.wait_for(std::chrono::milliseconds(time_limit_verify)) == std::future_status::ready) {
 #endif
                         *value = verify_f.get().first;
+#if EGAROUCID_GGS3_SCREEN_NODE_BUDGET_ENABLED
+                        if (candidate_verify_search.screen_node_interrupted) {
+                            policy_verify_nodes += candidate_verify_search.n_nodes;
+                            return false;
+                        }
+#endif
 #if EGAROUCID_GGS3_E45_STEP98_ENABLED
                         if (e45_iteration && (e45_verify_finished_at > e45_step98.deadline ||
                                 !global_searching || !search_cancellation_load(searching) || *value == SCORE_UNDEFINED)) {
@@ -2487,6 +2643,14 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
 #if IS_GGS_TOURNAMENT
             ai_tl_record_recent_policy(diagnostics, result->policy);
 #endif
+#if EGAROUCID_GGS3_ROOT_WINNER_RECHECK_ENABLED
+            if (recheck_eligible && !main_is_end_search && !keep_previous_on_verify_timeout &&
+                id_result.first != SCORE_UNDEFINED && is_valid_policy(result->policy) &&
+                result->probability >= SELECTIVITY_PERCENTAGE[MPC_88_LEVEL]) {
+                if (result->policy != latest_winner.policy) previous_winner = latest_winner;
+                latest_winner = {result->policy, result->depth, result->probability};
+            }
+#endif
 #if EGAROUCID_GGS3_E45_STEP98_ENABLED
             if (e45_iteration) {
                 e45_step98.candidate98 = id_result;
@@ -2693,6 +2857,11 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
                     } else {
                         ++main_depth;
                         main_mpc_level = MPC_74_LEVEL;
+#if EGAROUCID_GGS3_MID_88_FIRST_ENABLED
+                        if (max_depth >= 47 && max_depth <= 50 && main_depth >= 32) {
+                            main_mpc_level = MPC_88_LEVEL;
+                        }
+#endif
                     }
                 }
             }
@@ -2717,6 +2886,42 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
                 }
             }
         }
+#if EGAROUCID_GGS3_ROOT_WINNER_RECHECK_ENABLED
+        if (recheck_eligible && search_success && !result->is_end_search && result->depth > 0 &&
+            global_searching && search_cancellation_load(searching)) {
+            const auto &challenger = latest_winner.policy == result->policy ? previous_winner : latest_winner;
+            if (is_valid_policy(challenger.policy) && (fallback_legal & (1ULL << challenger.policy)) &&
+                challenger.policy != result->policy && challenger.depth >= result->depth - 2) {
+                const auto now = std::chrono::steady_clock::now();
+                uint64_t remaining = get_this_search_time_limit(active_time_limit, tim() - strt);
+#if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+                remaining = ai_tl_ggs3_low_clock_limit(remaining, diagnostics);
+#endif
+                const double growth = ai_tl_next_iteration_growth(main_search.n_nodes, prior_iteration_nodes,
+                                                                  previous_iteration_time, prior_iteration_time);
+                uint64_t recheck_msec = std::min<uint64_t>(remaining, EGAROUCID_GGS3_ROOT_WINNER_RECHECK_MSEC);
+                bool next_will_not_fit = std::ceil(previous_iteration_time * growth) > remaining;
+#if EGAROUCID_GGS3_SCREEN_NODE_BUDGET_ENABLED
+                uint64_t recheck_nodes = UINT64_MAX;
+                if (screen) {
+                    const uint64_t nodes_left = screen->remaining(result->nodes);
+                    next_will_not_fit = std::ceil(main_search.n_nodes * growth) > nodes_left;
+                    recheck_nodes = std::min(nodes_left, screen->winner_reserve_nodes);
+                    recheck_msec = recheck_nodes ? remaining : 0ULL;
+                }
+#endif
+                if (recheck_msec > 0ULL && next_will_not_fit) {
+                    ai_tl_ggs3_recheck_winner(board, clogs, challenger, result, use_multi_thread, thread_id,
+                        strt, now + std::chrono::milliseconds(recheck_msec), searching, show_log
+#if EGAROUCID_GGS3_SCREEN_NODE_BUDGET_ENABLED
+                        , recheck_nodes
+#endif
+                    );
+                    break;
+                }
+            }
+        }
+#endif
 #if IS_GGS_TOURNAMENT
         if (
             diagnostics != nullptr &&
