@@ -76,6 +76,15 @@ constexpr uint_fast8_t ai_endgame_max_mpc_level(int n_empties) {
     if (n_empties >= 41 && n_empties <= 42) return MPC_999_LEVEL;
 #endif
 #if IS_GGS_3MIN
+#if defined(EGAROUCID_GGS3_MPC_CAP_41_46_999) && EGAROUCID_GGS3_MPC_CAP_41_46_999
+    #if (defined(EGAROUCID_GGS3_MPC_CAP_SHIFT) && EGAROUCID_GGS3_MPC_CAP_SHIFT) || \
+        (defined(EGAROUCID_GGS3_MPC_CAP_SHIFT_41_42) && EGAROUCID_GGS3_MPC_CAP_SHIFT_41_42) || \
+        EGAROUCID_GGS3_E45_STEP98
+        #error "Select only one GGS3 MPC cap policy"
+    #endif
+    static_assert(EGAROUCID_GGS3_MPC_CAP_41_46_999 == 1, "41-46 MPC cap override must be 0 or 1");
+    if (n_empties >= 41 && n_empties <= 46) return MPC_999_LEVEL;
+#endif
 #if defined(EGAROUCID_GGS3_MPC_CAP_SHIFT) && EGAROUCID_GGS3_MPC_CAP_SHIFT
     static_assert(EGAROUCID_GGS3_MPC_CAP_SHIFT == 1, "MPC cap shift must be 0 or 1");
     if (n_empties >= 41 && n_empties <= 42) return MPC_999_LEVEL;
