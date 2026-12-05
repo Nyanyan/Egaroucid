@@ -10,6 +10,7 @@
 #include <ctime>
 #include <functional>
 #include <memory>
+#include <string_view>
 #include <thread>
 #include "flipsight_protocol.hpp"
 #ifdef _WIN32
@@ -33,12 +34,20 @@ struct Endpoint {
     std::string host, path, origin;
     unsigned short port = 443;
     explicit Endpoint(const std::string& url) {
-        if (url.rfind("https://", 0) != 0 || url.find_first_of("\r\n\t @?#\\") != std::string::npos)
+#if defined(_WIN32) && defined(EGAROUCID_FLIPSIGHT_LOOPBACK_TEST)
+        // A dedicated test binary can only connect directly to the mock on 127.0.0.1.
+        if (url.rfind("http://127.0.0.1:", 0) != 0)
+            throw std::runtime_error("FlipSight mock requires http://127.0.0.1:<port>");
+        constexpr std::string_view scheme = "http://";
+#else
+        constexpr std::string_view scheme = "https://";
+#endif
+        if (!url.starts_with(scheme) || url.find_first_of("\r\n\t @?#\\") != std::string::npos)
             throw std::runtime_error("FlipSight API must be a credential-free HTTPS URL without query or fragment");
-        auto slash = url.find('/', 8);
-        std::string authority = url.substr(8, slash == std::string::npos ? slash : slash - 8);
+        auto slash = url.find('/', scheme.size());
+        std::string authority = url.substr(scheme.size(), slash == std::string::npos ? slash : slash - scheme.size());
         path = slash == std::string::npos ? "/" : url.substr(slash);
-        origin = "https://" + authority;
+        origin = url.substr(0, slash);
         auto colon = authority.find(':');
         host = authority.substr(0, colon);
         if (host.empty() || !std::all_of(host.begin(), host.end(), [](unsigned char c) {
@@ -131,6 +140,11 @@ class HttpTransport {
     Endpoint api;
     std::string token;
 #ifdef _WIN32
+#ifdef EGAROUCID_FLIPSIGHT_LOOPBACK_TEST
+    static constexpr DWORD proxy_type = WINHTTP_ACCESS_TYPE_NO_PROXY, request_flags = 0;
+#else
+    static constexpr DWORD proxy_type = WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, request_flags = WINHTTP_FLAG_SECURE;
+#endif
     struct Handle {
         HINTERNET value = nullptr;
         explicit Handle(HINTERNET h) : value(h) {
@@ -146,7 +160,7 @@ class HttpTransport {
             const std::function<void(const char*, size_t)>& chunk) {
         auto method = body ? L"POST" : L"GET";
         HINTERNET raw = WinHttpOpenRequest(connection.value, method, wide(path).c_str(), nullptr,
-            WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
+            WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, request_flags);
         if (!raw) throw std::runtime_error("FlipSight HTTPS request failed");
         std::atomic<HINTERNET> request(raw);
         std::atomic_bool finished(false);
@@ -299,7 +313,7 @@ class HttpTransport {
 public:
     HttpTransport(const std::string& url, const std::string& credential) : api(url), token(credential)
 #ifdef _WIN32
-        , session(WinHttpOpen(L"Egaroucid FlipSight", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+        , session(WinHttpOpen(L"Egaroucid FlipSight", proxy_type,
             WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0))
         , connection(WinHttpConnect(session.value, wide(api.host).c_str(), api.port, 0))
 #endif

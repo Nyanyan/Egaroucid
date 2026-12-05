@@ -12,6 +12,7 @@
 #endif
 #include "flipsight_session.hpp"
 #include "flipsight_book_learning.hpp"
+#include "flipsight_input.hpp"
 #include "option.hpp"
 #include "info.hpp"
 
@@ -227,7 +228,7 @@ public:
     }
 };
 
-inline int run(Options* options, const Event& log) {
+inline int run(Options* options, const Event& log, const std::filesystem::path& request_file) {
     if (options->flipsight_no_stream) {
         log("unsupported_option", {{"reason", "-flipsightnostream is unavailable: API v2 requires bot-stream"}}, true);
         return 1;
@@ -238,6 +239,7 @@ inline int run(Options* options, const Event& log) {
     interrupted = 0;
     auto old_int = std::signal(SIGINT, interrupt);
     auto old_term = std::signal(SIGTERM, interrupt);
+    DisconnectInput disconnect(request_file, log);
     RequestGate gate(options->flipsight_fixed_level && options->level <= 10);
     std::mutex transport_mutex;
     std::vector<std::unique_ptr<HttpTransport>> transports;
@@ -313,7 +315,7 @@ inline int run(Options* options, const Event& log) {
         };
     }
     int result = run_session(controller, call, stream, environment, log, [] { return interrupted != 0; }, {}, learn, archive,
-        [&](bool held) { ager.hold(held); });
+        [&](bool held) { ager.hold(held); }, &disconnect.flag());
     std::signal(SIGINT, old_int);
     std::signal(SIGTERM, old_term);
     return result;
@@ -334,10 +336,13 @@ inline int flipsight_client(Options* options) {
             std::filesystem::path(options->flipsight_log_dir) /
                 ("flipsight_" + std::to_string(stamp) + "_" + std::to_string(process) + ".jsonl") :
             std::filesystem::path(options->flipsight_log_file);
+        path = std::filesystem::absolute(path);
+        auto request = path;
+        request += ".fsdisconnect." + std::to_string(process) + ".request";
         flipsight::SessionLog session(path, options->flipsight_token);
         flipsight::Event log = [&](const std::string& event, flipsight::Json fields, bool error) { session.write(event, std::move(fields), error); };
-        log("session_started", {{"log_file", std::filesystem::absolute(path).string()}}, false);
-        try { return flipsight::run(options, log); }
+        log("session_started", {{"log_file", path.string()}, {"disconnect_request_file", request.string()}}, false);
+        try { return flipsight::run(options, log, request); }
         catch (...) { log("startup_failed", {{"reason", "Invalid connection settings or HTTPS initialization failed"}}, true); return 1; }
     } catch (...) { std::cerr << "[FlipSight] Cannot initialize session logging; check the log directory.\n"; return 1; }
 }

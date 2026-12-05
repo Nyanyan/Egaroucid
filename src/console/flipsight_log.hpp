@@ -93,6 +93,11 @@ class SessionLog {
         if (event == "stream_closing") return "Server closed the event stream (" + f.value("reason", std::string()) +
             "); reconnecting in " + std::to_string(f.value("retry_ms", Millis(0))) + " ms to refresh state.";
         if (event == "stream_connected") return "Event stream connected.";
+        if (event == "disconnect_requested") return "Disconnect requested. New challenges will no longer be accepted.";
+        if (event == "disconnect_waiting_for_match") return "Waiting for active FlipSight matches to finish.";
+        if (event == "disconnect_book_pending") return "Finishing pending FlipSight book work (" +
+            std::to_string(f.value("matches", 0)) + " match(es)).";
+        if (event == "disconnected") return "Disconnected from FlipSight.";
         if (event == "book_generation_started") return "Generating FlipSight book for match " + std::to_string(id) +
             " (" + std::to_string(f.value("threads", 1)) + " threads).";
         if (event == "book_generation_finished") return "Updated FlipSight book for match " + std::to_string(id) +

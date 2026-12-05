@@ -45,13 +45,14 @@ public:
 inline int run_session(Controller& controller, const Call& call, const Stream& stream,
         const Json& environment, const Event& log, const std::function<bool()>& interrupted,
         const ClosingPolicy& closing_policy = {}, const Learn& learn = {}, const Learn& archive = {},
-        const std::function<void(bool)>& hold_aging = {}) {
-    struct Update { Json event; Millis started, received; };
+        const std::function<void(bool)>& hold_aging = {}, const std::atomic_bool* disconnect_requested = nullptr) {
+    auto operator_requested = [&] { return disconnect_requested && disconnect_requested->load(); };
+    struct Update { Json event; Millis started, received; bool during_disconnect; };
     std::atomic_bool stop(false), reconnect(false), denied(false);
     std::atomic_bool accept_cancel(false);
     std::mutex mutex;
     std::condition_variable wake;
-    bool accepting = false, stream_open = false, stream_paused = false;
+    bool accepting = false, stream_open = false, stream_paused = false, drain_running = false;
     bool move_resync_pending = false;
     std::optional<Millis> last_move_reconnect;
     auto move_retry_delay = [&]() -> Millis {
@@ -79,8 +80,9 @@ inline int run_session(Controller& controller, const Call& call, const Stream& s
     };
     auto publish = [&](Json event, Millis started = 0) {
         std::lock_guard<std::mutex> lock(mutex);
-        if (incoming.size() < 128) incoming.push_back({std::move(event), started, now_ms()});
-        else { incoming.clear(); incoming.push_back({{{"type", "resync_required"}}, 0, now_ms()}); reconnect = true; }
+        const bool requested = operator_requested();
+        if (incoming.size() < 128) incoming.push_back({std::move(event), started, now_ms(), requested});
+        else { incoming.clear(); incoming.push_back({{{"type", "resync_required"}}, 0, now_ms(), requested}); reconnect = true; }
         wake.notify_all();
     };
     controller.disconnected();
@@ -95,12 +97,12 @@ inline int run_session(Controller& controller, const Call& call, const Stream& s
                     if (stop) break;
                     command = std::move(commands.front()); commands.pop_front();
                     acceptance = command.at("action") == "agent_accept";
-                    if (acceptance && accept_cancel) continue;
+                    if (acceptance && (accept_cancel || operator_requested())) continue;
                     accepting = acceptance;
                 }
                 auto& cancel = acceptance ? accept_cancel : stop;
                 int attempt = 0;
-                while (!stop && !cancel) {
+                while (!stop && !cancel && !(acceptance && operator_requested())) {
                     Reply reply;
                     try { reply = call(command, cancel); } catch (...) {}
                     if (cancel) break;
@@ -132,8 +134,8 @@ inline int run_session(Controller& controller, const Call& call, const Stream& s
             {
                 std::unique_lock<std::mutex> lock(mutex);
                 while (!stop) {
-                    if (stream_paused) {
-                        wake.wait(lock, [&] { return stop || !stream_paused; });
+                    if (stream_paused || (operator_requested() && !drain_running)) {
+                        wake.wait(lock);
                         continue;
                     }
                     auto delay = move_retry_delay();
@@ -170,7 +172,10 @@ inline int run_session(Controller& controller, const Call& call, const Stream& s
                 stream_open = false;
                 move_delay = move_retry_delay();
                 wake.notify_all();
-                if (stream_paused && closing.empty() && !server_retry) { backoff = 1; continue; }
+                if (stream_paused && (operator_requested() || (closing.empty() && !server_retry))) {
+                    backoff = 1;
+                    continue;
+                }
             }
             publish({{"type", "disconnected"}});
             if (stop) break;
@@ -199,7 +204,34 @@ inline int run_session(Controller& controller, const Call& call, const Stream& s
             if (closing != "replaced" && closing != "overflow" && closing != "server_shutdown") backoff = std::min(30, backoff * 2);
         }
     });
+    auto stop_network = [&] {
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            stop = true; reconnect = true; accept_cancel = true;
+        }
+        wake.notify_all();
+        controller.stop();
+        if (command_worker.joinable()) command_worker.join();
+        if (stream_worker.joinable()) stream_worker.join();
+    };
     bool awaiting_hello = true;
+    bool draining = false, waiting_logged = false, graceful = false;
+    auto begin_drain = [&] {
+        if (draining) return;
+        draining = true;
+        controller.drain();
+        std::lock_guard<std::mutex> lock(mutex);
+        accept_cancel = true;
+        std::erase_if(commands, [](const Json& command) { return command.at("action") == "agent_accept"; });
+        wake.notify_all();
+    };
+    auto finish_disconnect = [&](size_t remaining_books) {
+        if (graceful) return;
+        graceful = true;
+        if (remaining_books) log("disconnect_book_pending", {{"matches", remaining_books}}, false);
+        stop_network();
+        log("disconnected", Json::object(), false);
+    };
     std::set<Millis> accepted;
     int result = 0;
     try {
@@ -211,9 +243,11 @@ inline int run_session(Controller& controller, const Call& call, const Stream& s
                 incoming.swap(updates);
             }
             for (const auto& update : updates) {
+                if (update.during_disconnect) begin_drain();
                 const auto type = update.event.value("type", std::string());
                 if (type == "command_rejected") {
-                    accepted.erase(integer(update.event.at("match_id"))); controller.need_resync = true;
+                    accepted.erase(integer(update.event.at("match_id")));
+                    if (!draining) controller.need_resync = true;
                     continue;
                 }
                 if (type == "disconnected" || type == "resync_required") {
@@ -236,6 +270,14 @@ inline int run_session(Controller& controller, const Call& call, const Stream& s
                 }
                 if (controller.move_resync) break;
             }
+            if (operator_requested() && !draining) {
+                {
+                    std::lock_guard<std::mutex> lock(mutex);
+                    // Apply events received before the request before deciding which matches to finish.
+                    if (!incoming.empty() && !incoming.front().during_disconnect) continue;
+                }
+                begin_drain();
+            }
             if (controller.need_resync) {
                 std::lock_guard<std::mutex> lock(mutex);
                 controller.need_resync = false;
@@ -245,7 +287,19 @@ inline int run_session(Controller& controller, const Call& call, const Stream& s
                 controller.disconnected(); awaiting_hello = true; reconnect = true;
             }
             if (controller.denied) { denied = true; break; }
-            if (!pending_books.empty() && !controller.running()) {
+            const bool running = controller.running();
+            if (draining) {
+                std::lock_guard<std::mutex> lock(mutex);
+                if (running != drain_running) {
+                    drain_running = running;
+                    wake.notify_all();
+                }
+            }
+            if (draining && running && !waiting_logged) {
+                waiting_logged = true;
+                log("disconnect_waiting_for_match", Json::object(), false);
+            }
+            if ((draining || !pending_books.empty()) && !running) {
                 {
                     std::lock_guard<std::mutex> lock(mutex);
                     stream_paused = true;
@@ -256,17 +310,24 @@ inline int run_session(Controller& controller, const Call& call, const Stream& s
                 controller.disconnected();
                 awaiting_hello = true;
                 controller.stop();
+                size_t remaining_books = pending_books.size();
                 for (const auto& loss : pending_books) {
-                    if (stop || interrupted()) break;
+                    if ((!graceful && stop) || interrupted()) break;
+                    if (operator_requested()) finish_disconnect(remaining_books);
                     try { learn(loss); }
                     catch (const std::exception& error) {
                         log("book_generation_failed", {{"match_id", loss.snapshot.at("id")}, {"reason", error.what()}}, true);
                     } catch (...) {
                         log("book_generation_failed", {{"match_id", loss.snapshot.at("id")}}, true);
                     }
+                    --remaining_books;
                 }
                 pending_books.clear();
                 if (hold_aging) hold_aging(false);
+                if (operator_requested() && !interrupted() && (!stop || graceful)) {
+                    finish_disconnect(0);
+                    break;
+                }
                 std::lock_guard<std::mutex> lock(mutex);
                 accepted.clear();
                 accept_cancel = false;
@@ -286,7 +347,7 @@ inline int run_session(Controller& controller, const Call& call, const Stream& s
             }
             controller.tick();
             std::erase_if(accepted, [&](Millis id) { return !controller.pending(id); });
-            if (!awaiting_hello && pending_books.empty()) {
+            if (!operator_requested() && !awaiting_hello && pending_books.empty()) {
                 auto challenge = controller.pending_challenge(accepted);
                 if (challenge && accepted.insert(integer(challenge->at("match_id"))).second) {
                     std::lock_guard<std::mutex> lock(mutex);
@@ -295,10 +356,8 @@ inline int run_session(Controller& controller, const Call& call, const Stream& s
             }
         }
     } catch (...) { log("client_failed", Json::object(), true); result = 1; }
-    if (stop && !interrupted() && !denied) result = 1;
-    stop = true; reconnect = true; accept_cancel = true; wake.notify_all();
-    controller.stop();
-    command_worker.join(); stream_worker.join();
+    if (stop && !graceful && !interrupted() && !denied) result = 1;
+    stop_network();
     if (!pending_books.empty() && hold_aging) hold_aging(false);
     if (denied) { log("authentication_denied", Json::object(), true); result = 1; }
     log("stopped", {{"exit_code", result}}, false);

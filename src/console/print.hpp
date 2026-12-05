@@ -116,6 +116,10 @@ void print_commands_list() {
             std::cout << std::endl;
         }
     }
+#ifdef INCLUDE_FLIPSIGHT
+    std::cout << COUT_TAB << std::left << std::setw(COMMAND_HELP_TAB_SIZE) << "fsdisconnect"
+        << "(FlipSight) Finish current matches, disconnect, and exit after any book work." << std::endl;
+#endif
     std::cout << std::endl;
 }
 

@@ -171,6 +171,7 @@ private:
     Json bot_info = Json::object();
     bool synchronized = true;
     bool move_events = false;
+    bool draining = false;
     std::map<std::pair<Millis, int>, std::unique_ptr<Job>> jobs;
     std::vector<std::unique_ptr<Job>> retired;
     std::map<Millis, std::array<int, 2>> ids;
@@ -189,6 +190,11 @@ private:
         if (live != matches.end()) return &live->second;
         auto closed = closed_matches.find(id);
         return closed == closed_matches.end() ? nullptr : &closed->second;
+    }
+
+    static bool same_round(const Json& a, const Json& b) {
+        return a.value("room_created_at", Json()) == b.value("room_created_at", Json()) &&
+            a.value("round_no", Json()) == b.value("round_no", Json());
     }
 
     void close_match(Millis id, const Match& match, bool completed, const Match* previous = nullptr) {
@@ -297,6 +303,7 @@ private:
             fields["match_id"] = id;
             if (id <= 0) throw std::runtime_error("Move event for a non-bot match");
             auto found = matches.find(id);
+            if (draining && (found == matches.end() || !found->second.seen_running)) return;
             if (found == matches.end()) throw std::runtime_error("Unknown move event match");
             auto leg = integer(event.at("leg"));
             if (leg < 0 || leg > 1) throw std::runtime_error("Unknown move event leg");
@@ -386,21 +393,20 @@ public:
         for (const auto& snapshot : payload.at("matches")) {
             auto match_id = integer(snapshot.at("id"));
             const Match* previous = last_match(match_id);
+            const bool same_game = previous && same_round(snapshot, previous->snapshot);
+            if (draining && (!same_game || !previous->seen_running)) continue;
             if (previous && previous->server_now > server) {
                 log("stale_snapshot", {{"match_id", match_id}, {"server_now_ms", server},
                     {"current_server_now_ms", previous->server_now}}); continue;
             }
             const Json empty;
             const auto& state = snapshot.contains("state") ? snapshot.at("state") : empty;
-            bool same_game = false;
             if (previous) {
                 const auto& old = previous->snapshot;
                 if (match_id < 0) {
                     auto room = snapshot.value("room_created_at", Json()), old_room = old.value("room_created_at", Json());
                     if (room < old_room || (room == old_room && snapshot.value("round_no", 0) < old.value("round_no", 0))) continue;
                 }
-                same_game = snapshot.value("room_created_at", Json()) == old.value("room_created_at", Json()) &&
-                    snapshot.value("round_no", Json()) == old.value("round_no", Json());
                 const auto& old_state = old.contains("state") ? old.at("state") : empty;
                 if (same_game && state.is_object() && old_state.is_object() && state.contains("revision") &&
                         old_state.contains("revision") && integer(state["revision"]) < integer(old_state["revision"])) continue;
@@ -515,12 +521,13 @@ public:
         }
     }
     void disconnected() { synchronized = false; }
+    void drain() { draining = true; }
     bool pending(Millis match_id) const {
         auto found = matches.find(match_id);
         return found != matches.end() && found->second.snapshot.value("status", std::string()) == "pending";
     }
     std::optional<Json> pending_challenge(const std::set<Millis>& accepted = {}) const {
-        if (!synchronized) return {};
+        if (!synchronized || draining) return {};
         // Pending accepts reserve capacity until the stream acknowledges or removes the challenge.
         int capacity = std::clamp(bot_info.value("max_games", 2), 1, 8);
         const Json* candidate = nullptr;
@@ -559,7 +566,11 @@ public:
         if (type == "state") {
             update(event, *projected, received, true, finish);
             std::set<Millis> present;
-            for (const auto& match : event.at("matches")) present.insert(integer(match.at("id")));
+            for (const auto& match : event.at("matches")) {
+                auto id = integer(match.at("id"));
+                auto live = matches.find(id);
+                if (!draining || (live != matches.end() && same_round(match, live->second.snapshot))) present.insert(id);
+            }
             for (auto it = matches.begin(); it != matches.end();) {
                 const auto& [id, match] = *it++;
                 if (present.count(id)) continue;
