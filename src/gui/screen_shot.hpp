@@ -16,7 +16,10 @@ inline bool set_file_to_clipboard(const String& path, const Image* png_image = n
     if (!FileSystem::IsFile(path)) {
         return false;
     }
-    const std::wstring full_path = FileSystem::FullPath(path).toWstr();
+    // CF_HDROP consumers such as Firefox require native Windows separators;
+    // Siv3D's FullPath() uses '/', which Firefox rejects as an invalid file path.
+    const std::wstring full_path = FileSystem::NativePath(path);
+    if (full_path.empty()) return false;
     const size_t path_bytes = (full_path.size() + 2) * sizeof(wchar_t);
     // Release allocations only after Windows has taken ownership via SetClipboardData().
     using Clipboard_memory = std::unique_ptr<void, decltype(&GlobalFree)>;

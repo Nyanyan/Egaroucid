@@ -116,6 +116,18 @@ inline void check_image_file_clipboard(const String& path, bool expect_png) {
     require(!IsClipboardFormatAvailable(RegisterClipboardFormatW(L"image/svg+xml")), "Unexpected clipboard SVG data");
     require(OpenClipboard(static_cast<HWND>(Platform::Windows::Window::GetHWND())), "Could not read clipboard");
     struct Clipboard_close { ~Clipboard_close() { CloseClipboard(); } } close;
+    // Check the raw Windows path before Siv3D normalizes its separators. Firefox
+    // rejects CF_HDROP paths containing '/', even when PNG data is also present.
+    const HDROP files = static_cast<HDROP>(GetClipboardData(CF_HDROP));
+    require(files && DragQueryFileW(files, 0xFFFFFFFF, nullptr, 0) == 1, "Clipboard must contain one file");
+    const UINT path_length = DragQueryFileW(files, 0, nullptr, 0);
+    std::wstring native_path(path_length + 1, L'\0');
+    require(DragQueryFileW(files, 0, native_path.data(), path_length + 1) == path_length,
+        "Could not read raw clipboard file path");
+    native_path.resize(path_length);
+    require(native_path.find(L'/') == std::wstring::npos,
+        "Clipboard file path contains forward slashes rejected by Firefox");
+    require(native_path == FileSystem::NativePath(path), "Clipboard file path is not Windows-native");
     const HANDLE effect = GetClipboardData(RegisterClipboardFormatW(L"Preferred DropEffect"));
     const auto* value = effect ? static_cast<const DWORD*>(GlobalLock(effect)) : nullptr;
     const bool copy_effect = value && *value == DROPEFFECT_COPY;

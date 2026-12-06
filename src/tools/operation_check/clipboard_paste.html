@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Egaroucid clipboard paste check</title>
+<style>
+body { max-width: 850px; margin: 32px auto; padding: 0 20px; font: 16px/1.6 system-ui; }
+textarea { width: 100%; box-sizing: border-box; min-height: 90px; font: inherit; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #eee; padding: 16px; }
+img { max-width: 100%; border: 1px solid #aaa; }
+</style>
+<h1>PNG の貼り付け確認</h1>
+<p>Egaroucid で PNG を保存した後、下の欄をクリックして Ctrl+V で貼り付けてください。
+ファイルが 1 件表示され、画像の読み込みが成功することを確認します。このページは通信やアップロードを行いません。</p>
+<label for="target">貼り付け先</label>
+<textarea id="target" autofocus placeholder="ここに Ctrl+V で貼り付け"></textarea>
+<p id="status" role="status">貼り付け待ち</p>
+<pre id="report">まだ貼り付けられていません。</pre>
+<div id="previews"></div>
+<script>
+document.addEventListener('paste', async (event) => {
+  event.preventDefault();
+  const data = event.clipboardData;
+  const files = Array.from(data.files);
+  const result = {
+    types: Array.from(data.types),
+    items: Array.from(data.items, (item) => ({kind: item.kind, type: item.type})),
+    files: [],
+  };
+  document.getElementById('previews').replaceChildren();
+  document.getElementById('status').textContent = `${files.length} 件のファイルを受信`;
+  for (const file of files) {
+    const info = {name: file.name, type: file.type, size: file.size};
+    result.files.push(info);
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      info.bytesRead = bytes.length;
+      info.pngSignature = [137, 80, 78, 71, 13, 10, 26, 10].every((value, i) => bytes[i] === value);
+      const url = URL.createObjectURL(file);
+      try {
+        const image = new Image();
+        image.src = url;
+        await image.decode();
+        info.width = image.naturalWidth;
+        info.height = image.naturalHeight;
+        image.alt = file.name;
+        document.getElementById('previews').append(image);
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    } catch (error) {
+      info.error = String(error);
+    }
+  }
+  result.passed = files.length === 1 && result.files.every((file) =>
+    file.type === 'image/png' && file.pngSignature && file.width > 0 && file.height > 0 && !file.error);
+  document.getElementById('status').textContent = result.passed ? 'PASS: PNG の読み込み成功' : 'FAIL: PNG を読み込めません';
+  document.getElementById('report').textContent = JSON.stringify(result, null, 2);
+});
+</script>
+</html>
