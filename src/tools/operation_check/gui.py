@@ -194,6 +194,7 @@ def resources(ctx):
 CASES = [
     Case("resources", "Required resources and four language packs", resources),
     Case("startup", "Normal loading, initial board, rendering, shutdown", lambda ctx: simple(ctx, "startup")),
+    Case("stable-discs", "Rendered stable-disc markers match an exhaustive endgame oracle", lambda ctx: simple(ctx, "stable-discs")),
     Case("settings-defaults", "Old settings missing editor keys retain defaults", lambda ctx: simple(ctx, "settings-defaults")),
     Case("settings-invalid", "Invalid editor settings fall back/clamp", invalid_settings),
     Case("settings", "Save/reload settings and restart the GUI", settings),

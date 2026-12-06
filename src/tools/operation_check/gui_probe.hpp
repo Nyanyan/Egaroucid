@@ -154,6 +154,15 @@ class Gui_probe {
 
         if (case_name == U"startup" || case_name == U"scenes") {
             return;
+        } else if (case_name == U"stable-discs") {
+            // Independent exhaustive oracle fixture from test_display_stability.cpp.
+            // Includes discs that flip and later return to their original color.
+            data.history_elem.board = Board{0x7f0305474d7b7908ULL, 0x80fcfab8928486e7ULL};
+            data.graph_resources.nodes[0] = {data.history_elem};
+            data.menu_elements.show_stable_discs = true;
+            data.menu_elements.show_last_move = false;
+            data.menu_elements.show_last_flipped_discs = false;
+            data.menu_elements.show_play_ordering = false;
         } else if (case_name == U"settings-defaults" || case_name == U"settings-invalid") {
             const auto& settings = data.settings;
             require(settings.board_image_mark == (case_name == U"settings-invalid" ? BOARD_IMAGE_MARK_MAX : 0), "Mark default/clamp differs");
@@ -388,7 +397,7 @@ class Gui_probe {
     }
 
     void capture_scene(App& manager) {
-        if (++frames < 8) return; // Render the new scene before requesting its frame.
+        if (++frames < (case_name == U"stable-discs" ? 30 : 8)) return;
         if (!capturing) {
             ScreenCapture::RequestCurrentFrame();
             capturing = true;
@@ -407,6 +416,21 @@ class Gui_probe {
         require(colors.size() >= 8, "Rendered frame is blank or nearly uniform");
         const String name = case_name == U"scenes" ? scenes[scene_index] : U"Main_scene";
         require(frame.save(U"frame-" + name + U".png"), "Could not save rendered frame");
+        if (case_name == U"stable-discs") {
+            const auto& data = *manager.get();
+            uint64_t displayed = 0;
+            const double scale = data.window_state.window_scale;
+            for (int cell = 0; cell < HW2; ++cell) {
+                const int x = static_cast<int>((BOARD_SX + cell % HW * BOARD_CELL_SIZE + BOARD_CELL_SIZE / 2) * scale);
+                const int y = static_cast<int>((BOARD_SY + cell / HW * BOARD_CELL_SIZE + BOARD_CELL_SIZE / 2) * scale);
+                const auto pixel = frame[y][x];
+                const auto mark = data.colors.burlywood;
+                if (pixel.r == mark.r && pixel.g == mark.g && pixel.b == mark.b) {
+                    displayed |= 1ULL << (HW2_M1 - cell);
+                }
+            }
+            require(displayed == 0xffdbd7cfcfafc7e7ULL, "Rendered stable discs differ from exhaustive oracle");
+        }
         if (case_name == U"scenes" && ++scene_index < scenes.size()) {
             require(manager.changeScene(scenes[scene_index], 0), "Scene transition failed");
             frames = 0;
@@ -507,7 +531,7 @@ public:
                 log(U"Running case: " + case_name);
                 data.graph_resources.need_init = false;
                 check_case(data);
-                if (case_name != U"scenes" && case_name != U"startup") {
+                if (case_name != U"scenes" && case_name != U"startup" && case_name != U"stable-discs") {
                     finish(manager, true);
                     return;
                 }

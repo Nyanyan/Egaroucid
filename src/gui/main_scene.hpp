@@ -14,6 +14,7 @@
 #include <future>
 #include "./../engine/engine_all.hpp"
 #include "function/function_all.hpp"
+#include "function/display_stability.hpp"
 #include "draw.hpp"
 #include "screen_shot.hpp"
 
@@ -53,6 +54,7 @@ private:
     bool need_start_game_button;
     Umigame_status umigame_status;
     Book_accuracy_status book_accuracy_status;
+    Display_stability_cache display_stability;
     bool changing_scene;
     int taking_screen_shot_state;
     bool pausing_in_pass;
@@ -307,6 +309,8 @@ public:
         // stable drawing
         if (getData().menu_elements.show_stable_discs) {
             draw_stable_discs();
+        } else {
+            display_stability.stop();
         }
 
         // play ordering drawing
@@ -822,6 +826,7 @@ private:
 
     void stop_calculating() {
         std::cerr << "terminating calculation" << std::endl;
+        display_stability.stop();
         global_searching = false;
         clear_interrupted_calculation_flags();
         if (ai_status.ai_future.valid()) {
@@ -877,6 +882,7 @@ private:
     }
 
     void pause_calculating() {
+        display_stability.stop();
         ai_calculation_interrupted |= ai_status.ai_thinking;
         hint_calculation_interrupted |= ai_status.hint_calculating;
         analyze_calculation_interrupted |= ai_status.analyzing;
@@ -2184,7 +2190,7 @@ private:
     }
 
     void draw_stable_discs() {
-        uint64_t stable = calc_stability_bits(&getData().history_elem.board);
+        const uint64_t stable = display_stability.get(getData().history_elem.board, global_searching && !changing_scene);
         for (int cell = 0; cell < HW2; ++cell) {
             int x = BOARD_SX + (cell % HW) * BOARD_CELL_SIZE + BOARD_CELL_SIZE / 2;
             int y = BOARD_SY + (cell / HW) * BOARD_CELL_SIZE + BOARD_CELL_SIZE / 2;
