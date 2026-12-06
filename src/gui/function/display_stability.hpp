@@ -20,7 +20,28 @@ constexpr int DISPLAY_STABILITY_MAX_EMPTIES = 10;
 constexpr uint64_t DISPLAY_STABILITY_MAX_NODES = 2000000;
 constexpr int DISPLAY_STABILITY_MAX_MSEC = 250;
 
+// Precondition: at most one empty square. Only the side to move can fill it;
+// try the opponent only after a pass. Zero flips for both sides means game over.
+inline uint64_t display_stability_last_flips(Board board, uint64_t empty) {
+    if (empty == 0) {
+        return 0;
+    }
+    const uint_fast8_t cell = first_bit(&empty);
+    Flip flip;
+    calc_flip(&flip, &board, cell);
+    if (flip.flip == 0) {
+        board.pass();
+        calc_flip(&flip, &board, cell);
+    }
+    return flip.flip;
+}
+
 inline uint64_t display_stability_leaf_rules(Board board) {
+    const uint64_t occupied = board.player | board.opponent;
+    const uint64_t empty = ~occupied;
+    if ((empty & (empty - 1)) == 0) {
+        return occupied & ~display_stability_last_flips(board, empty);
+    }
     if (board.get_legal() == 0 && calc_legal(board.opponent, board.player) == 0) {
         return board.player | board.opponent; // Includes early game over.
     }
@@ -30,7 +51,8 @@ inline uint64_t display_stability_leaf_rules(Board board) {
 inline uint64_t calc_display_stability_rules(Board board) {
     const uint64_t occupied = board.player | board.opponent;
     const uint64_t proven = display_stability_leaf_rules(board);
-    if (proven == occupied) {
+    const uint64_t empty = ~occupied;
+    if (proven == occupied || (empty & (empty - 1)) == 0) {
         return proven;
     }
     uint64_t legal = board.get_legal();
@@ -80,6 +102,11 @@ private:
         if (candidates == 0) {
             return true;
         }
+        const uint64_t empty = ~(board.player | board.opponent);
+        if ((empty & (empty - 1)) == 0) {
+            candidates &= ~display_stability_last_flips(board, empty);
+            return true;
+        }
         uint64_t legal = board.get_legal();
         if (legal == 0) {
             if (passed) {
@@ -111,6 +138,10 @@ public:
 
     Display_stability_result run(Board board, uint64_t proven) {
         const uint64_t occupied = board.player | board.opponent;
+        const uint64_t empty = ~occupied;
+        if ((empty & (empty - 1)) == 0) {
+            return {occupied & ~display_stability_last_flips(board, empty), true, 0};
+        }
         if (proven == occupied) {
             return {proven, true, 0};
         }
@@ -180,7 +211,7 @@ public:
                 entries.erase(entries.begin());
             }
             const uint64_t stable = calc_display_stability_rules(board);
-            entries.push_back({board, stable, stable == (board.player | board.opponent) ||
+            entries.push_back({board, stable, board.n_discs() >= HW2 - 1 || stable == (board.player | board.opponent) ||
                 HW2 - board.n_discs() > DISPLAY_STABILITY_MAX_EMPTIES});
             it = entries.end() - 1;
         }

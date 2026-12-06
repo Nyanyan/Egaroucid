@@ -76,12 +76,44 @@ uint64_t wait_for_stability(Display_stability_cache& cache, Board board, uint64_
     return result;
 }
 
+void check_last_empty() {
+    // Both players could play a1, but only the current player's flips count.
+    const Board both_legal{0x204ULL, ~0x205ULL};
+    require(display_stability_last_flips(both_legal, 1) == 2, "Do not combine both players' final flips");
+    require(display_stability_last_flips(Board{both_legal.opponent, both_legal.player}, 1) == 0x200,
+        "Last move must respect the side to move");
+    require(display_stability_last_flips(Board{~5ULL, 4}, 1) == 2, "Last move after a forced pass differs");
+    require(display_stability_last_flips(Board{~1ULL, 0}, 1) == 0, "Double pass must leave all discs stable");
+    require(display_stability_leaf_rules(Board{~0ULL, 0}) == ~0ULL, "Full board must avoid an empty-bit lookup");
+
+    std::mt19937_64 random(670);
+    std::atomic<bool> cancelled{true};
+    Display_stability_cache cache;
+    for (int cell = 0; cell < 64; ++cell) {
+        const uint64_t empty = 1ULL << cell;
+        for (int sample = 0; sample < 32; ++sample) {
+            const uint64_t player = random() & ~empty;
+            Board board{player, ~(player | empty)};
+            for (int turn = 0; turn < 2; ++turn, board.pass()) {
+                const auto expected = reference_stable(board);
+                require(display_stability_leaf_rules(board) == expected, "Last-empty leaf differs from array oracle");
+                require(calc_display_stability_rules(board) == expected, "Last-empty display rules must be exact");
+                const auto result = Display_stability_search(cancelled, 0, -1).run(board, 0);
+                require(result.exact && result.nodes == 0 && result.stable == expected,
+                    "Last-empty result must not require any search budget");
+                require(cache.get(board, false) == expected, "Last-empty display must be complete synchronously");
+            }
+        }
+    }
+}
+
 int main() {
     try {
         bit_init();
         mobility_init();
         flip_init();
         stability_init();
+        check_last_empty();
         std::atomic<bool> cancelled{false};
         Board initial;
         initial.reset();
@@ -95,7 +127,9 @@ int main() {
         Board flip_back{0x7f0305474d7b7908ULL, 0x80fcfab8928486e7ULL};
         constexpr uint64_t FLIP_BACK_STABLE = 0xffdbd7cfcfafc7e7ULL;
         require(reference_stable(flip_back) == FLIP_BACK_STABLE, "Flip-back fixture changed");
-        require(calc_display_stability_rules(flip_back) == 0xffcbc7cfcdabc7e7ULL,
+        const auto flip_back_rules = calc_display_stability_rules(flip_back);
+        require((flip_back_rules & 0xffcbc7cfcdabc7e7ULL) == 0xffcbc7cfcdabc7e7ULL &&
+            (flip_back_rules & ~FLIP_BACK_STABLE) == 0,
             "Legal-move rules must improve the geometric stability mask");
         require(Display_stability_search(cancelled).run(flip_back, calc_display_stability_rules(flip_back)).stable == FLIP_BACK_STABLE,
             "Discs that flip back must remain unmarked");
@@ -182,7 +216,7 @@ int main() {
         require(!global_searching, "Display search changed engine cancellation state");
         std::cout << "PASS: " << checked << " positions agree with the independent exhaustive oracle; "
             << rule_improvements << " rule improvements, " << exact_improvements << " search improvements, "
-            << passes << " forced passes; cancellation, budgets and cache lifetime verified\n";
+            << passes << " forced passes; 4096 last-empty positions, cancellation, budgets and cache lifetime verified\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "FAIL: " << error.what() << '\n';
