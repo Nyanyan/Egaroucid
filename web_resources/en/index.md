@@ -185,6 +185,7 @@ I would like to thank these people for great contributions (in no particular ord
   - Ben Stokmans
   - seigot
   - Wanryu
+  - Keshii Ethereal
 - Translation
   - ZhangHengge (Simplified Chinese)
   - YuYutw123 (Traditional Chinese (Taiwan))
