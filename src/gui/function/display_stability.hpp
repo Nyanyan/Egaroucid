@@ -18,6 +18,7 @@
 
 constexpr int DISPLAY_STABILITY_MAX_EMPTIES = 11;
 constexpr int DISPLAY_STABILITY_MAX_MSEC = 150;
+constexpr int DISPLAY_STABILITY_RULE_DEPTH = 7;
 
 // Precondition: at most one empty square. Only the side to move can fill it;
 // try the opponent only after a pass. Zero flips for both sides means game over.
@@ -47,11 +48,15 @@ inline uint64_t display_stability_leaf_rules(Board board) {
     return calc_stability_bits(&board);
 }
 
-inline uint64_t calc_display_stability_rules(Board board) {
+inline uint64_t display_stability_rule_tree(Board board, uint64_t candidates, int depth,
+        const std::atomic<bool>* cancelled) {
+    if (cancelled && cancelled->load(std::memory_order_relaxed)) {
+        return 0;
+    }
     const uint64_t occupied = board.player | board.opponent;
-    const uint64_t proven = display_stability_leaf_rules(board);
+    const uint64_t proven = display_stability_leaf_rules(board) & candidates;
     const uint64_t empty = ~occupied;
-    if (proven == occupied || (empty & (empty - 1)) == 0) {
+    if (depth <= 0 || proven == candidates || (empty & (empty - 1)) == 0) {
         return proven;
     }
     uint64_t legal = board.get_legal();
@@ -59,19 +64,28 @@ inline uint64_t calc_display_stability_rules(Board board) {
         board.pass();
         legal = board.get_legal();
     }
-    // Strengthen the geometric rules with actual legal moves: a current disc
-    // is stable if EVERY next move leaves it unflipped and provably stable.
-    // This also handles forced moves/passes and lines that must become full.
-    uint64_t stable = occupied;
+    // Every continuation must leave a candidate unflipped and provably stable
+    // by the horizon. Passes do not consume a move. Only unresolved candidates
+    // need further traversal; once none remain, other branches cannot add any.
+    uint64_t stable = candidates & ~proven;
     for (uint_fast8_t cell = first_bit(&legal); legal; cell = next_bit(&legal)) {
         Flip flip;
         calc_flip(&flip, &board, cell);
-        stable &= ~flip.flip & display_stability_leaf_rules(board.move_copy(&flip));
-        if ((stable & ~proven) == 0) {
+        stable &= ~flip.flip;
+        if (stable == 0) {
+            break;
+        }
+        stable &= display_stability_rule_tree(board.move_copy(&flip), stable, depth - 1, cancelled);
+        if (stable == 0) {
             break;
         }
     }
     return proven | stable;
+}
+
+inline uint64_t calc_display_stability_rules(Board board, int depth = DISPLAY_STABILITY_RULE_DEPTH,
+        const std::atomic<bool>* cancelled = nullptr) {
+    return display_stability_rule_tree(board, board.player | board.opponent, depth, cancelled);
 }
 
 struct Display_stability_result {
@@ -153,6 +167,17 @@ public:
     }
 };
 
+inline Display_stability_result calculate_display_stability(Board board, const std::atomic<bool>& cancelled,
+        int max_msec = DISPLAY_STABILITY_MAX_MSEC) {
+    // Complete the seven-move rule proof at every game stage. The 150 ms budget
+    // applies only to the additional full traversal of eleven-empty endgames.
+    const uint64_t rules = calc_display_stability_rules(board, DISPLAY_STABILITY_RULE_DEPTH, &cancelled);
+    if (cancelled.load(std::memory_order_relaxed)) {
+        return {rules, false, 0};
+    }
+    return Display_stability_search(cancelled, max_msec).run(board, rules);
+}
+
 // Owned by the GUI scene. Results are keyed by BOTH bitboards, including turn,
 // so navigating or passing cannot display a result for a different position.
 class Display_stability_cache {
@@ -208,17 +233,17 @@ public:
             if (entries.size() == MAX_ENTRIES) {
                 entries.erase(entries.begin());
             }
-            const uint64_t stable = calc_display_stability_rules(board);
-            entries.push_back({board, stable, board.n_discs() >= HW2 - 1 || stable == (board.player | board.opponent) ||
-                HW2 - board.n_discs() > DISPLAY_STABILITY_MAX_EMPTIES});
+            // Keep drawing immediately while the seven-move proof runs in the
+            // background, including positions with more than eleven empties.
+            const uint64_t stable = calc_display_stability_rules(board, 1);
+            entries.push_back({board, stable, board.n_discs() >= HW2 - 1 || stable == (board.player | board.opponent)});
             it = entries.end() - 1;
         }
         if (allow_search && !it->searched && !future.valid()) {
             searching_board = board;
             cancelled.store(false, std::memory_order_relaxed);
-            const uint64_t proven = it->stable;
-            future = std::async(std::launch::async, [this, board, proven]() {
-                return Display_stability_search(cancelled).run(board, proven);
+            future = std::async(std::launch::async, [this, board]() {
+                return calculate_display_stability(board, cancelled);
             });
         }
         return it->stable;

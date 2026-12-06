@@ -65,6 +65,36 @@ uint64_t reference_stable(Board board) {
     return (board.player | board.opponent) & ~reference_ever_flipped(cells, 0);
 }
 
+// Independent fixed-depth reference: use array moves and intersect complete
+// child masks, without production's candidate filtering. Only the established
+// geometric/terminal leaf classifier is shared.
+uint64_t reference_rule_tree(const Cells& cells, int player, int depth) {
+    Board board{0, 0};
+    for (int cell = 0; cell < 64; ++cell) {
+        if (cells[cell] == player) board.player |= 1ULL << cell;
+        else if (cells[cell] == 1 - player) board.opponent |= 1ULL << cell;
+    }
+    const uint64_t occupied = board.player | board.opponent;
+    const uint64_t proven = display_stability_leaf_rules(board);
+    if (depth == 0 || proven == occupied) return proven;
+    uint64_t stable = occupied;
+    bool moved = false;
+    for (int cell = 0; cell < 64; ++cell) {
+        const uint64_t flips = reference_flips(cells, player, cell);
+        if (!flips) continue;
+        moved = true;
+        Cells child = cells;
+        child[cell] = player;
+        for (int i = 0; i < 64; ++i) {
+            if (flips & (1ULL << i)) child[i] = player;
+        }
+        stable &= ~flips & reference_rule_tree(child, 1 - player, depth - 1);
+        if ((stable & ~proven) == 0) return proven;
+    }
+    if (!moved) return reference_rule_tree(cells, 1 - player, depth);
+    return proven | stable;
+}
+
 uint64_t wait_for_stability(Display_stability_cache& cache, Board board, uint64_t expected) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
     uint64_t result;
@@ -112,7 +142,7 @@ void check_search_limits() {
     // an additional stable disc. The old node cap could not complete it.
     const Board eleven{0xf8f9ffc24fc00400ULL, 0x0606003c103c7b8eULL};
     std::atomic<bool> cancelled{false};
-    const auto rules = calc_display_stability_rules(eleven);
+    const auto rules = calc_display_stability_rules(eleven, 1);
     require(rules == 0xf8f8f0c000000080ULL, "Eleven-empty rule fixture changed");
     // Allow slow test machines time to complete; production uses 150 ms.
     const auto complete = Display_stability_search(cancelled, 5000).run(eleven, rules);
@@ -121,12 +151,59 @@ void check_search_limits() {
     const auto timed_out = Display_stability_search(cancelled, 1).run(eleven, rules);
     require(!timed_out.exact && timed_out.stable == rules,
         "Timeout must discard partial search results and return only enhanced rules");
+    const auto seven_rules = calc_display_stability_rules(eleven);
+    const auto fallback = calculate_display_stability(eleven, cancelled, -1);
+    require(!fallback.exact && fallback.stable == seven_rules,
+        "Full-search timeout must retain the completed seven-move rule proof");
 
     const Board twelve{eleven.player & (eleven.player - 1), eleven.opponent};
     const auto twelve_rules = calc_display_stability_rules(twelve);
     const auto skipped = Display_stability_search(cancelled).run(twelve, twelve_rules);
     require(!skipped.exact && skipped.nodes == 0 && skipped.stable == twelve_rules,
         "Twelve-empty positions must use rules without starting a traversal");
+}
+
+void check_seven_move_rules() {
+    const Board eight{0x7079c58d8993cd08ULL, 0x8e062a72166c22e3ULL};
+    const uint64_t exact = reference_stable(eight);
+    require(exact == 0xf0000204000000e3ULL, "Seven-move fixture changed");
+    require(calc_display_stability_rules(eight, 6) != exact,
+        "Fixture must need the seventh move to prove its extra stable discs");
+    require(calc_display_stability_rules(eight) == exact, "Default rules must reach seven moves");
+
+    // A sparse edited position outside the eleven-empty full-search threshold.
+    const Board sparse{0x0040000010800001ULL, 0x20081c0004139404ULL};
+    const uint64_t shallow = calc_display_stability_rules(sparse, 1);
+    const uint64_t seven = calc_display_stability_rules(sparse);
+    require(shallow == 1 && seven == 0x20081c0004030405ULL,
+        "Seven-move rules must also improve positions with more than eleven empties");
+    Cells cells;
+    for (int i = 0; i < 64; ++i) {
+        cells[i] = (sparse.player & (1ULL << i)) ? 0 : (sparse.opponent & (1ULL << i)) ? 1 : -1;
+    }
+    uint64_t previous = 0;
+    for (int depth = 0; depth <= 7; ++depth) {
+        const uint64_t rules = calc_display_stability_rules(sparse, depth);
+        require(rules == reference_rule_tree(cells, 0, depth), "Rule horizon differs from independent array traversal");
+        require((previous & ~rules) == 0, "A deeper rule proof lost stable discs");
+        previous = rules;
+    }
+    Board passed{~5ULL, 4};
+    require(calc_display_stability_rules(passed) == reference_stable(passed), "Pass changed rule depth semantics");
+
+    std::atomic<bool> cancelled{false};
+    const auto result = calculate_display_stability(sparse, cancelled, -1);
+    require(result.stable == seven && result.nodes == 0,
+        "Seven-move proof must finish independently of the full-search time budget");
+    cancelled.store(true);
+    require(calc_display_stability_rules(sparse, 7, &cancelled) == 0, "Rule traversal ignored cancellation");
+    Display_stability_cache cache;
+    require(cache.get(sparse, false) == shallow, "Paused display should retain its immediate shallow proof");
+    cache.get(sparse);
+    cache.stop();
+    require(wait_for_stability(cache, sparse, seven) == seven, "Background seven-move proof did not restart");
+    require(cache.get(eight, false) == calc_display_stability_rules(eight, 1), "Rule cache leaked another board's proof");
+    require(cache.get(sparse, false) == seven, "Cached seven-move proof was lost on navigation");
 }
 
 int main() {
@@ -137,6 +214,7 @@ int main() {
         stability_init();
         check_last_empty();
         check_search_limits();
+        check_seven_move_rules();
         std::atomic<bool> cancelled{false};
         Board initial;
         initial.reset();
@@ -168,13 +246,14 @@ int main() {
                 if (empties <= 6) {
                     const uint64_t expected = reference_stable(board);
                     const uint64_t rules = calc_display_stability_rules(board);
+                    const uint64_t shallow_rules = calc_display_stability_rules(board, 1);
                     const uint64_t old = calc_stability_bits(&board);
                     require((old & ~rules) == 0, "Display rules lost previously proven discs");
-                    require((rules & ~expected) == 0, "Rule-based display marked a flippable disc");
-                    const auto exact = Display_stability_search(cancelled).run(board, rules);
+                    require(rules == expected, "Seven-move rules must solve positions inside their horizon");
+                    const auto exact = Display_stability_search(cancelled).run(board, shallow_rules);
                     require(exact.exact && exact.stable == expected, "Bitboard search disagrees with exhaustive array oracle");
                     if (rules != old) ++rule_improvements;
-                    if (expected != rules) {
+                    if (expected != shallow_rules) {
                         ++exact_improvements;
                         fixture = board;
                     }
@@ -200,7 +279,7 @@ int main() {
         require(exact_improvements > 0, "Fixtures must exercise additional search proofs");
         require(passes > 0, "Fixtures must exercise forced passes");
 
-        const uint64_t rules = calc_display_stability_rules(fixture);
+        const uint64_t rules = calc_display_stability_rules(fixture, 1);
         const uint64_t expected = reference_stable(fixture);
         cancelled.store(true);
         const auto stopped = Display_stability_search(cancelled).run(fixture, rules);
@@ -238,7 +317,7 @@ int main() {
         std::cout << "PASS: " << checked << " positions agree with the independent exhaustive oracle; "
             << rule_improvements << " rule improvements, " << exact_improvements << " search improvements, "
             << passes << " forced passes; 4096 last-empty positions, 11/12-empty boundary, timeout fallback, "
-            << "removal of the node cap, cancellation and cache lifetime verified\n";
+            << "removal of the node cap, seven-move proofs, cancellation and cache lifetime verified\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "FAIL: " << error.what() << '\n';
