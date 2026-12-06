@@ -98,13 +98,35 @@ void check_last_empty() {
                 const auto expected = reference_stable(board);
                 require(display_stability_leaf_rules(board) == expected, "Last-empty leaf differs from array oracle");
                 require(calc_display_stability_rules(board) == expected, "Last-empty display rules must be exact");
-                const auto result = Display_stability_search(cancelled, 0, -1).run(board, 0);
+                const auto result = Display_stability_search(cancelled, -1).run(board, 0);
                 require(result.exact && result.nodes == 0 && result.stable == expected,
                     "Last-empty result must not require any search budget");
                 require(cache.get(board, false) == expected, "Last-empty display must be complete synchronously");
             }
         }
     }
+}
+
+void check_search_limits() {
+    // An eleven-empty fixture that requires over two million nodes and finds
+    // an additional stable disc. The old node cap could not complete it.
+    const Board eleven{0xf8f9ffc24fc00400ULL, 0x0606003c103c7b8eULL};
+    std::atomic<bool> cancelled{false};
+    const auto rules = calc_display_stability_rules(eleven);
+    require(rules == 0xf8f8f0c000000080ULL, "Eleven-empty rule fixture changed");
+    // Allow slow test machines time to complete; production uses 150 ms.
+    const auto complete = Display_stability_search(cancelled, 5000).run(eleven, rules);
+    require(complete.exact && complete.nodes > 2000000 && complete.stable == 0xf8f8f4c000000080ULL,
+        "Eleven-empty search must continue beyond the former node cap");
+    const auto timed_out = Display_stability_search(cancelled, 1).run(eleven, rules);
+    require(!timed_out.exact && timed_out.stable == rules,
+        "Timeout must discard partial search results and return only enhanced rules");
+
+    const Board twelve{eleven.player & (eleven.player - 1), eleven.opponent};
+    const auto twelve_rules = calc_display_stability_rules(twelve);
+    const auto skipped = Display_stability_search(cancelled).run(twelve, twelve_rules);
+    require(!skipped.exact && skipped.nodes == 0 && skipped.stable == twelve_rules,
+        "Twelve-empty positions must use rules without starting a traversal");
 }
 
 int main() {
@@ -114,6 +136,7 @@ int main() {
         flip_init();
         stability_init();
         check_last_empty();
+        check_search_limits();
         std::atomic<bool> cancelled{false};
         Board initial;
         initial.reset();
@@ -183,9 +206,7 @@ int main() {
         const auto stopped = Display_stability_search(cancelled).run(fixture, rules);
         require(!stopped.exact && stopped.stable == rules, "Cancellation must not promote unproven candidates");
         cancelled.store(false);
-        const auto limited = Display_stability_search(cancelled, 1).run(fixture, rules);
-        require(!limited.exact && limited.stable == rules, "Node limit must keep only proven discs");
-        const auto expired = Display_stability_search(cancelled, DISPLAY_STABILITY_MAX_NODES, -1).run(fixture, rules);
+        const auto expired = Display_stability_search(cancelled, -1).run(fixture, rules);
         require(!expired.exact && expired.stable == rules, "Deadline must keep only proven discs");
         const auto opening = Display_stability_search(cancelled).run(initial, 0);
         require(!opening.exact && opening.nodes == 0 && opening.stable == 0, "Do not enumerate early-game positions");
@@ -216,7 +237,8 @@ int main() {
         require(!global_searching, "Display search changed engine cancellation state");
         std::cout << "PASS: " << checked << " positions agree with the independent exhaustive oracle; "
             << rule_improvements << " rule improvements, " << exact_improvements << " search improvements, "
-            << passes << " forced passes; 4096 last-empty positions, cancellation, budgets and cache lifetime verified\n";
+            << passes << " forced passes; 4096 last-empty positions, 11/12-empty boundary, timeout fallback, "
+            << "removal of the node cap, cancellation and cache lifetime verified\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "FAIL: " << error.what() << '\n';

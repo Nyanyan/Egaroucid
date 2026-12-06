@@ -16,9 +16,8 @@
 #include "../../engine/evaluate.hpp"
 #include "../../engine/stability.hpp"
 
-constexpr int DISPLAY_STABILITY_MAX_EMPTIES = 10;
-constexpr uint64_t DISPLAY_STABILITY_MAX_NODES = 2000000;
-constexpr int DISPLAY_STABILITY_MAX_MSEC = 250;
+constexpr int DISPLAY_STABILITY_MAX_EMPTIES = 11;
+constexpr int DISPLAY_STABILITY_MAX_MSEC = 150;
 
 // Precondition: at most one empty square. Only the side to move can fill it;
 // try the opponent only after a pass. Zero flips for both sides means game over.
@@ -84,7 +83,6 @@ struct Display_stability_result {
 class Display_stability_search {
 private:
     const std::atomic<bool>& cancelled;
-    const uint64_t max_nodes;
     const std::chrono::steady_clock::time_point deadline;
     uint64_t nodes = 0;
 
@@ -92,7 +90,7 @@ private:
     // bit operations. No evaluation, score pruning, TT, or global search state.
     // Remove a disc on its FIRST flip, even if a later move restores its color.
     bool visit(Board board, uint64_t& candidates, bool passed = false) {
-        if (cancelled.load(std::memory_order_relaxed) || nodes >= max_nodes) {
+        if (cancelled.load(std::memory_order_relaxed)) {
             return false;
         }
         if ((nodes & 1023) == 0 && std::chrono::steady_clock::now() >= deadline) {
@@ -131,9 +129,8 @@ private:
 
 public:
     Display_stability_search(const std::atomic<bool>& cancelled_,
-            uint64_t max_nodes_ = DISPLAY_STABILITY_MAX_NODES,
             int max_msec = DISPLAY_STABILITY_MAX_MSEC)
-        : cancelled(cancelled_), max_nodes(max_nodes_),
+        : cancelled(cancelled_),
           deadline(std::chrono::steady_clock::now() + std::chrono::milliseconds(max_msec)) {}
 
     Display_stability_result run(Board board, uint64_t proven) {
@@ -149,8 +146,9 @@ public:
             return {proven, false, 0};
         }
         uint64_t candidates = occupied & ~proven;
-        const bool complete = visit(board, candidates);
-        // An interrupted traversal proves nothing about the surviving candidates.
+        const bool complete = visit(board, candidates) && std::chrono::steady_clock::now() < deadline;
+        // On cancellation or timeout, discard the traversal's candidates and
+        // return only the enhanced rule-based proof supplied by the caller.
         return {proven | (complete ? candidates : 0), complete, nodes};
     }
 };
@@ -178,7 +176,7 @@ private:
             for (auto& entry : entries) {
                 if (entry.board == searching_board) {
                     entry.stable = result.stable;
-                    entry.searched = true; // Also cache a budget-limited attempt.
+                    entry.searched = true; // Also cache a time-limited attempt.
                     break;
                 }
             }
