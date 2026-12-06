@@ -128,7 +128,7 @@ GUI側の結果とログは、各ケースのフォルダ内の`native-result.js
 | `game-files` | 対局JSON・CSVの保存と読込、棋譜、多言語の対局情報、複数行のメモ |
 | `annotations` | 局面ごとの注釈の保持と削除、進行の初期化、矢印と重複の拒否、全消去、マス単位の座標判定 |
 | `board-image-vector` | GUIのフォントと製品の保存処理によるSVG・EPS・PDF出力。座標・色の組合せで12ファイルを保存し、文字の輪郭と配置、各形式の構造、ビットマップを含まないことを確認 |
-| `board-image-clipboard` | WindowsでPNG・SVG・EPS・PDFをファイルとしてコピー。日本語・空白を含むファイルパス、コピー指定、画像データを含まないこと、保存失敗時にクリップボードが変わらないことを確認 |
+| `board-image-clipboard` | WindowsでPNGはファイルと画像データ（PNG・CF_DIBV5）、SVG・EPS・PDFはファイルのみをコピー。日本語・空白を含むパス、コピー指定、画像の色・透過、通常のスクリーンショットと盤面画像保存（座標あり・なし）、保存失敗時にクリップボードが変わらないことを確認 |
 | `forced-openings` | 登録した強制定石から合法な継続手が得られること |
 | `search` | GUIで初期化したエンジンの探索結果が合法手であること |
 | `scenes-english`, `scenes-japanese`, `scenes-simplified-chinese`, `scenes-traditional-chinese-taiwan` | 各言語で9画面の遷移と描画。メイン、文字列取込、盤面編集、対局情報、出力、盤面画像、定石設定、ショートカット設定、棋譜管理が対象 |
@@ -233,7 +233,7 @@ python src/tools/operation_check/book_probe.py LEARNED_EGBK3 --contains ORIGINAL
 # 指定棋譜の各局面が保存され、学習前より局面が増えたことを検証
 python src/tools/operation_check/book_probe.py LEARNED_EGBK3 --contains ORIGINAL_EGBK3 --transcript c4c3c2b2 --min-added 1 --report RUN_DIRECTORY/book-transcript.json
 
-# 保存したPNGの大きさ、指定ピクセル、透過と、クリップボードのファイルパス・内容の一致を検証
+# 保存したPNGの大きさ・色・透過、クリップボードのファイルパス・PNGデータの一致とCF_DIBV5の存在を検証
 python src/tools/operation_check/image_probe.py SAVED_PNG --size 420 420 --alpha 0,0,0 --clipboard-json RUN_DIRECTORY/fixture-image.json --report RUN_DIRECTORY/image-saved.json
 
 # 未実行も含めて全項目を集計（未確認の項目があれば終了コード1）

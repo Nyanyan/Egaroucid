@@ -19,6 +19,8 @@ def clipboard_image():
     kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]
     kernel32.GlobalLock.restype = ctypes.c_void_p
     kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+    kernel32.GlobalSize.argtypes = [wintypes.HGLOBAL]
+    kernel32.GlobalSize.restype = ctypes.c_size_t
     if not user32.OpenClipboard(None):
         raise RuntimeError("OpenClipboard failed")
     result = {"files": []}
@@ -40,6 +42,19 @@ def clipboard_image():
                 kernel32.GlobalUnlock(effect)
         result["has_image_data"] = any(user32.IsClipboardFormatAvailable(format_id) for format_id in
             (2, 8, 17, user32.RegisterClipboardFormatW("PNG"), user32.RegisterClipboardFormatW("image/svg+xml")))
+        result["has_dibv5"] = bool(user32.IsClipboardFormatAvailable(17))
+        result["png_matches_file"] = False
+        png = user32.GetClipboardData(user32.RegisterClipboardFormatW("PNG"))
+        pointer = kernel32.GlobalLock(png) if png else None
+        if pointer:
+            try:
+                if len(result["files"]) == 1:
+                    saved = Path(result["files"][0]["path"]).read_bytes()
+                    # GlobalSize may include allocation padding beyond the PNG bytes.
+                    result["png_matches_file"] = (saved.startswith(b"\x89PNG\r\n\x1a\n") and
+                        kernel32.GlobalSize(png) >= len(saved) and ctypes.string_at(pointer, len(saved)) == saved)
+            finally:
+                kernel32.GlobalUnlock(png)
     finally:
         user32.CloseClipboard()
     return result
@@ -69,12 +84,13 @@ if __name__ == "__main__":
         try:
             image = clipboard_image()
             (args.directory / "fixture-image.json").write_text(json.dumps(image), encoding="utf-8")
-            status.set("Image file recorded" if image["files"] else "No file on clipboard")
+            status.set("File and image recorded" if image["png_matches_file"] else
+                       "Image file recorded" if image["files"] else "No file on clipboard")
         except Exception as error:
             status.set(str(error))
     tk.Button(window, text="Copy text", command=copy_text).pack(pady=3)
     tk.Button(window, text="Record text", command=record_text).pack(pady=3)
-    tk.Button(window, text="Read clipboard file", command=record_image).pack(pady=3)
+    tk.Button(window, text="Read clipboard file and image", command=record_image).pack(pady=3)
     presets = tk.Frame(window)
     presets.pack(pady=8)
     def copy_preset(value):

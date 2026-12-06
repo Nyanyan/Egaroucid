@@ -1,6 +1,7 @@
 #pragma once
 #include <iostream>
 #include <cstring>
+#include <memory>
 #include "function/function_all.hpp"
 #include "function/board_image_vector.hpp"
 
@@ -9,40 +10,85 @@
 #include <ShlObj.h>
 #endif
 
-// The clipboard refers to the saved file, so file managers can paste it with its original format.
-inline bool set_file_to_clipboard(const String& path) {
+// File managers receive the saved file. PNG callers also supply its pixels for image editors.
+inline bool set_file_to_clipboard(const String& path, const Image* png_image = nullptr) {
 #ifdef _WIN32
     if (!FileSystem::IsFile(path)) {
         return false;
     }
     const std::wstring full_path = FileSystem::FullPath(path).toWstr();
     const size_t path_bytes = (full_path.size() + 2) * sizeof(wchar_t);
-    HGLOBAL files = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, sizeof(DROPFILES) + path_bytes);
+    // Release allocations only after Windows has taken ownership via SetClipboardData().
+    using Clipboard_memory = std::unique_ptr<void, decltype(&GlobalFree)>;
+    Clipboard_memory files{GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, sizeof(DROPFILES) + path_bytes), &GlobalFree};
     if (!files) {
         return false;
     }
-    auto* drop = static_cast<DROPFILES*>(GlobalLock(files));
+    auto* drop = static_cast<DROPFILES*>(GlobalLock(files.get()));
     if (!drop) {
-        GlobalFree(files);
         return false;
     }
     drop->pFiles = sizeof(DROPFILES);
     drop->fWide = TRUE;
     std::memcpy(reinterpret_cast<unsigned char*>(drop) + sizeof(DROPFILES), full_path.c_str(),
         (full_path.size() + 1) * sizeof(wchar_t));
-    GlobalUnlock(files);
+    GlobalUnlock(files.get());
 
     const UINT effect_format = RegisterClipboardFormatW(L"Preferred DropEffect");
-    HGLOBAL effect = GlobalAlloc(GMEM_MOVEABLE, sizeof(DWORD));
-    auto* effect_value = effect ? static_cast<DWORD*>(GlobalLock(effect)) : nullptr;
+    Clipboard_memory effect{GlobalAlloc(GMEM_MOVEABLE, sizeof(DWORD)), &GlobalFree};
+    auto* effect_value = effect ? static_cast<DWORD*>(GlobalLock(effect.get())) : nullptr;
     if (!effect_format || !effect_value) {
-        if (effect_value) GlobalUnlock(effect);
-        GlobalFree(files);
-        if (effect) GlobalFree(effect);
+        if (effect_value) GlobalUnlock(effect.get());
         return false;
     }
     *effect_value = DROPEFFECT_COPY;
-    GlobalUnlock(effect);
+    GlobalUnlock(effect.get());
+
+    Clipboard_memory png{nullptr, &GlobalFree};
+    Clipboard_memory dib{nullptr, &GlobalFree};
+    UINT png_format = 0;
+    if (png_image) {
+        if (png_image->isEmpty()) return false;
+        // Use the saved PNG bytes verbatim, including the original unassociated alpha.
+        const Blob png_blob{path};
+        png_format = RegisterClipboardFormatW(L"PNG");
+        if (png_blob.empty() || !png_format) return false;
+        png.reset(GlobalAlloc(GMEM_MOVEABLE, png_blob.size()));
+        void* png_data = png ? GlobalLock(png.get()) : nullptr;
+        if (!png_data) return false;
+        std::memcpy(png_data, png_blob.data(), png_blob.size());
+        GlobalUnlock(png.get());
+
+        const size_t pixel_bytes = png_image->size_bytes();
+        dib.reset(GlobalAlloc(GMEM_MOVEABLE, sizeof(BITMAPV5HEADER) + pixel_bytes));
+        auto* dib_data = dib ? static_cast<unsigned char*>(GlobalLock(dib.get())) : nullptr;
+        if (!dib_data) return false;
+        BITMAPV5HEADER header{};
+        header.bV5Size = sizeof(BITMAPV5HEADER);
+        header.bV5Width = png_image->width();
+        header.bV5Height = -png_image->height(); // Top-down, matching the captured image.
+        header.bV5Planes = 1;
+        header.bV5BitCount = 32;
+        header.bV5Compression = BI_BITFIELDS;
+        header.bV5SizeImage = static_cast<DWORD>(pixel_bytes);
+        header.bV5RedMask = 0x00FF0000;
+        header.bV5GreenMask = 0x0000FF00;
+        header.bV5BlueMask = 0x000000FF;
+        header.bV5AlphaMask = 0xFF000000;
+        header.bV5CSType = LCS_sRGB;
+        header.bV5Intent = LCS_GM_IMAGES;
+        std::memcpy(dib_data, &header, sizeof(header));
+        auto* dst = dib_data + sizeof(header);
+        // Windows bitmap consumers expect premultiplied BGRA pixels.
+        for (const Color& src : png_image->asArray()) {
+            const unsigned int alpha = src.a;
+            *dst++ = static_cast<unsigned char>((src.b * alpha + 127) / 255);
+            *dst++ = static_cast<unsigned char>((src.g * alpha + 127) / 255);
+            *dst++ = static_cast<unsigned char>((src.r * alpha + 127) / 255);
+            *dst++ = src.a;
+        }
+        GlobalUnlock(dib.get());
+    }
 
     // A real window must own the clipboard after EmptyClipboard(). Retry brief clipboard contention.
     const HWND owner = static_cast<HWND>(Platform::Windows::Window::GetHWND());
@@ -56,28 +102,44 @@ inline bool set_file_to_clipboard(const String& path) {
     }
     bool copied = false;
     if (opened) {
-        if (EmptyClipboard() && SetClipboardData(CF_HDROP, files)) {
-            files = nullptr; // Windows owns this allocation now.
+        // Empty once, then publish all representations without clearing each other.
+        if (EmptyClipboard()) {
+            auto publish = [](UINT format, Clipboard_memory& memory) {
+                if (!SetClipboardData(format, memory.get())) return false;
+                memory.release();
+                return true;
+            };
             copied = true;
-            if (SetClipboardData(effect_format, effect)) effect = nullptr;
+            if (png_image) {
+                copied &= publish(png_format, png);
+                copied &= publish(CF_DIBV5, dib);
+            }
+            copied &= publish(CF_HDROP, files);
+            copied &= publish(effect_format, effect);
         }
         CloseClipboard();
     }
-    if (files) GlobalFree(files);
-    if (effect) GlobalFree(effect);
     return copied;
 #else
     (void)path; // Siv3D has no file-copy API on the other platforms.
+    if (png_image) {
+        Clipboard::SetImage(*png_image);
+        return true;
+    }
     return false;
 #endif
 }
 
-inline void copy_saved_image_file(const String& path) {
+inline void copy_saved_image_file(const String& path, const Image* png_image = nullptr) {
     std::cerr << "board image saved to " << path.narrow();
-    if (set_file_to_clipboard(path)) {
-        std::cerr << " and copied to clipboard as a file" << std::endl;
+    if (set_file_to_clipboard(path, png_image)) {
+#ifdef _WIN32
+        std::cerr << (png_image ? " and copied to clipboard as a file and image" : " and copied to clipboard as a file") << std::endl;
+#else
+        std::cerr << " and copied to clipboard as an image" << std::endl;
+#endif
     } else {
-        std::cerr << "; failed to copy the file to clipboard" << std::endl;
+        std::cerr << "; failed to copy " << (png_image ? "the file and image" : "the file") << " to clipboard" << std::endl;
     }
 }
 
@@ -92,7 +154,7 @@ void take_screen_shot(double window_scale, std::string screenshot_dir, std::stri
     String img_date = Unicode::Widen(calc_date());
     String save_path = Unicode::Widen(screenshot_dir) + img_date + U"_" + Unicode::Widen(transcript) + U".png";
     if (image_clip.save(save_path)) {
-        copy_saved_image_file(save_path);
+        copy_saved_image_file(save_path, &image_clip);
     } else {
         std::cerr << "failed to save board image to " << save_path.narrow() << std::endl;
     }
@@ -186,7 +248,7 @@ void take_board_image_screen_shot(double window_scale, std::string screenshot_di
     String img_date = Unicode::Widen(calc_date());
     String save_path = Unicode::Widen(screenshot_dir) + img_date + U"_" + Unicode::Widen(transcript) + U".png";
     if (image_clip.save(save_path)) {
-        copy_saved_image_file(save_path);
+        copy_saved_image_file(save_path, &image_clip);
     } else {
         std::cerr << "failed to save board image to " << save_path.narrow() << std::endl;
     }

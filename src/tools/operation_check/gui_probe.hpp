@@ -103,6 +103,64 @@ inline void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
 
+#if SIV3D_PLATFORM(WINDOWS)
+inline void check_image_file_clipboard(const String& path, bool expect_png) {
+    Array<FilePath> copied;
+    require(Clipboard::GetFilePaths(copied) && copied.size() == 1 &&
+        FileSystem::FullPath(copied.front()) == FileSystem::FullPath(path), "Clipboard file path differs");
+    const UINT png_format = RegisterClipboardFormatW(L"PNG");
+    for (const UINT format : {static_cast<UINT>(CF_DIBV5), static_cast<UINT>(CF_DIB),
+        static_cast<UINT>(CF_BITMAP), png_format}) {
+        require((IsClipboardFormatAvailable(format) != FALSE) == expect_png, "Unexpected clipboard image formats");
+    }
+    require(!IsClipboardFormatAvailable(RegisterClipboardFormatW(L"image/svg+xml")), "Unexpected clipboard SVG data");
+    require(OpenClipboard(static_cast<HWND>(Platform::Windows::Window::GetHWND())), "Could not read clipboard");
+    struct Clipboard_close { ~Clipboard_close() { CloseClipboard(); } } close;
+    const HANDLE effect = GetClipboardData(RegisterClipboardFormatW(L"Preferred DropEffect"));
+    const auto* value = effect ? static_cast<const DWORD*>(GlobalLock(effect)) : nullptr;
+    const bool copy_effect = value && *value == DROPEFFECT_COPY;
+    if (value) GlobalUnlock(effect);
+    require(copy_effect, "Clipboard must copy, rather than move, the saved file");
+    if (!expect_png) return;
+
+    const Blob saved{path};
+    const HANDLE png = GetClipboardData(png_format);
+    const void* png_data = png ? GlobalLock(png) : nullptr;
+    const bool png_matches = png_data && GlobalSize(png) >= saved.size() &&
+        std::memcmp(png_data, saved.data(), saved.size()) == 0;
+    if (png_data) GlobalUnlock(png);
+    require(png_matches, "Clipboard PNG differs from the saved file");
+
+    const Image image{path};
+    require(!image.isEmpty(), "Saved clipboard PNG cannot be decoded");
+    const HANDLE dib = GetClipboardData(CF_DIBV5);
+    const auto* dib_data = dib ? static_cast<const unsigned char*>(GlobalLock(dib)) : nullptr;
+    Blob bitmap;
+    if (dib_data) {
+        bitmap = Blob{dib_data, GlobalSize(dib)};
+        GlobalUnlock(dib);
+    }
+    require(bitmap.size() >= sizeof(BITMAPV5HEADER) + image.size_bytes(), "Clipboard bitmap is truncated");
+    BITMAPV5HEADER header;
+    std::memcpy(&header, bitmap.data(), sizeof(header));
+    require(header.bV5Size == sizeof(header) && header.bV5Width == image.width() &&
+        header.bV5Height == -image.height() && header.bV5BitCount == 32 && header.bV5Planes == 1 &&
+        header.bV5Compression == BI_BITFIELDS && header.bV5SizeImage == image.size_bytes() &&
+        header.bV5RedMask == 0x00FF0000 && header.bV5GreenMask == 0x0000FF00 &&
+        header.bV5BlueMask == 0x000000FF && header.bV5AlphaMask == 0xFF000000,
+        "Clipboard bitmap header differs from the saved image");
+    const auto* pixels = reinterpret_cast<const unsigned char*>(bitmap.data()) + sizeof(header);
+    for (const Color& expected : image.asArray()) {
+        const unsigned int alpha = expected.a;
+        require(pixels[0] == (expected.b * alpha + 127) / 255 &&
+            pixels[1] == (expected.g * alpha + 127) / 255 &&
+            pixels[2] == (expected.r * alpha + 127) / 255 && pixels[3] == alpha,
+            "Clipboard bitmap pixels/alpha differ from the saved image");
+        pixels += 4;
+    }
+}
+#endif
+
 class Gui_probe {
     bool enabled = false;
     bool started = false;
@@ -339,7 +397,10 @@ class Gui_probe {
 #if SIV3D_PLATFORM(WINDOWS)
             const String folder = U"./document/screenshots/日本語 フォルダ/";
             require(FileSystem::CreateDirectories(folder), "Could not create clipboard test directory");
-            const Image png{8, 8, Color{36, 153, 114, 0}};
+            Image png{8, 5, Color{36, 153, 114, 0}};
+            png[0][1] = Color{210, 85, 31, 255};
+            png[2][3] = Color{36, 153, 114, 128};
+            png[4][7] = Color{17, 43, 209, 255};
             const String png_path = folder + U"盤面 画像.png";
             require(png.save(png_path), "Could not save clipboard PNG");
             const auto history = sample_history();
@@ -353,23 +414,15 @@ class Gui_probe {
                 paths.push_back(path);
             }
             for (const String& path : paths) {
-                require(set_file_to_clipboard(path), "Could not copy saved image file");
-                Array<FilePath> copied;
-                require(Clipboard::GetFilePaths(copied) && copied.size() == 1 &&
-                    FileSystem::FullPath(copied.front()) == FileSystem::FullPath(path), "Clipboard file path differs");
-                require(!IsClipboardFormatAvailable(CF_DIBV5) && !IsClipboardFormatAvailable(CF_DIB) &&
-                    !IsClipboardFormatAvailable(CF_BITMAP) && !IsClipboardFormatAvailable(RegisterClipboardFormatW(L"PNG")) &&
-                    !IsClipboardFormatAvailable(RegisterClipboardFormatW(L"image/svg+xml")), "Clipboard still contains an image");
-                require(OpenClipboard(static_cast<HWND>(Platform::Windows::Window::GetHWND())), "Could not read clipboard copy effect");
-                const HANDLE effect = GetClipboardData(RegisterClipboardFormatW(L"Preferred DropEffect"));
-                const auto* value = effect ? static_cast<const DWORD*>(GlobalLock(effect)) : nullptr;
-                const bool copy_effect = value && *value == DROPEFFECT_COPY;
-                if (value) GlobalUnlock(effect);
-                CloseClipboard();
-                require(copy_effect, "Clipboard must copy, rather than move, the saved file");
+                const bool is_png = path == png_path;
+                require(set_file_to_clipboard(path, is_png ? &png : nullptr), "Could not copy saved image file");
+                check_image_file_clipboard(path, is_png);
             }
             Clipboard::SetText(U"clipboard unchanged");
             require(!set_file_to_clipboard(folder + U"missing.png"), "Missing file was copied");
+            require(!set_file_to_clipboard(folder + U"missing.png", &png), "Missing PNG was copied");
+            const Image empty;
+            require(!set_file_to_clipboard(png_path, &empty), "Empty PNG image was copied");
             // An existing file used as a directory forces a write failure without permission changes.
             take_board_image_vector(png_path.narrow() + "/", "cannot-save", BOARD_IMAGE_FORMAT_PDF,
                 history.back(), edit, options, data.fonts, data.colors);
@@ -419,6 +472,32 @@ class Gui_probe {
         require(colors.size() >= 8, "Rendered frame is blank or nearly uniform");
         const String name = case_name == U"scenes" ? scenes[scene_index] : U"Main_scene";
         require(frame.save(U"frame-" + name + U".png"), "Could not save rendered frame");
+#if SIV3D_PLATFORM(WINDOWS)
+        if (case_name == U"board-image-clipboard") {
+            const std::string folder = "./document/screenshots/";
+            const double scale = manager.get()->window_state.window_scale;
+            for (const int mode : {0, 1, 2}) {
+                const String suffix = U"_clipboard-capture-" + Format(mode) + U".png";
+                const std::string transcript = "clipboard-capture-" + std::to_string(mode);
+                if (mode == 0) take_screen_shot(scale, folder, transcript);
+                else take_board_image_screen_shot(scale, folder, transcript, mode == 1);
+                Array<FilePath> copied;
+                require(Clipboard::GetFilePaths(copied) && copied.size() == 1 && copied.front().ends_with(suffix),
+                    "PNG capture did not copy its saved file");
+                check_image_file_clipboard(copied.front(), true);
+                const Image saved{copied.front()};
+                require(saved.size() == (mode == 2 ? Size{420, 420} : Size{447, 447}), "Wrong capture dimensions");
+                if (mode == 2) require(saved[0][0].a == 0, "Board image lost its transparent corner");
+            }
+            Clipboard::SetText(U"clipboard unchanged");
+            const std::string invalid_folder = folder + "日本語 フォルダ/盤面 画像.png/";
+            take_screen_shot(scale, invalid_folder, "cannot-save");
+            take_board_image_screen_shot(scale, invalid_folder, "cannot-save", false);
+            String text;
+            require(Clipboard::GetText(text) && text == U"clipboard unchanged", "Failed PNG save changed the clipboard");
+            result[U"png_capture_paths"] = 3;
+        }
+#endif
         if (stable_discs_case) {
             const auto& data = *manager.get();
             uint64_t displayed = 0;
@@ -536,7 +615,8 @@ public:
                 data.graph_resources.need_init = false;
                 check_case(data);
                 if (case_name != U"scenes" && case_name != U"startup" &&
-                    case_name != U"stable-discs" && case_name != U"stable-discs-rules") {
+                    case_name != U"stable-discs" && case_name != U"stable-discs-rules" &&
+                    case_name != U"board-image-clipboard") {
                     finish(manager, true);
                     return;
                 }

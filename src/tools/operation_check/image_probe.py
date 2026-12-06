@@ -28,7 +28,8 @@ def inspect_image(path, pixels, size=None, alphas=(), clipboard=None):
         files = clipboard.get("files", [])
         matches = (len(files) == 1 and Path(files[0].get("path", "")).resolve() == path.resolve() and
                    files[0].get("sha256") == result["sha256"] and clipboard.get("copy_effect") is True and
-                   clipboard.get("has_image_data") is False)
+                   clipboard.get("has_image_data") is True and clipboard.get("has_dibv5") is True and
+                   clipboard.get("png_matches_file") is True)
         result["clipboard_matches"] = matches
         result["passed"] &= matches
     return result
