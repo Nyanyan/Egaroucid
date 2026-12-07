@@ -5,7 +5,7 @@ from unittest.mock import patch
 import numpy as np
 
 from analyze_wthor_mismatches import distribution, move_summary, move_variation, variation_summary
-from plot_wthor_mismatches import loss_figure, move_figure, plt
+from plot_wthor_mismatches import agreement_figure, loss_figure, miss_loss_counts, miss_loss_figure, plt
 from policy_accuracy import TRANSFORM_MAPS, transform_bitboards
 from wthor_dataset import BOARD_DTYPE
 from wthor_mismatch_l10 import consistent_lookup, move_keys, summarize_model_loss
@@ -80,25 +80,38 @@ class MismatchFigureTests(unittest.TestCase):
     def test_figures_plot_percentages_and_leave_zero_miss_move_blank(self):
         results = {"human_loss": [distribution("all", np.array([0, 0, 1, 3])),
                                   distribution("miss", np.array([0, 1, 3]))],
-                   "by_move": [
-                       dict(played_lo=0, agreement_fraction=1., human_0_1_fraction_of_misses=None,
-                            human_ge_2_fraction_of_misses=None),
-                       dict(played_lo=1, agreement_fraction=.6, human_0_1_fraction_of_misses=.25,
-                            human_ge_2_fraction_of_misses=.75)]}
+                   "by_move": [dict(played_lo=0, agreement_fraction=1., misses=0, human_0_1=0, human_ge_2=0),
+                               dict(played_lo=1, agreement_fraction=.6, misses=4, human_0_1=1, human_ge_2=3)]}
+        sample = dict(played=np.array([0, 1, 1, 1, 1, 1]), hits=np.array([True, True, False, False, False, False]),
+                      human_loss=np.array([9, 9, 1, 2, 4, 30], dtype="u1"))
+        counts = miss_loss_counts(sample, results["by_move"])
+        np.testing.assert_array_equal(counts, [[0, 0, 0], [1, 1, 2]])
         with patch("plot_wthor_mismatches.save") as save:
             loss_figure(results, None)
-            move_figure(results, None)
-        loss, move = [call.args[0] for call in save.call_args_list]
+            agreement_figure(results, None)
+            miss_loss_figure(results, counts, None)
+        loss, agreement, composition = figures = [call.args[0] for call in save.call_args_list]
         try:
-            self.assertAlmostEqual(loss.get_figwidth() * 2.54, 16)
-            self.assertAlmostEqual(move.get_figwidth() * 2.54, 16)
+            for fig in figures:
+                self.assertAlmostEqual(fig.get_figwidth() * 2.54, 16)
             self.assertEqual(loss.axes[0].containers[0][0].get_height(), 50)
-            np.testing.assert_array_equal(move.axes[0].lines[0].get_ydata(), [100, 60])
-            self.assertEqual([len(bars) for bars in move.axes[1].containers], [1, 1])
-            self.assertEqual(move.axes[1].containers[1][0].get_height(), 75)
+            np.testing.assert_array_equal(agreement.axes[0].lines[0].get_ydata(), [100, 60])
+            bars = composition.axes[0].containers
+            self.assertEqual([len(group) for group in bars], [1, 1, 1])
+            self.assertEqual([group[0].get_height() for group in bars], [25, 25, 50])
+            self.assertEqual(bars[2][0].get_y(), 50)
+            for fig in (agreement, composition):
+                self.assertEqual(fig.axes[0].get_xlabel(), "その局面までの着手数")
+                self.assertTrue(all(label.get_visible() for label in fig.axes[0].get_xticklabels()))
         finally:
-            plt.close(loss)
-            plt.close(move)
+            for fig in figures:
+                plt.close(fig)
+
+    def test_loss_counts_must_match_results(self):
+        rows = [dict(played_lo=0, misses=1, human_0_1=0, human_ge_2=1)]
+        sample = dict(played=np.array([0]), hits=np.array([False]), human_loss=np.array([1], dtype="u1"))
+        with self.assertRaises(ValueError):
+            miss_loss_counts(sample, rows)
 
 
 if __name__ == "__main__":
