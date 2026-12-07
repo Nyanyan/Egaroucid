@@ -11,6 +11,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <random>
 #include <set>
 #include "flipsight_http.hpp"
 #include "flipsight_log.hpp"
@@ -146,7 +147,7 @@ public:
     struct Job {
         Leg leg;
         int id;
-        bool pondering, searching = true, sent = false, refresh = false, rejected = false;
+        bool pondering, searching = true, sent = false, rejected = false;
         bool move_stream_request = false, move_in_history = false;
         int attempts = 0;
         Millis started = 0, failed_at = 0, ready_at = 0;
@@ -168,6 +169,7 @@ private:
     // Only games that can still require an action belong in the scheduling loops.
     std::map<Millis, Match> matches;
     std::map<Millis, Match> closed_matches;
+    std::map<Millis, Millis> conflicts;
     Json bot_info = Json::object();
     bool synchronized = true;
     bool move_events = false;
@@ -184,6 +186,7 @@ private:
     int threads_per_board, level, allocated_threads;
     bool ponder;
     Millis transport_ms = 200;
+    std::mt19937 retry_random{std::random_device{}()};
 
     const Match* last_match(Millis id) const {
         auto live = matches.find(id);
@@ -512,13 +515,11 @@ public:
                 auto& job = *existing->second;
                 job.leg.deadline = leg.deadline;
                 job.leg.clock_deadline = leg.clock_deadline;
-                if (job.refresh && received >= job.failed_at && (full || started >= job.failed_at)) {
-                    log("move_retry_refreshed", job_fields(job));
-                    job.refresh = false;
-                    job.ready_at = std::max(job.ready_at, received + std::min<Millis>(5000, 250 * (1 << std::min(job.attempts, 4))));
-                }
             }
+            auto conflict = conflicts.find(match_id);
+            if (conflict != conflicts.end() && received > conflict->second) conflicts.erase(conflict);
         }
+        if (full) std::erase_if(conflicts, [&](const auto& entry) { return received > entry.second; });
     }
     void disconnected() { synchronized = false; }
     void drain() { draining = true; }
@@ -588,6 +589,11 @@ public:
             *projected, received, false, finish, event.value("record", Json()));
     }
     void tick(Millis now = now_ms()) {
+        // A 409 discards only that move. Fresh news of the same match cancels this recovery request.
+        for (auto i = conflicts.begin(); i != conflicts.end();) {
+            if (now - i->second >= 1000) { need_resync = true; i = conflicts.erase(i); }
+            else ++i;
+        }
         for (auto i = retired.begin(); i != retired.end();) {
             auto& job = **i;
             bool search_done = !job.search.valid() || ready(job.search);
@@ -729,18 +735,33 @@ public:
                     auto fields = job_fields(job); fields["http_status"] = reply.status;
                     fields["code"] = reply.error; fields["attempt"] = job.attempts;
                     log("move_failed", fields, true);
-                    job.refresh = true;
                     job.failed_at = now_ms();
                     job.rejected = reply.error == "illegal_move" || (reply.status >= 400 && reply.status < 500 &&
                         reply.status != 408 && reply.status != 409 && reply.status != 429);
-                    if (job.rejected || job.attempts >= 5) job.sent = true;
-                    need_resync = true;
+                    if (reply.status == 409) {
+                        job.sent = true;
+                        conflicts[job.leg.match_id] = job.failed_at;
+                    } else if (job.rejected || denied) {
+                        job.sent = true;
+                    } else {
+                        // Retry this board on its own; other boards retain their valid state and keep moving.
+                        double unit = std::generate_canonical<double, 32>(retry_random);
+                        Millis base = job.attempts <= 4 ? 200 + static_cast<Millis>(unit * 300) :
+                            std::min<Millis>(30000, 1000LL << std::min(job.attempts - 4, 5)) + static_cast<Millis>(unit * 1000);
+                        Millis delay = std::max(base, reply.retry_after);
+                        Millis left = job.leg.deadline - now;
+                        if (left < 100) job.sent = true;
+                        else {
+                            if (delay >= left) delay = std::min(base, left / 2);
+                            job.ready_at = now + delay;
+                        }
+                    }
                 }
             }
             // Pacing delays only this move. Other searches, moves, and polls keep running.
             Millis emergency = std::max<Millis>(100, transport_ms * 2);
-            bool can_send = now >= job.ready_at || job.leg.deadline - now < emergency + 1000;
-            if (job.result && !job.sent && !job.refresh && !job.send.valid() && can_send && !job.cancel &&
+            bool can_send = now >= job.ready_at || (job.attempts == 0 && job.leg.deadline - now < emergency + 1000);
+            if (job.result && !job.sent && !job.send.valid() && can_send && !job.cancel &&
                     now < job.leg.deadline && !(job.leg.match_id < 0 && job.result->policy == 64)) {
                 ++job.attempts;
                 auto body = job.leg.move_request(job.result->policy,

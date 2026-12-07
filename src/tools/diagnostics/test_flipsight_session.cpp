@@ -145,7 +145,10 @@ int main() try {
             while (!stop && !accepts) std::this_thread::sleep_for(std::chrono::milliseconds(1));
             match["status"] = "running";
             consume({{"type", "match"}, {"view", "agent"}, {"match", match}, {"server_now_ms", server + 2}});
-            while (!stop && !reconnect) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            while (!stop && moves < 2) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            match["status"] = "finished"; match["state"]["revision"] = 2;
+            consume({{"type", "match"}, {"view", "agent"}, {"match", match}, {"record", {{"result", "loss"}}}, {"server_now_ms", server + 2}});
+            while (!stop) std::this_thread::sleep_for(std::chrono::milliseconds(1));
         } else {
             while (!stop && moves < 2) std::this_thread::sleep_for(std::chrono::milliseconds(1));
             match["status"] = "finished"; match["state"]["revision"] = 2;
@@ -166,9 +169,9 @@ int main() try {
     auto began = now_ms();
     int result = run_session(controller, call, stream, {{"engine_threads", 2}}, logger,
         [&] { return finished || now_ms() - began > 8000; });
-    require(result == 0 && finished && environments == 1 && accepts == 1 && moves == 2 && connections == 2 &&
-        searches == 1 && old_hellos == 2,
-        "v2 must report environment once, accept stream challenges, reconnect and replay only after fresh state");
+    require(result == 0 && finished && environments == 1 && accepts == 1 && moves == 2 && connections == 1 &&
+        searches == 1 && old_hellos == 1,
+        "v2 must report environment once, accept stream challenges and retry a transient move without reconnecting");
     Controller admission(2, -1, false, {}, call, [](int, int) {});
     auto pending = match_fixture(), other = pending; other["id"] = 124;
     admission.update({{"bot", {{"id", 1}, {"max_games", 1}}}, {"matches", {pending, other}},

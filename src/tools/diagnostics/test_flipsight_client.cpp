@@ -262,13 +262,13 @@ int main() {
         };
         Controller controller(4, -1, false, instant, api, quota);
         controller.update(data, now_ms(), now_ms());
-        settle(controller, [&] { auto j = controller.job(123, 0); return j && j->refresh; });
+        settle(controller, [&] { auto j = controller.job(123, 0); return j && j->attempts == 1 && j->ready_at > now_ms(); });
         for (int i = 0; i < 5; ++i) controller.tick();
-        require(calls == 1, "uncertain move replayed without a fresh state");
+        require(calls == 1 && !controller.need_resync, "a transient move must wait locally without resyncing all boards");
         data["server_now_ms"] = 100001;
         controller.update(data, now_ms(), now_ms());
         settle(controller, [&] { auto j = controller.job(123, 0); return j && j->sent; }, 1000);
-        require(calls == 2, "fresh unchanged revision should retry exactly once");
+        require(calls == 2, "an unchanged revision should retry exactly once");
         controller.stop();
     }
     {
