@@ -87,7 +87,7 @@ void check_move_resync() {
         return MoveResult{};
     }, call, [](int, int) {}, [](int) {}, [] {}, logger);
     auto policy = ClosingPolicy{};
-    policy.move_resync_interval_ms = 2700;
+    policy.resync_merge_ms = 120;
     Millis second_start = 0, third_start = 0;
     auto stream = [&](std::atomic_bool& stop, const std::function<void(const Json&)>& consume, const std::atomic_bool& reconnect) {
         int connection = ++connections;
@@ -112,7 +112,7 @@ void check_move_resync() {
     int result = run_session(controller, call, stream, Json::object(), logger,
         [&] { return recovered || now_ms() - started > 7500; }, policy);
     require(result == 0 && bad_events == 2 && recovered == 1 && connections == 3 && move_hellos == 3 &&
-        third_start - second_start >= policy.move_resync_interval_ms,
+        third_start - second_start >= policy.resync_merge_ms,
         "bad deltas must log once per stream and reconnect with backoff before taking a fresh state");
 }
 

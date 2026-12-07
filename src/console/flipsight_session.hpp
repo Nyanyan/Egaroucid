@@ -18,8 +18,27 @@ struct ClosingPolicy {
     Millis replaced_wait_ms = 30000, replaced_max_ms = 900000, replaced_window_ms = 600000, replaced_clear_ms = 600000;
     int replaced_repeat = 3;
     Millis resync_wait_ms = 200;
-    Millis move_resync_interval_ms = 90000;
+    Millis resync_window_ms = 600000, resync_merge_ms = 3000;
+    size_t resync_budget = 5;
     Millis environment_retry_ms = 30000;
+};
+
+// Counts voluntary resyncs only. Transport failures and server closing lines use their own waits.
+class ResyncBudget {
+    ClosingPolicy policy;
+    std::deque<Millis> requested;
+public:
+    enum Decision { start, merged, in_flight, exhausted };
+    explicit ResyncBudget(const ClosingPolicy& value = {}) : policy(value) {}
+    Decision request(Millis now, bool healthy, bool reconnecting) {
+        while (!requested.empty() && now - requested.front() >= policy.resync_window_ms) requested.pop_front();
+        if (!healthy || reconnecting) return in_flight;
+        if (!requested.empty() && now - requested.back() < policy.resync_merge_ms) return merged;
+        if (requested.size() >= policy.resync_budget) return exhausted;
+        requested.push_back(now);
+        return start;
+    }
+    size_t count() const { return requested.size(); }
 };
 
 class ReplacedBackoff {
@@ -53,13 +72,9 @@ inline int run_session(Controller& controller, const Call& call, const Stream& s
     std::atomic_bool accept_cancel(false);
     std::mutex mutex;
     std::condition_variable wake;
-    bool accepting = false, stream_open = false, stream_paused = false, drain_running = false;
-    bool move_resync_pending = false;
-    std::optional<Millis> last_move_reconnect;
-    auto move_retry_delay = [&]() -> Millis {
-        if (!move_resync_pending || !last_move_reconnect) return 0;
-        return std::max<Millis>(0, *last_move_reconnect + closing_policy.move_resync_interval_ms - now_ms());
-    };
+    bool accepting = false, stream_open = false, stream_healthy = false, stream_paused = false, drain_running = false;
+    ResyncBudget resync_budget(closing_policy);
+    bool resync_pending = false;
     std::deque<Update> incoming;
     struct Command { Json body; Millis ready_at = 0; int attempts = 0; };
     std::deque<Command> commands{{Json{{"action", "agent_environment"}, {"environment", environment}}}};
@@ -85,7 +100,7 @@ inline int run_session(Controller& controller, const Call& call, const Stream& s
         std::lock_guard<std::mutex> lock(mutex);
         const bool requested = operator_requested();
         if (incoming.size() < 128) incoming.push_back({std::move(event), started, now_ms(), requested});
-        else { incoming.clear(); incoming.push_back({{{"type", "resync_required"}}, 0, now_ms(), requested}); reconnect = true; }
+        else { incoming.clear(); incoming.push_back({{{"type", "resync_required"}}, 0, now_ms(), requested}); }
         wake.notify_all();
     };
     controller.disconnected();
@@ -160,29 +175,27 @@ inline int run_session(Controller& controller, const Call& call, const Stream& s
                         wake.wait(lock);
                         continue;
                     }
-                    auto delay = move_retry_delay();
-                    if (!delay) break;
-                    wake.wait_for(lock, std::chrono::milliseconds(delay));
+                    break;
                 }
                 if (stop) break;
-                if (move_resync_pending) {
-                    last_move_reconnect = now_ms();
-                    move_resync_pending = false;
-                }
                 reconnect = false;
                 stream_open = true;
+                stream_healthy = false;
             }
             auto began = now_ms();
             Millis retry = backoff * 1000;
             Millis server_retry = 0, connected_at = 0;
-            Millis move_delay = 0;
             std::string closing;
             try {
                 auto response = stream(stop, [&](const Json& event) {
                     const auto type = event.value("type", std::string());
                     // The server closes the connection right after its closing line; only the reason is needed.
                     if (type == "closing") { closing = closing_reason(event.value("reason", Json())); return; }
-                    if (type == "hello" && !connected_at) connected_at = now_ms();
+                    if (type == "hello") {
+                        if (!connected_at) connected_at = now_ms();
+                        std::lock_guard<std::mutex> lock(mutex);
+                        stream_healthy = true;
+                    }
                     publish(event, began);
                 }, reconnect);
                 if (response.status == 401 || response.status == 403) { denied = true; stop = true; }
@@ -192,7 +205,7 @@ inline int run_session(Controller& controller, const Call& call, const Stream& s
             {
                 std::lock_guard<std::mutex> lock(mutex);
                 stream_open = false;
-                move_delay = move_retry_delay();
+                stream_healthy = false;
                 wake.notify_all();
                 if (stream_paused && (operator_requested() || (closing.empty() && !server_retry))) {
                     backoff = 1;
@@ -204,17 +217,19 @@ inline int run_session(Controller& controller, const Call& call, const Stream& s
             auto ended = now_ms();
             replaced.connection_ended(connected_at ? ended - connected_at : 0);
             if (closing == "replaced") {
-                retry = std::max(move_delay, replaced.next(ended, unit(random)));
+                retry = replaced.next(ended, unit(random));
                 backoff = 1;
                 log("stream_replaced", {{"retry_ms", retry}, {"recent_closes", replaced.recent_closes()},
                     {"window_minutes", closing_policy.replaced_window_ms / 60000}}, true);
             } else if (closing == "overflow" || closing == "server_shutdown") {
-                retry = std::max(move_delay, closing_policy.resync_wait_ms);
+                retry = closing_policy.resync_wait_ms;
                 backoff = 1;
                 log("stream_closing", {{"reason", closing}, {"retry_ms", retry}}, true);
+            } else if (reconnect) {
+                retry = std::max(closing_policy.resync_wait_ms, server_retry);
+                log("stream_resync", {{"retry_ms", retry}}, true);
             } else {
                 if (ended - began >= 30000) { backoff = 1; retry = std::max<Millis>(1000, server_retry); }
-                retry = std::max(retry, move_delay);
                 Json fields = {{"retry_ms", retry}};
                 if (!closing.empty()) fields["reason"] = closing;
                 log("stream_retry", fields, true);
@@ -223,7 +238,7 @@ inline int run_session(Controller& controller, const Call& call, const Stream& s
                 std::unique_lock<std::mutex> lock(mutex);
                 wake.wait_for(lock, std::chrono::milliseconds(retry), [&] { return stop.load(); });
             }
-            if (closing != "replaced" && closing != "overflow" && closing != "server_shutdown") backoff = std::min(30, backoff * 2);
+            if (!reconnect && closing != "replaced" && closing != "overflow" && closing != "server_shutdown") backoff = std::min(30, backoff * 2);
         }
     });
     auto stop_network = [&] {
@@ -274,6 +289,7 @@ inline int run_session(Controller& controller, const Call& call, const Stream& s
                 }
                 if (type == "disconnected" || type == "resync_required") {
                     controller.disconnected(); awaiting_hello = true;
+                    if (type == "resync_required") controller.need_resync = true;
                     continue;
                 }
                 if (awaiting_hello && type != "hello") continue;
@@ -282,6 +298,8 @@ inline int run_session(Controller& controller, const Call& call, const Stream& s
                     if (type == "hello") {
                         awaiting_hello = false;
                         log("stream_connected", {{"api", 2}, {"moves", update.event.value("moves", Json()) == true}}, false);
+                    } else if (type == "state" && update.event.value("view", std::string()) == "agent" && !controller.need_resync) {
+                        resync_pending = false;
                     }
                 } catch (const Json::exception& error) {
                     log("invalid_server_state", {{"source", "stream"}, {"json_error_id", error.id}}, true);
@@ -300,13 +318,18 @@ inline int run_session(Controller& controller, const Call& call, const Stream& s
                 }
                 begin_drain();
             }
-            if (controller.need_resync) {
+            if (std::exchange(controller.need_resync, false) || resync_pending) {
                 std::lock_guard<std::mutex> lock(mutex);
-                controller.need_resync = false;
-                // A first malformed delta can recover promptly. Space repeated recovery connections
-                // even if the previous stream closed before the controller saw the malformed event.
-                if (std::exchange(controller.move_resync, false)) move_resync_pending = true;
-                controller.disconnected(); awaiting_hello = true; reconnect = true;
+                controller.move_resync = false;
+                auto decision = resync_budget.request(now_ms(), stream_open && stream_healthy, reconnect);
+                resync_pending = decision == ResyncBudget::merged;
+                if (decision == ResyncBudget::start) {
+                    controller.disconnected(); awaiting_hello = true; reconnect = true;
+                    log("stream_resync_requested", {{"recent_reconnects", resync_budget.count()}}, true);
+                } else if (decision == ResyncBudget::exhausted) {
+                    log("stream_resync_skipped", {{"recent_reconnects", resync_budget.count()},
+                        {"window_ms", closing_policy.resync_window_ms}}, true);
+                }
             }
             if (controller.denied) { denied = true; break; }
             const bool running = controller.running();
