@@ -41,6 +41,10 @@ public:
     size_t count() const { return requested.size(); }
 };
 
+inline Millis stream_retry_delay(int backoff, double random01) {
+    return std::min(30, backoff) * 1000LL + std::clamp<Millis>(static_cast<Millis>(random01 * 1000), 0, 999);
+}
+
 class ReplacedBackoff {
     ClosingPolicy policy;
     std::deque<Millis> closes;
@@ -184,7 +188,7 @@ inline int run_session(Controller& controller, const Call& call, const Stream& s
                 stream_healthy = false;
             }
             auto began = now_ms();
-            Millis retry = backoff * 1000;
+            Millis retry = 0;
             Millis server_retry = 0, connected_at = 0;
             std::string closing;
             try {
@@ -194,6 +198,7 @@ inline int run_session(Controller& controller, const Call& call, const Stream& s
                     if (type == "closing") { closing = closing_reason(event.value("reason", Json())); return; }
                     if (type == "hello") {
                         if (!connected_at) connected_at = now_ms();
+                        backoff = 1;
                         std::lock_guard<std::mutex> lock(mutex);
                         stream_healthy = true;
                     }
@@ -201,7 +206,6 @@ inline int run_session(Controller& controller, const Call& call, const Stream& s
                 }, reconnect);
                 if (response.status == 401 || response.status == 403) { denied = true; stop = true; }
                 server_retry = response.retry_after;
-                retry = std::max(retry, response.retry_after);
             } catch (...) { if (!stop) log("stream_failed", Json::object(), true); }
             {
                 std::lock_guard<std::mutex> lock(mutex);
@@ -230,7 +234,7 @@ inline int run_session(Controller& controller, const Call& call, const Stream& s
                 retry = std::max(closing_policy.resync_wait_ms, server_retry);
                 log("stream_resync", {{"retry_ms", retry}}, true);
             } else {
-                if (ended - began >= 30000) { backoff = 1; retry = std::max<Millis>(1000, server_retry); }
+                retry = std::max(stream_retry_delay(backoff, unit(random)), server_retry);
                 Json fields = {{"retry_ms", retry}};
                 if (!closing.empty()) fields["reason"] = closing;
                 log("stream_retry", fields, true);
