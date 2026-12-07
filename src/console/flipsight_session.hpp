@@ -18,7 +18,7 @@ struct ClosingPolicy {
     Millis replaced_wait_ms = 30000, replaced_max_ms = 900000, replaced_window_ms = 600000, replaced_clear_ms = 600000;
     int replaced_repeat = 3;
     Millis resync_wait_ms = 200;
-    Millis resync_window_ms = 600000, resync_merge_ms = 3000;
+    Millis resync_window_ms = 600000, resync_merge_ms = 3000, state_wait_ms = 3000;
     size_t resync_budget = 5;
     Millis environment_retry_ms = 30000;
 };
@@ -75,6 +75,7 @@ inline int run_session(Controller& controller, const Call& call, const Stream& s
     bool accepting = false, stream_open = false, stream_healthy = false, stream_paused = false, drain_running = false;
     ResyncBudget resync_budget(closing_policy);
     bool resync_pending = false;
+    std::optional<Millis> state_due;
     std::deque<Update> incoming;
     struct Command { Json body; Millis ready_at = 0; int attempts = 0; };
     std::deque<Command> commands{{Json{{"action", "agent_environment"}, {"environment", environment}}}};
@@ -289,6 +290,7 @@ inline int run_session(Controller& controller, const Call& call, const Stream& s
                 }
                 if (type == "disconnected" || type == "resync_required") {
                     controller.disconnected(); awaiting_hello = true;
+                    state_due.reset();
                     if (type == "resync_required") controller.need_resync = true;
                     continue;
                 }
@@ -297,8 +299,10 @@ inline int run_session(Controller& controller, const Call& call, const Stream& s
                     controller.event(update.event, update.received, update.started, completed);
                     if (type == "hello") {
                         awaiting_hello = false;
+                        state_due = update.received + closing_policy.state_wait_ms;
                         log("stream_connected", {{"api", 2}, {"moves", update.event.value("moves", Json()) == true}}, false);
                     } else if (type == "state" && update.event.value("view", std::string()) == "agent" && !controller.need_resync) {
+                        state_due.reset();
                         resync_pending = false;
                     }
                 } catch (const Json::exception& error) {
@@ -318,6 +322,11 @@ inline int run_session(Controller& controller, const Call& call, const Stream& s
                 }
                 begin_drain();
             }
+            if (state_due && now_ms() >= *state_due) {
+                state_due.reset();
+                controller.need_resync = true;
+                log("stream_state_timeout", {{"wait_ms", closing_policy.state_wait_ms}}, true);
+            }
             if (std::exchange(controller.need_resync, false) || resync_pending) {
                 std::lock_guard<std::mutex> lock(mutex);
                 controller.move_resync = false;
@@ -325,6 +334,7 @@ inline int run_session(Controller& controller, const Call& call, const Stream& s
                 resync_pending = decision == ResyncBudget::merged;
                 if (decision == ResyncBudget::start) {
                     controller.disconnected(); awaiting_hello = true; reconnect = true;
+                    state_due.reset();
                     log("stream_resync_requested", {{"recent_reconnects", resync_budget.count()}}, true);
                 } else if (decision == ResyncBudget::exhausted) {
                     log("stream_resync_skipped", {{"recent_reconnects", resync_budget.count()},
