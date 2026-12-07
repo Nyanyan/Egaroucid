@@ -19,6 +19,7 @@ struct ClosingPolicy {
     int replaced_repeat = 3;
     Millis resync_wait_ms = 200;
     Millis move_resync_interval_ms = 90000;
+    Millis environment_retry_ms = 30000;
 };
 
 class ReplacedBackoff {
@@ -60,7 +61,9 @@ inline int run_session(Controller& controller, const Call& call, const Stream& s
         return std::max<Millis>(0, *last_move_reconnect + closing_policy.move_resync_interval_ms - now_ms());
     };
     std::deque<Update> incoming;
-    std::deque<Json> commands{Json{{"action", "agent_environment"}, {"environment", environment}}};
+    struct Command { Json body; Millis ready_at = 0; int attempts = 0; };
+    std::deque<Command> commands{{Json{{"action", "agent_environment"}, {"environment", environment}}}};
+    std::set<Millis> pending_accepts;
     std::deque<FinishedMatch> pending_books;
     FinishMatch completed;
     if (learn || archive) completed = [&](FinishedMatch match) {
@@ -69,7 +72,7 @@ inline int run_session(Controller& controller, const Call& call, const Stream& s
             pending_books.push_back(std::move(match));
             std::lock_guard<std::mutex> lock(mutex);
             accept_cancel = true;
-            std::erase_if(commands, [](const Json& command) { return command.at("action") == "agent_accept"; });
+            std::erase_if(commands, [](const Command& command) { return command.body.at("action") == "agent_accept"; });
             wake.notify_all();
         } else if (archive) {
             try { archive(match); }
@@ -89,35 +92,54 @@ inline int run_session(Controller& controller, const Call& call, const Stream& s
     std::thread command_worker([&] {
         try {
             while (!stop) {
-                Json command;
+                Command scheduled;
                 bool acceptance;
                 {
                     std::unique_lock<std::mutex> lock(mutex);
-                    wake.wait(lock, [&] { return stop || !commands.empty(); });
+                    while (!stop) {
+                        auto ready = std::find_if(commands.begin(), commands.end(), [](const Command& c) { return c.ready_at <= now_ms(); });
+                        if (ready != commands.end()) {
+                            scheduled = std::move(*ready); commands.erase(ready);
+                            break;
+                        }
+                        if (commands.empty()) wake.wait(lock);
+                        else {
+                            auto first = std::min_element(commands.begin(), commands.end(),
+                                [](const Command& a, const Command& b) { return a.ready_at < b.ready_at; });
+                            wake.wait_for(lock, std::chrono::milliseconds(std::max<Millis>(1, first->ready_at - now_ms())));
+                        }
+                    }
                     if (stop) break;
-                    command = std::move(commands.front()); commands.pop_front();
+                    const auto& command = scheduled.body;
                     acceptance = command.at("action") == "agent_accept";
-                    if (acceptance && (accept_cancel || operator_requested())) continue;
+                    if (acceptance && (accept_cancel || operator_requested() || !pending_accepts.count(integer(command.at("match_id"))))) continue;
                     accepting = acceptance;
                 }
+                const auto& command = scheduled.body;
                 auto& cancel = acceptance ? accept_cancel : stop;
-                int attempt = 0;
-                while (!stop && !cancel && !(acceptance && operator_requested())) {
+                if (!stop && !cancel && !(acceptance && operator_requested())) {
+                    const auto attempted_at = now_ms();
                     Reply reply;
                     try { reply = call(command, cancel); } catch (...) {}
-                    if (cancel) break;
                     if (reply.status == 401 || reply.status == 403) { denied = true; stop = true; wake.notify_all(); break; }
-                    if (reply.ok()) break;
-                    bool transient = reply.status == 0 || reply.status == 408 || reply.status == 429 || reply.status >= 500;
-                    if (!transient) {
-                        log("command_failed", {{"action", command.at("action")}, {"http_status", reply.status}}, true);
-                        if (command.at("action") == "agent_accept") publish({{"type", "command_rejected"}, {"match_id", command.at("match_id")}});
-                        break;
+                    if (!cancel && !reply.ok()) {
+                        bool transient = reply.status == 0 || reply.status == 408 || reply.status == 429 || reply.status >= 500;
+                        if (!transient) {
+                            log("command_failed", {{"action", command.at("action")}, {"http_status", reply.status}}, true);
+                            if (acceptance) publish({{"type", "command_rejected"}, {"match_id", command.at("match_id")}});
+                        } else {
+                            Millis delay = acceptance ? std::min<Millis>(30000, 250LL << std::min(scheduled.attempts++, 7))
+                                : closing_policy.environment_retry_ms;
+                            const auto finished_at = now_ms();
+                            scheduled.ready_at = acceptance ? finished_at + std::max(delay, reply.retry_after) :
+                                std::max(attempted_at + delay, finished_at + reply.retry_after);
+                            log("command_retry", {{"action", command.at("action")}, {"http_status", reply.status},
+                                {"retry_ms", std::max<Millis>(0, scheduled.ready_at - finished_at)}}, true);
+                            std::lock_guard<std::mutex> lock(mutex);
+                            if (!acceptance || (!accept_cancel && pending_accepts.count(integer(command.at("match_id")))))
+                                commands.push_back(std::move(scheduled));
+                        }
                     }
-                    Millis delay = std::max<Millis>(reply.retry_after, std::min<Millis>(30000, 250LL << std::min(attempt++, 7)));
-                    log("command_retry", {{"action", command.at("action")}, {"http_status", reply.status}, {"retry_ms", delay}}, true);
-                    std::unique_lock<std::mutex> lock(mutex);
-                    wake.wait_for(lock, std::chrono::milliseconds(delay), [&] { return stop || cancel; });
                 }
                 std::lock_guard<std::mutex> lock(mutex);
                 accepting = false;
@@ -222,7 +244,7 @@ inline int run_session(Controller& controller, const Call& call, const Stream& s
         controller.drain();
         std::lock_guard<std::mutex> lock(mutex);
         accept_cancel = true;
-        std::erase_if(commands, [](const Json& command) { return command.at("action") == "agent_accept"; });
+        std::erase_if(commands, [](const Command& command) { return command.body.at("action") == "agent_accept"; });
         wake.notify_all();
     };
     auto finish_disconnect = [&](size_t remaining_books) {
@@ -347,11 +369,18 @@ inline int run_session(Controller& controller, const Call& call, const Stream& s
             }
             controller.tick();
             std::erase_if(accepted, [&](Millis id) { return !controller.pending(id); });
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                pending_accepts = accepted;
+                std::erase_if(commands, [&](const Command& c) { return c.body.at("action") == "agent_accept" &&
+                    !pending_accepts.count(integer(c.body.at("match_id"))); });
+            }
             if (!operator_requested() && !awaiting_hello && pending_books.empty()) {
                 auto challenge = controller.pending_challenge(accepted);
                 if (challenge && accepted.insert(integer(challenge->at("match_id"))).second) {
                     std::lock_guard<std::mutex> lock(mutex);
-                    commands.push_back(*challenge); wake.notify_all();
+                    pending_accepts.insert(integer(challenge->at("match_id")));
+                    commands.push_back({*challenge}); wake.notify_all();
                 }
             }
         }
