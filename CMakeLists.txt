@@ -189,7 +189,7 @@ endif()
 
 if(BUILD_FLIPSIGHT_TESTS)
     enable_testing()
-    set(flipsight_tests protocol client engine playthrough session)
+    set(flipsight_tests protocol client engine playthrough session resilience)
     if(WIN32)
         list(APPEND flipsight_tests http)
     endif()
