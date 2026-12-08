@@ -10,6 +10,9 @@
 #pragma once
 #include <algorithm>
 #include <atomic>
+#include <deque>
+#include <stdexcept>
+#include <thread>
 #include <filesystem>
 #include <mutex>
 #include <unordered_map>
@@ -1241,14 +1244,78 @@ std::string ggs_get_os_info(std::string str) {
     return "";
 }
 
-std::string ggs_get_user_input() {
-    std::string res;
-    if (!std::getline(std::cin, res)) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(1000));
-        return "";
+// Own the input reader so a disconnected client never waits for console input.
+// CancelSynchronousIo also releases a blocked pipe read. Retrying cancellation
+// closes the race between checking stop_requested and entering getline.
+class GGS_User_Input {
+    std::atomic_bool stop_requested{false};
+    std::atomic_bool finished{false};
+    std::mutex queue_mutex;
+    std::deque<std::string> queue;
+    std::thread reader;
+    HANDLE reader_handle = nullptr;
+
+public:
+    GGS_User_Input() {
+        std::promise<HANDLE> ready;
+        std::future<HANDLE> handle_future = ready.get_future();
+        reader = std::thread([this, ready = std::move(ready)]() mutable {
+            HANDLE handle = nullptr;
+            if (!DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(),
+                                 &handle, 0, FALSE, DUPLICATE_SAME_ACCESS)) {
+                ready.set_value(nullptr);
+                finished.store(true);
+                return;
+            }
+            ready.set_value(handle);
+            while (!stop_requested.load()) {
+                std::string line;
+                if (!std::getline(std::cin, line) || stop_requested.load()) {
+                    break;
+                }
+                std::lock_guard<std::mutex> lock(queue_mutex);
+                queue.emplace_back(std::move(line));
+            }
+            finished.store(true);
+        });
+        reader_handle = handle_future.get();
+        if (!reader_handle) {
+            reader.join();
+            throw std::runtime_error("Failed to create cancellable GGS input reader");
+        }
     }
-    return res;
-}
+
+    GGS_User_Input(const GGS_User_Input&) = delete;
+    GGS_User_Input& operator=(const GGS_User_Input&) = delete;
+
+    bool try_pop(std::string *line) {
+        std::lock_guard<std::mutex> lock(queue_mutex);
+        if (queue.empty()) {
+            return false;
+        }
+        *line = std::move(queue.front());
+        queue.pop_front();
+        return true;
+    }
+
+    void stop() {
+        stop_requested.store(true);
+        if (!reader.joinable()) {
+            return;
+        }
+        while (!finished.load()) {
+            CancelSynchronousIo(reader_handle);
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        reader.join();
+        CloseHandle(reader_handle);
+        reader_handle = nullptr;
+    }
+
+    ~GGS_User_Input() {
+        stop();
+    }
+};
 
 // READY can delimit several /os notifications. Keep each board's following
 // lines with its own header, and preserve the order of every notification.
@@ -1271,7 +1338,6 @@ std::vector<std::string> ggs_ordered_notifications(const std::vector<std::string
     }
     return notifications;
 }
-
 
 std::string ggs_match_notice_id(const std::string &os_info) {
     const std::vector<std::string> words = split_by_space(os_info);
@@ -2571,7 +2637,7 @@ void ggs_client(Options *options) {
     ggs_answer_match_requests(init_replies, sock, &ggs_clock_params, options);
     ggs_print_info("GGS initialization completed; entering main loop", options);
     
-    std::future<std::string> user_input_f;
+    GGS_User_Input user_input;
     std::future<GGS_Received_Messages> ggs_message_f;
     std::future<Search_result> ai_futures[2];
     bool ai_searchings[2] = {false, false};
@@ -2743,9 +2809,10 @@ void ggs_client(Options *options) {
             last_sent_time = tim();
         }
         // check user input
-        if (user_input_f.valid()) {
-            if (user_input_f.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-                std::string user_input = user_input_f.get();
+        std::string input_line;
+        if (user_input.try_pop(&input_line)) {
+            {
+                const std::string &user_input = input_line;
                 if (user_input == "quit") {
                     ggs_print_info("stdin command received: quit", options);
                     ggs_print_info("quit requested; closing GGS client", options);
@@ -2761,8 +2828,6 @@ void ggs_client(Options *options) {
                     last_sent_time = tim();
                 }
             }
-        } else {
-            user_input_f = std::async(std::launch::async, ggs_get_user_input);
         }
         // check server reply
         std::vector<std::string> server_replies;
@@ -3185,6 +3250,8 @@ void ggs_client(Options *options) {
         }
 #endif
     }
+
+    user_input.stop();
 
     // close connection
     ggs_socket_closing.store(true);
