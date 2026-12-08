@@ -1250,6 +1250,29 @@ std::string ggs_get_user_input() {
     return res;
 }
 
+// READY can delimit several /os notifications. Keep each board's following
+// lines with its own header, and preserve the order of every notification.
+std::vector<std::string> ggs_ordered_notifications(const std::vector<std::string> &replies) {
+    std::vector<std::string> notifications;
+    for (const std::string &reply: replies) {
+        std::stringstream stream(reply);
+        std::string line;
+        std::string notification;
+        while (std::getline(stream, line, '\n')) {
+            if (line.substr(0, 4) == "/os:" && !notification.empty()) {
+                notifications.emplace_back(std::move(notification));
+                notification.clear();
+            }
+            notification += line + "\n";
+        }
+        if (!notification.empty()) {
+            notifications.emplace_back(std::move(notification));
+        }
+    }
+    return notifications;
+}
+
+
 bool ggs_is_match_start(std::string line, std::string username) {
     std::vector<std::string> words = split_by_space(line);
     if (std::find(words.begin(), words.end(), username) != words.end()) {
@@ -2750,10 +2773,11 @@ void ggs_client(Options *options) {
             break;
         }
         bool new_calculation_start = false;
-        if (server_replies.size()) {
-            ggs_log_server_errors(server_replies, options);
+        ggs_log_server_errors(server_replies, options);
+        for (const std::string &received_reply: ggs_ordered_notifications(server_replies)) {
+            const std::vector<std::string> ordered_reply{received_reply};
             // match start
-            for (std::string server_reply: server_replies) {
+            for (std::string server_reply: ordered_reply) {
                 if (server_reply.size()) {
                     std::string os_info = ggs_get_os_info(server_reply);
                     // match start
@@ -2799,7 +2823,7 @@ void ggs_client(Options *options) {
                 }
             }
             // set board info & update match
-            for (std::string server_reply: server_replies) {
+            for (std::string server_reply: ordered_reply) {
                 if (server_reply.size()) {
                     std::string os_info = ggs_get_os_info(server_reply);
                     if (ggs_is_board_info(os_info)) {
@@ -2856,7 +2880,7 @@ void ggs_client(Options *options) {
                 }
             }
             // match end
-            for (std::string server_reply: server_replies) {
+            for (std::string server_reply: ordered_reply) {
                 if (server_reply.size()) {
                     std::string os_info = ggs_get_os_info(server_reply);
                     if (ggs_is_game_end(os_info)) {
@@ -2874,7 +2898,7 @@ void ggs_client(Options *options) {
                 }
             }
             // match end
-            for (std::string server_reply: server_replies) {
+            for (std::string server_reply: ordered_reply) {
                 if (server_reply.size()) {
                     std::string os_info = ggs_get_os_info(server_reply);
                     // match end
@@ -2942,7 +2966,7 @@ void ggs_client(Options *options) {
             }
             // receive match request (unsupported types are declined even during a match)
             if (options->ggs_accept_request) {
-                for (std::string server_reply: server_replies) {
+                for (std::string server_reply: ordered_reply) {
                     if (server_reply.size()) {
                         if (ggs_answer_match_request(ggs_get_os_info(server_reply), !match_playing, sock, &ggs_clock_params, options)) {
                             last_sent_time = tim();
@@ -2952,7 +2976,7 @@ void ggs_client(Options *options) {
             }
             // join tournament
             if (options->ggs_route_join_tournament) {
-                for (std::string server_reply: server_replies) {
+                for (std::string server_reply: ordered_reply) {
                     if (server_reply.size()) {
                         if (ggs_is_join_tournament_message(server_reply)) {
                             std::string join_tournament_cmd = ggs_join_tournament_get_cmd(server_reply);
@@ -2964,7 +2988,7 @@ void ggs_client(Options *options) {
                 }
             }
             // board processing
-            for (std::string server_reply: server_replies) {
+            for (std::string server_reply: ordered_reply) {
                 if (server_reply.size()) {
                     //std::cout << "see " << server_reply << std::endl;
                     std::string os_info = ggs_get_os_info(server_reply);
@@ -3065,7 +3089,7 @@ void ggs_client(Options *options) {
                 }
             }
             // rejected moves
-            for (std::string server_reply: server_replies) {
+            for (std::string server_reply: ordered_reply) {
                 std::stringstream ss(server_reply);
                 std::string line;
                 while (std::getline(ss, line, '\n')) {
