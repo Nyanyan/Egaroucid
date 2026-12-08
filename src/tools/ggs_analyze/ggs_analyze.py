@@ -282,7 +282,7 @@ def collect_log_files(paths: list[Path], recursive: bool) -> list[Path]:
 # ---------------------------------------------------------------------------
 
 CLIENT_SEARCH_RE = re.compile(
-    r"GGS INFO> search (ready|send pending|result|exact ponder|contest book|contest root table|hint only) "
+    r"GGS INFO> search (ready|send pending|result|exact ponder|contest book recorded|contest book|contest root table|hint only) "
     r"game (\S+) discs \d+ move ([a-h][1-8]) value (-?\d+) depth (\S+) time (\d+)\S*.* board ([XO-]{64} X)"
 )
 CLIENT_SEARCH_PRIORITY = {"ready": 3, "send pending": 2}  # the move actually decided; other kinds: 1
