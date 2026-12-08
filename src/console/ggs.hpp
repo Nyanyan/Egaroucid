@@ -243,14 +243,14 @@ struct GGS_Match {
 void ggs_print_info(std::string str, Options *options);
 void ggs_print_debug(std::string str, Options *options);
 
-struct GGS_Move_Hint {
+struct GGS_Contest_Book_Move {
     int policy;
     int count;
 
-    GGS_Move_Hint()
+    GGS_Contest_Book_Move()
         : policy(MOVE_UNDEFINED), count(0) {}
 
-    GGS_Move_Hint(int policy_, int count_)
+    GGS_Contest_Book_Move(int policy_, int count_)
         : policy(policy_), count(count_) {}
 };
 
@@ -295,17 +295,17 @@ struct GGS_Synchro_Time_Context {
           pair_value_is_proven(false) {}
 };
 
-using GGS_Move_Hint_Table = std::unordered_map<std::string, GGS_Move_Hint>;
+using GGS_Contest_Book_Move_Table = std::unordered_map<std::string, GGS_Contest_Book_Move>;
 using GGS_Ponder_Result_Table = std::unordered_map<std::string, Search_result>;
 
-constexpr int GGS_GAME_LOG_WINNER_HINT_WEIGHT = 2;
-constexpr int GGS_LIVE_OPPONENT_HINT_WEIGHT = 3;
+constexpr int GGS_CONTEST_BOOK_GAME_LOG_WEIGHT = 2;
+constexpr int GGS_CONTEST_BOOK_LIVE_OPPONENT_WEIGHT = 3;
 #if IS_GGS_TOURNAMENT
-constexpr size_t GGS_TOURNAMENT_GAME_LOG_HINT_MAX_FILES = 256;
+constexpr size_t GGS_CONTEST_BOOK_GAME_LOG_MAX_FILES = 256;
 constexpr int GGS_SYNCHRO_PAIR_CONTEXT_MAX_DISC_GAP = 12;
 #endif
 
-inline std::string ggs_move_hint_key(const Board &board) {
+inline std::string ggs_contest_book_move_key(const Board &board) {
     return board.to_str();
 }
 
@@ -317,7 +317,7 @@ inline std::string ggs_synchro_match_id(const std::string &game_id) {
     return game_id.substr(0, last_dot);
 }
 
-inline bool ggs_is_legal_hint(const Board &board, int policy) {
+inline bool ggs_is_legal_move(const Board &board, int policy) {
     return is_valid_policy(policy) && (board.get_legal() & (1ULL << policy));
 }
 
@@ -356,7 +356,7 @@ Search_result ggs_get_ponder_result(const GGS_Ponder_Result_Table &ponder_result
     return it->second;
 }
 
-Search_result ggs_hint_search_result(Board board, int policy) {
+Search_result ggs_contest_book_search_result(Board board, int policy) {
     Search_result res = ggs_fallback_search_result(board);
     res.policy = policy;
     res.value = mid_evaluate(&board);
@@ -365,38 +365,38 @@ Search_result ggs_hint_search_result(Board board, int policy) {
     return res;
 }
 
-inline bool ggs_should_play_hint_without_search(const Board &board, int policy, int hint_count) {
-    if (!ggs_is_legal_hint(board, policy)) {
+inline bool ggs_should_play_contest_book_move(const Board &board, int policy, int contest_book_weight) {
+    if (!ggs_is_legal_move(board, policy)) {
         return false;
     }
 #if IS_GGS_TOURNAMENT
-    return board.n_discs() <= 20 && hint_count >= GGS_LIVE_OPPONENT_HINT_WEIGHT;
+    return board.n_discs() <= 20 && contest_book_weight >= GGS_CONTEST_BOOK_LIVE_OPPONENT_WEIGHT;
 #else
     return board.n_discs() <= 20;
 #endif
 }
 
-inline bool ggs_should_override_with_hint(const Board &board, int policy, int hint_count, const Search_result &search_result) {
+inline bool ggs_should_override_with_contest_book_move(const Board &board, int policy, int contest_book_weight, const Search_result &search_result) {
     if (search_result.is_exact_lower_bound || ai_search_result_has_exact_value(board.n_discs(), search_result)) {
         return false;
     }
-    if (!ggs_is_legal_hint(board, policy) || policy == search_result.policy) {
+    if (!ggs_is_legal_move(board, policy) || policy == search_result.policy) {
         return false;
     }
 #if IS_GGS_TOURNAMENT
-    if (hint_count < GGS_GAME_LOG_WINNER_HINT_WEIGHT) {
+    if (contest_book_weight < GGS_CONTEST_BOOK_GAME_LOG_WEIGHT) {
         return false;
     }
 #else
-    (void)hint_count;
+    (void)contest_book_weight;
 #endif
     const int n_discs = board.n_discs();
     if (!is_valid_policy(search_result.policy)) {
         return true;
     }
 #if IS_GGS_TOURNAMENT
-    const bool live_opponent_hint = hint_count >= GGS_LIVE_OPPONENT_HINT_WEIGHT;
-    if (live_opponent_hint) {
+    const bool live_opponent_move = contest_book_weight >= GGS_CONTEST_BOOK_LIVE_OPPONENT_WEIGHT;
+    if (live_opponent_move) {
         if (n_discs <= 24 && (search_result.value <= 8 || search_result.depth < 34 || search_result.probability < 93)) {
             return true;
         }
@@ -425,17 +425,17 @@ inline bool ggs_should_override_with_hint(const Board &board, int policy, int hi
 #endif
 }
 
-int ggs_get_move_hint(const GGS_Move_Hint_Table &move_hints, const Board &board) {
-    auto it = move_hints.find(ggs_move_hint_key(board));
-    if (it == move_hints.end()) {
+int ggs_get_contest_book_move(const GGS_Contest_Book_Move_Table &contest_book_moves, const Board &board) {
+    auto it = contest_book_moves.find(ggs_contest_book_move_key(board));
+    if (it == contest_book_moves.end()) {
         return MOVE_UNDEFINED;
     }
-    return ggs_is_legal_hint(board, it->second.policy) ? it->second.policy : MOVE_UNDEFINED;
+    return ggs_is_legal_move(board, it->second.policy) ? it->second.policy : MOVE_UNDEFINED;
 }
 
-int ggs_get_move_hint_count(const GGS_Move_Hint_Table &move_hints, const Board &board) {
-    auto it = move_hints.find(ggs_move_hint_key(board));
-    if (it == move_hints.end() || !ggs_is_legal_hint(board, it->second.policy)) {
+int ggs_get_contest_book_move_weight(const GGS_Contest_Book_Move_Table &contest_book_moves, const Board &board) {
+    auto it = contest_book_moves.find(ggs_contest_book_move_key(board));
+    if (it == contest_book_moves.end() || !ggs_is_legal_move(board, it->second.policy)) {
         return 0;
     }
     return it->second.count;
@@ -445,8 +445,8 @@ std::string ggs_search_result_summary(
     const std::string &prefix,
     const GGS_Board &ggs_board,
     const Search_result &search_result,
-    int hint_policy,
-    int hint_count
+    int contest_book_policy,
+    int contest_book_weight
 ) {
     std::string msg =
         prefix +
@@ -463,8 +463,8 @@ std::string ggs_search_result_summary(
     if (search_result.is_exact_lower_bound) {
         msg += " lower_bound 1";
     }
-    if (ggs_is_legal_hint(ggs_board.board, hint_policy)) {
-        msg += " hint " + ggs_policy_to_text(hint_policy) + "x" + std::to_string(hint_count);
+    if (ggs_is_legal_move(ggs_board.board, contest_book_policy)) {
+        msg += " contest_book " + ggs_policy_to_text(contest_book_policy) + "x" + std::to_string(contest_book_weight);
     }
     msg += " board " + ggs_board.board.to_str();
     return msg;
@@ -474,15 +474,15 @@ inline void ggs_log_search_result_summary(
     const std::string &prefix,
     const GGS_Board &ggs_board,
     const Search_result &search_result,
-    int hint_policy,
-    int hint_count,
+    int contest_book_policy,
+    int contest_book_weight,
     Options *options
 ) {
 #if IS_GGS_TOURNAMENT
-    ggs_print_info(ggs_search_result_summary(prefix, ggs_board, search_result, hint_policy, hint_count), options);
+    ggs_print_info(ggs_search_result_summary(prefix, ggs_board, search_result, contest_book_policy, contest_book_weight), options);
 #else
     if (options->show_log) {
-        ggs_print_info(ggs_search_result_summary(prefix, ggs_board, search_result, hint_policy, hint_count), options);
+        ggs_print_info(ggs_search_result_summary(prefix, ggs_board, search_result, contest_book_policy, contest_book_weight), options);
     }
 #endif
 }
@@ -541,71 +541,71 @@ GGS_Synchro_Time_Context ggs_make_synchro_time_context(
     return context;
 }
 
-void ggs_apply_move_hint_to_search_result(
+void ggs_apply_contest_book_move_to_search_result(
     const GGS_Board &ggs_board,
-    const GGS_Move_Hint_Table &move_hints,
+    const GGS_Contest_Book_Move_Table &contest_book_moves,
     Search_result *search_result,
     Options *options
 ) {
-    const int hint_policy = ggs_get_move_hint(move_hints, ggs_board.board);
-    const int hint_count = ggs_get_move_hint_count(move_hints, ggs_board.board);
+    const int contest_book_policy = ggs_get_contest_book_move(contest_book_moves, ggs_board.board);
+    const int contest_book_weight = ggs_get_contest_book_move_weight(contest_book_moves, ggs_board.board);
     if (
-        hint_policy == search_result->policy ||
-        (!ggs_should_play_hint_without_search(ggs_board.board, hint_policy, hint_count) && !ggs_should_override_with_hint(ggs_board.board, hint_policy, hint_count, *search_result))
+        contest_book_policy == search_result->policy ||
+        (!ggs_should_play_contest_book_move(ggs_board.board, contest_book_policy, contest_book_weight) && !ggs_should_override_with_contest_book_move(ggs_board.board, contest_book_policy, contest_book_weight, *search_result))
     ) {
         return;
     }
 #if IS_GGS_TOURNAMENT
     ggs_print_info(
-        "search hint override game " + ggs_board.game_id +
+        "search contest book override game " + ggs_board.game_id +
         " discs " + std::to_string(ggs_board.board.n_discs()) +
         " from " + ggs_policy_to_text(search_result->policy) +
-        " to " + ggs_policy_to_text(hint_policy) +
+        " to " + ggs_policy_to_text(contest_book_policy) +
         " value " + std::to_string(search_result->value) +
         " depth " + std::to_string(search_result->depth) +
         "@" + probability_to_str(search_result->probability) + "%" +
-        " hintx" + std::to_string(hint_count),
+        " bookx" + std::to_string(contest_book_weight),
         options
     );
 #else
     if (options->show_log) {
-        std::cerr << "ggs late synchro hint overrides search " << idx_to_coord(search_result->policy) << " -> " << idx_to_coord(hint_policy)
+        std::cerr << "ggs late contest book overrides search " << idx_to_coord(search_result->policy) << " -> " << idx_to_coord(contest_book_policy)
                   << " value " << search_result->value << " depth " << search_result->depth << "@" << search_result->probability << "%"
                   << " " << ggs_board.board.to_str() << std::endl;
     }
 #endif
-    *search_result = ggs_hint_search_result(ggs_board.board, hint_policy);
+    *search_result = ggs_contest_book_search_result(ggs_board.board, contest_book_policy);
 }
 
-void ggs_record_move_hint(GGS_Move_Hint_Table *move_hints, const Board &board, int policy, int weight = 1) {
-    if (!ggs_is_legal_hint(board, policy)) {
+void ggs_record_contest_book_move(GGS_Contest_Book_Move_Table *contest_book_moves, const Board &board, int policy, int weight = 1) {
+    if (!ggs_is_legal_move(board, policy)) {
         return;
     }
     if (weight <= 0) {
         return;
     }
-    std::string key = ggs_move_hint_key(board);
-    auto it = move_hints->find(key);
-    if (it == move_hints->end()) {
-        (*move_hints)[key] = GGS_Move_Hint(policy, weight);
+    std::string key = ggs_contest_book_move_key(board);
+    auto it = contest_book_moves->find(key);
+    if (it == contest_book_moves->end()) {
+        (*contest_book_moves)[key] = GGS_Contest_Book_Move(policy, weight);
         return;
     }
     if (it->second.policy == policy) {
         it->second.count += weight;
     } else if (it->second.count < weight) {
-        it->second = GGS_Move_Hint(policy, weight - it->second.count);
+        it->second = GGS_Contest_Book_Move(policy, weight - it->second.count);
     } else if (it->second.count == weight) {
-        move_hints->erase(it);
+        contest_book_moves->erase(it);
     } else {
         it->second.count -= weight;
     }
-    if (move_hints->size() > 65536) {
-        move_hints->clear();
+    if (contest_book_moves->size() > 65536) {
+        contest_book_moves->clear();
     }
 }
 
-void ggs_record_opponent_move_hint(
-    GGS_Move_Hint_Table *move_hints,
+void ggs_record_opponent_contest_book_move(
+    GGS_Contest_Book_Move_Table *contest_book_moves,
     GGS_Board ggs_boards[][HW2 + 1],
     const GGS_Board &ggs_board,
     Options *options
@@ -624,7 +624,7 @@ void ggs_record_opponent_move_hint(
         return;
     }
     GGS_Board &previous = ggs_boards[ggs_board.synchro_id][n_discs - 1];
-    if (!previous.is_valid() || !ggs_is_legal_hint(previous.board, ggs_board.last_move)) {
+    if (!previous.is_valid() || !ggs_is_legal_move(previous.board, ggs_board.last_move)) {
         return;
     }
     Board next = previous.board.copy();
@@ -635,8 +635,8 @@ void ggs_record_opponent_move_hint(
         return;
     }
 
-    ggs_record_move_hint(move_hints, previous.board, ggs_board.last_move, GGS_LIVE_OPPONENT_HINT_WEIGHT);
-    ggs_print_debug("synchro hint " + previous.board.to_str() + " -> " + idx_to_coord(ggs_board.last_move), options);
+    ggs_record_contest_book_move(contest_book_moves, previous.board, ggs_board.last_move, GGS_CONTEST_BOOK_LIVE_OPPONENT_WEIGHT);
+    ggs_print_debug("contest book opponent move " + previous.board.to_str() + " -> " + idx_to_coord(ggs_board.last_move), options);
 }
 
 inline bool ggs_line_starts_with(const std::string &line, const std::string &prefix) {
@@ -692,7 +692,7 @@ inline void ggs_print_colored_lines(const std::string &prefix, const std::string
     }
 }
 
-int ggs_seed_move_hints_from_game_log_file(GGS_Move_Hint_Table *move_hints, const std::filesystem::path &path, Options *options) {
+int ggs_load_contest_book_moves_from_game_log_file(GGS_Contest_Book_Move_Table *contest_book_moves, const std::filesystem::path &path, Options *options) {
     std::ifstream ifs(path);
     if (!ifs) {
         return 0;
@@ -761,13 +761,13 @@ int ggs_seed_move_hints_from_game_log_file(GGS_Move_Hint_Table *move_hints, cons
         const std::string move_player_name = player_to_move == BLACK ? black : white;
         const bool mover_did_not_lose = player_to_move == BLACK ? black_score >= 0 : black_score <= 0;
         if (move_player_name != options->ggs_username && mover_did_not_lose) {
-            ggs_record_move_hint(move_hints, board, policy, GGS_GAME_LOG_WINNER_HINT_WEIGHT);
-            n_registered += GGS_GAME_LOG_WINNER_HINT_WEIGHT;
+            ggs_record_contest_book_move(contest_book_moves, board, policy, GGS_CONTEST_BOOK_GAME_LOG_WEIGHT);
+            n_registered += GGS_CONTEST_BOOK_GAME_LOG_WEIGHT;
         }
         #else
         if (player_to_move == winner_player) {
-            ggs_record_move_hint(move_hints, board, policy, GGS_GAME_LOG_WINNER_HINT_WEIGHT);
-            n_registered += GGS_GAME_LOG_WINNER_HINT_WEIGHT;
+            ggs_record_contest_book_move(contest_book_moves, board, policy, GGS_CONTEST_BOOK_GAME_LOG_WEIGHT);
+            n_registered += GGS_CONTEST_BOOK_GAME_LOG_WEIGHT;
         }
         #endif
 
@@ -779,12 +779,12 @@ int ggs_seed_move_hints_from_game_log_file(GGS_Move_Hint_Table *move_hints, cons
     return n_registered;
 }
 
-void ggs_seed_move_hints_from_game_logs(GGS_Move_Hint_Table *move_hints, Options *options) {
+void ggs_load_contest_book_moves_from_game_logs(GGS_Contest_Book_Move_Table *contest_book_moves, Options *options) {
     if (!options->ggs_game_log_to_file || options->ggs_game_log_dir.empty()) {
         return;
     }
     int n_files = 0;
-    int n_hints = 0;
+    int n_registered_weight = 0;
     try {
         std::filesystem::path dir(options->ggs_game_log_dir);
         if (!std::filesystem::exists(dir)) {
@@ -805,30 +805,30 @@ void ggs_seed_move_hints_from_game_logs(GGS_Move_Hint_Table *move_hints, Options
             return a.write_time > b.write_time;
         });
 #if IS_GGS_TOURNAMENT
-        if (game_log_files.size() > GGS_TOURNAMENT_GAME_LOG_HINT_MAX_FILES) {
-            game_log_files.resize(GGS_TOURNAMENT_GAME_LOG_HINT_MAX_FILES);
+        if (game_log_files.size() > GGS_CONTEST_BOOK_GAME_LOG_MAX_FILES) {
+            game_log_files.resize(GGS_CONTEST_BOOK_GAME_LOG_MAX_FILES);
         }
 #endif
         for (const Game_Log_File &entry: game_log_files) {
             ++n_files;
-            n_hints += ggs_seed_move_hints_from_game_log_file(move_hints, entry.path, options);
+            n_registered_weight += ggs_load_contest_book_moves_from_game_log_file(contest_book_moves, entry.path, options);
         }
     } catch (const std::exception &e) {
         #if IS_GGS_TOURNAMENT
         if (options->show_log) {
-            std::cerr << "ggs failed to seed synchro hints: " << e.what() << std::endl;
+            std::cerr << "ggs failed to load contest book moves: " << e.what() << std::endl;
         }
         #else
-        ggs_print_info(std::string("failed to seed synchro hints: ") + e.what(), options);
+        ggs_print_info(std::string("failed to load contest book moves: ") + e.what(), options);
         #endif
         return;
     }
     #if IS_GGS_TOURNAMENT
     if (options->show_log) {
-        ggs_print_info("seeded safe opponent hints files " + std::to_string(n_files) + " moves " + std::to_string(n_hints) + " boards " + std::to_string(move_hints->size()), options);
+        ggs_print_info("loaded contest book opponent moves files " + std::to_string(n_files) + " moves " + std::to_string(n_registered_weight) + " boards " + std::to_string(contest_book_moves->size()), options);
     }
     #else
-    ggs_print_info("seeded synchro hints files " + std::to_string(n_files) + " moves " + std::to_string(n_hints) + " boards " + std::to_string(move_hints->size()), options);
+    ggs_print_info("loaded contest book moves files " + std::to_string(n_files) + " moves " + std::to_string(n_registered_weight) + " boards " + std::to_string(contest_book_moves->size()), options);
     #endif
 }
 
@@ -1726,8 +1726,8 @@ Search_result ggs_search(
     Options *options,
     thread_id_t thread_id,
     bool *searching,
-    int hint_policy,
-    int hint_count,
+    int contest_book_policy,
+    int contest_book_weight,
     Search_result ponder_result,
     GGS_Synchro_Time_Context synchro_time_context,
     const Contest_book *contest_book,
@@ -1748,7 +1748,7 @@ Search_result ggs_search(
                     " " + ggs_board.board.to_str(),
                     options
                 );
-                ggs_log_search_result_summary("search contest book", ggs_board, contest_book_result, hint_policy, hint_count, options);
+                ggs_log_search_result_summary("search contest book", ggs_board, contest_book_result, contest_book_policy, contest_book_weight, options);
                 return contest_book_result;
             }
         }
@@ -1762,7 +1762,7 @@ Search_result ggs_search(
                     " " + ggs_board.board.to_str(),
                     options
                 );
-                ggs_log_search_result_summary("search contest root table", ggs_board, contest_root_result, hint_policy, hint_count, options);
+                ggs_log_search_result_summary("search contest root table", ggs_board, contest_root_result, contest_book_policy, contest_book_weight, options);
                 return contest_root_result;
             }
         }
@@ -1774,13 +1774,13 @@ Search_result ggs_search(
                 ggs_board.board.to_str(),
                 options
             );
-            ggs_log_search_result_summary("search exact ponder", ggs_board, ponder_result, hint_policy, hint_count, options);
+            ggs_log_search_result_summary("search exact ponder", ggs_board, ponder_result, contest_book_policy, contest_book_weight, options);
             return ponder_result;
         }
-        if (ggs_should_play_hint_without_search(ggs_board.board, hint_policy, hint_count)) {
-            ggs_print_debug("ggs synchro hint selected without search " + idx_to_coord(hint_policy) + " " + ggs_board.board.to_str(), options);
-            search_result = ggs_hint_search_result(ggs_board.board, hint_policy);
-            ggs_log_search_result_summary("search hint only", ggs_board, search_result, hint_policy, hint_count, options);
+        if (ggs_should_play_contest_book_move(ggs_board.board, contest_book_policy, contest_book_weight)) {
+            ggs_print_debug("ggs contest book move selected without search " + idx_to_coord(contest_book_policy) + " " + ggs_board.board.to_str(), options);
+            search_result = ggs_contest_book_search_result(ggs_board.board, contest_book_policy);
+            ggs_log_search_result_summary("search contest book recorded", ggs_board, search_result, contest_book_policy, contest_book_weight, options);
             return search_result;
         }
 
@@ -1874,15 +1874,15 @@ Search_result ggs_search(
                 ai_match_context.has_pair_result ? &ai_match_context : nullptr
             );
             const uint64_t legal = ggs_board.board.get_legal();
-            if (ggs_should_override_with_hint(ggs_board.board, hint_policy, hint_count, search_result)) {
+            if (ggs_should_override_with_contest_book_move(ggs_board.board, contest_book_policy, contest_book_weight, search_result)) {
                 ggs_print_debug(
-                    "ggs synchro hint overrides search " + idx_to_coord(search_result.policy) + " -> " + idx_to_coord(hint_policy) +
+                    "ggs contest book overrides search " + idx_to_coord(search_result.policy) + " -> " + idx_to_coord(contest_book_policy) +
                     " value " + std::to_string(search_result.value) +
                     " depth " + std::to_string(search_result.depth) + "@" + probability_to_str(search_result.probability) + "% " +
                     ggs_board.board.to_str(),
                     options
                 );
-                search_result.policy = hint_policy;
+                search_result.policy = contest_book_policy;
                 search_result.value = mid_evaluate(&ggs_board.board);
                 search_result.depth = 0;
                 search_result.probability = 0;
@@ -1891,7 +1891,7 @@ Search_result ggs_search(
                 search_result = ggs_fallback_search_result(ggs_board.board);
             }
         }
-        ggs_log_search_result_summary("search result", ggs_board, search_result, hint_policy, hint_count, options);
+        ggs_log_search_result_summary("search result", ggs_board, search_result, contest_book_policy, contest_book_weight, options);
     } else { // pass
         search_result.policy = MOVE_PASS;
     }
@@ -1982,7 +1982,7 @@ bool ggs_retry_rejected_move(const std::string &line, GGS_Sent_Move_Table *sent_
     std::string move_text = "pa";
     if (board.get_legal()) {
         Search_result result = ai(board, 1, false, 0, false, false);
-        if (!ggs_is_legal_hint(board, result.policy)) {
+        if (!ggs_is_legal_move(board, result.policy)) {
             result = ggs_fallback_search_result(board);
         }
         move_text = idx_to_coord(result.policy);
@@ -1999,19 +1999,19 @@ void ggs_launch_ai_search(
     const GGS_Board &ggs_board,
     int search_slot,
     thread_id_t thread_id,
-    const GGS_Move_Hint_Table &move_hints,
+    const GGS_Contest_Book_Move_Table &contest_book_moves,
     const GGS_Ponder_Result_Table &ponder_results,
     const GGS_Synchro_Search_Record synchro_search_records[],
     const Contest_book *contest_book,
     const Contest_root_table *contest_root_table,
     Options *options
 ) {
-    int hint_policy = ggs_get_move_hint(move_hints, ggs_board.board);
-    int hint_count = ggs_get_move_hint_count(move_hints, ggs_board.board);
+    int contest_book_policy = ggs_get_contest_book_move(contest_book_moves, ggs_board.board);
+    int contest_book_weight = ggs_get_contest_book_move_weight(contest_book_moves, ggs_board.board);
     Search_result ponder_result = ggs_get_ponder_result(ponder_results, ggs_board.board);
     GGS_Synchro_Time_Context synchro_time_context = ggs_make_synchro_time_context(ggs_board, synchro_search_records);
-    if (is_valid_policy(hint_policy)) {
-        ggs_print_debug("synchro hint candidate before search " + ggs_board.game_id + " " + idx_to_coord(hint_policy), options);
+    if (is_valid_policy(contest_book_policy)) {
+        ggs_print_debug("contest book recorded move before search " + ggs_board.game_id + " " + idx_to_coord(contest_book_policy), options);
     }
 #if !IS_GGS_TOURNAMENT
     if (options->show_log && ggs_is_usable_ponder_result(ggs_board.board, ponder_result)) {
@@ -2031,8 +2031,8 @@ void ggs_launch_ai_search(
         options,
         thread_id,
         &ai_searchings[search_slot],
-        hint_policy,
-        hint_count,
+        contest_book_policy,
+        contest_book_weight,
         ponder_result,
         synchro_time_context,
         contest_book,
@@ -2531,8 +2531,8 @@ void ggs_client(Options *options) {
     bool ponder_searchings[2] = {false, false};
     GGS_Board ggs_boards[2][HW2 + 1];
     int ggs_boards_n_discs[2] = {0, 0};
-    GGS_Move_Hint_Table move_hints;
-    GGS_Move_Hint_Table seeded_move_hints;
+    GGS_Contest_Book_Move_Table contest_book_moves;
+    GGS_Contest_Book_Move_Table seeded_contest_book_moves;
     GGS_Ponder_Result_Table ponder_results;
     GGS_Ponder_Log ponder_log;
     Contest_book contest_books[2];
@@ -2555,8 +2555,8 @@ void ggs_client(Options *options) {
             }
         }
     };
-    ggs_seed_move_hints_from_game_logs(&seeded_move_hints, options);
-    move_hints = seeded_move_hints;
+    ggs_load_contest_book_moves_from_game_logs(&seeded_contest_book_moves, options);
+    contest_book_moves = seeded_contest_book_moves;
     bool match_playing = false;
 #if IS_GGS_TOURNAMENT
     bool ggs_tt_clean = true;
@@ -2762,11 +2762,11 @@ void ggs_client(Options *options) {
                         }
                         ggs_tt_clean = false;
 #endif
-                        move_hints = seeded_move_hints;
+                        contest_book_moves = seeded_contest_book_moves;
                         #if IS_GGS_TOURNAMENT
-                        ggs_print_info("restored seeded safe opponent hints boards " + std::to_string(move_hints.size()), options);
+                        ggs_print_info("restored contest book opponent moves boards " + std::to_string(contest_book_moves.size()), options);
                         #else
-                        ggs_print_debug("restored seeded synchro hints boards " + std::to_string(move_hints.size()), options);
+                        ggs_print_debug("restored contest book moves boards " + std::to_string(contest_book_moves.size()), options);
                         #endif
                         for (int i = 0; i < 2; ++i) {
                             matches[i].init();
@@ -2791,7 +2791,7 @@ void ggs_client(Options *options) {
                                     int n_discs = ggs_board.board.n_discs();
                                     ggs_boards[ggs_board.synchro_id][n_discs] = ggs_board;
                                     ggs_boards_n_discs[ggs_board.synchro_id] = n_discs;
-                                    ggs_record_opponent_move_hint(&move_hints, ggs_boards, ggs_board, options);
+                                    ggs_record_opponent_contest_book_move(&contest_book_moves, ggs_boards, ggs_board, options);
                                     //std::cerr << "synchro game memo " << "n_discs " << ggs_board.board.n_discs() << " " << ggs_board.board.to_str() << std::endl;
                                 }
                                 // update match
@@ -2988,7 +2988,7 @@ void ggs_client(Options *options) {
                                             const thread_id_t search_thread_id = THREAD_ID_NONE;
 #endif
                                             ggs_print_search_log(ggs_ponder_check_text(ggs_board, ponder_log.summaries, 2), options);
-                                            ggs_launch_ai_search(ai_futures, ai_searchings, ggs_boards_searching, ggs_board, ggs_board.synchro_id, search_thread_id, move_hints, ponder_results, synchro_search_records, &contest_books[ggs_board.synchro_id], &contest_root_table, options);
+                                            ggs_launch_ai_search(ai_futures, ai_searchings, ggs_boards_searching, ggs_board, ggs_board.synchro_id, search_thread_id, contest_book_moves, ponder_results, synchro_search_records, &contest_books[ggs_board.synchro_id], &contest_root_table, options);
                                             // ggs_start_ponder(ponder_futures, ggs_board.board, options->show_log, ggs_board.synchro_id, ponder_searchings);
                                             new_calculation_start = true;
                                             std::string msg = "Egaroucid thinking... " + ggs_board.game_id + " " + ggs_board.board.to_str(ggs_board.player_to_move);
@@ -3023,7 +3023,7 @@ void ggs_client(Options *options) {
                                         ggs_terminate_all_ponders(ponder_futures, ponder_searchings, &ponder_results, &ponder_log, options);
                                         if (!ggs_board.board.is_end()) {
                                             ggs_print_search_log(ggs_ponder_check_text(ggs_board, ponder_log.summaries, 2), options);
-                                            ggs_launch_ai_search(ai_futures, ai_searchings, ggs_boards_searching, ggs_board, GGS_NON_SYNCHRO_ID, THREAD_ID_NONE, move_hints, ponder_results, synchro_search_records, &contest_books[GGS_NON_SYNCHRO_ID], &contest_root_table, options);
+                                            ggs_launch_ai_search(ai_futures, ai_searchings, ggs_boards_searching, ggs_board, GGS_NON_SYNCHRO_ID, THREAD_ID_NONE, contest_book_moves, ponder_results, synchro_search_records, &contest_books[GGS_NON_SYNCHRO_ID], &contest_root_table, options);
                                             // ggs_start_ponder(ponder_futures, ggs_board.board, options->show_log, GGS_NON_SYNCHRO_ID, ponder_searchings);
                                         }
                                     } else { // Opponent's move
@@ -3066,13 +3066,13 @@ void ggs_client(Options *options) {
 #else
                             ai_searchings[i] = false;
 #endif
-                            ggs_apply_move_hint_to_search_result(ggs_boards_searching[i], move_hints, &search_result, options);
+                            ggs_apply_contest_book_move_to_search_result(ggs_boards_searching[i], contest_book_moves, &search_result, options);
                             ggs_log_search_result_summary(
                                 "search ready",
                                 ggs_boards_searching[i],
                                 search_result,
-                                ggs_get_move_hint(move_hints, ggs_boards_searching[i].board),
-                                ggs_get_move_hint_count(move_hints, ggs_boards_searching[i].board),
+                                ggs_get_contest_book_move(contest_book_moves, ggs_boards_searching[i].board),
+                                ggs_get_contest_book_move_weight(contest_book_moves, ggs_boards_searching[i].board),
                                 options
                             );
                             ggs_store_synchro_search_record(synchro_search_records, ggs_boards_searching[i], search_result);
