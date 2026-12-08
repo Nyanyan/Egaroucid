@@ -1273,6 +1273,14 @@ std::vector<std::string> ggs_ordered_notifications(const std::vector<std::string
 }
 
 
+std::string ggs_match_notice_id(const std::string &os_info) {
+    const std::vector<std::string> words = split_by_space(os_info);
+    if (words.size() >= 4 && (words[1] == "+" || words[1] == "-") && words[2] == "match") {
+        return words[3];
+    }
+    return "";
+}
+
 bool ggs_is_match_start(std::string line, std::string username) {
     std::vector<std::string> words = split_by_space(line);
     if (std::find(words.begin(), words.end(), username) != words.end()) {
@@ -2603,6 +2611,7 @@ void ggs_client(Options *options) {
         contest_book_moves = seeded_contest_book_moves;
     }
     bool match_playing = false;
+    std::string active_match_id;
 #if IS_GGS_TOURNAMENT
     bool ggs_tt_clean = true;
 #endif
@@ -2784,6 +2793,7 @@ void ggs_client(Options *options) {
                     if (ggs_is_match_start(os_info, options->ggs_username)) {
                         ggs_print_info("match start!", options);
                         match_playing = true;
+                        active_match_id = ggs_match_notice_id(os_info);
                         playing_same_board = true;
                         sent_moves.clear();
                         for (int i = 0; i < 2; ++i) {
@@ -2902,9 +2912,11 @@ void ggs_client(Options *options) {
                 if (server_reply.size()) {
                     std::string os_info = ggs_get_os_info(server_reply);
                     // match end
-                    if (ggs_is_match_end(os_info, options->ggs_username)) {
+                    if (ggs_is_match_end(os_info, options->ggs_username) &&
+                        !active_match_id.empty() && ggs_match_notice_id(os_info) == active_match_id) {
                         ggs_print_info("match end!", options);
                         match_playing = false;
+                        active_match_id.clear();
                         sent_moves.clear();
                         for (int i = 0; i < 2; ++i) {
 #if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
