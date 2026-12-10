@@ -1,0 +1,18 @@
+diff --git a/Siv3D/src/Siv3D-Platform/macOS/Siv3D/PowerStatus/SivPowerStatus.mm b/Siv3D/src/Siv3D-Platform/macOS/Siv3D/PowerStatus/SivPowerStatus.mm
+index f3692ad..44e4838 100644
+--- a/Siv3D/src/Siv3D-Platform/macOS/Siv3D/PowerStatus/SivPowerStatus.mm
++++ b/Siv3D/src/Siv3D-Platform/macOS/Siv3D/PowerStatus/SivPowerStatus.mm
+@@ -135,11 +135,11 @@ static void GetPowerSource(CFDictionaryRef dictionary, bool& hasAC, bool& hasBat
+ 			if (!timeToEmptySec && !maxTimeToEmptySec)
+ 			{
+ 				update = (!currentCapacityPercent && !percent)
+-				|| (currentCapacityPercent > percent);
++				|| (s3d::operator>(currentCapacityPercent, percent));
+ 			}
+ 			else
+ 			{
+-				update = (timeToEmptySec > maxTimeToEmptySec);
++				update = (s3d::operator>(timeToEmptySec, maxTimeToEmptySec));
+ 			}
+ 			
+ 			if (!update)
