@@ -1,0 +1,107 @@
+--- a/src/hb-ft.cc
++++ b/src/hb-ft.cc
+@@ -572,16 +572,18 @@
+ 
+ static int
+ _hb_ft_move_to (const FT_Vector *to,
+-		hb_draw_session_t *drawing)
++		void *data)
+ {
++  auto *drawing = static_cast<hb_draw_session_t *> (data);
+   drawing->move_to (to->x, to->y);
+   return FT_Err_Ok;
+ }
+ 
+ static int
+ _hb_ft_line_to (const FT_Vector *to,
+-		hb_draw_session_t *drawing)
++		void *data)
+ {
++  auto *drawing = static_cast<hb_draw_session_t *> (data);
+   drawing->line_to (to->x, to->y);
+   return FT_Err_Ok;
+ }
+@@ -589,8 +591,9 @@
+ static int
+ _hb_ft_conic_to (const FT_Vector *control,
+ 		 const FT_Vector *to,
+-		 hb_draw_session_t *drawing)
++		 void *data)
+ {
++  auto *drawing = static_cast<hb_draw_session_t *> (data);
+   drawing->quadratic_to (control->x, control->y,
+ 			 to->x, to->y);
+   return FT_Err_Ok;
+@@ -600,8 +603,9 @@
+ _hb_ft_cubic_to (const FT_Vector *control1,
+ 		 const FT_Vector *control2,
+ 		 const FT_Vector *to,
+-		 hb_draw_session_t *drawing)
++		 void *data)
+ {
++  auto *drawing = static_cast<hb_draw_session_t *> (data);
+   drawing->cubic_to (control1->x, control1->y,
+ 		     control2->x, control2->y,
+ 		     to->x, to->y);
+@@ -627,10 +631,10 @@
+     return;
+ 
+   const FT_Outline_Funcs outline_funcs = {
+-    (FT_Outline_MoveToFunc) _hb_ft_move_to,
+-    (FT_Outline_LineToFunc) _hb_ft_line_to,
+-    (FT_Outline_ConicToFunc) _hb_ft_conic_to,
+-    (FT_Outline_CubicToFunc) _hb_ft_cubic_to,
++    _hb_ft_move_to,
++    _hb_ft_line_to,
++    _hb_ft_conic_to,
++    _hb_ft_cubic_to,
+     0, /* shift */
+     0, /* delta */
+   };
+@@ -815,8 +819,9 @@
+ }
+ 
+ static void
+-hb_ft_face_finalize (FT_Face ft_face)
++hb_ft_face_finalize (void *data)
+ {
++  FT_Face ft_face = static_cast<FT_Face> (data);
+   hb_face_destroy ((hb_face_t *) ft_face->generic.data);
+ }
+ 
+@@ -842,13 +847,13 @@
+ hb_face_t *
+ hb_ft_face_create_cached (FT_Face ft_face)
+ {
+-  if (unlikely (!ft_face->generic.data || ft_face->generic.finalizer != (FT_Generic_Finalizer) hb_ft_face_finalize))
++  if (unlikely (!ft_face->generic.data || ft_face->generic.finalizer != hb_ft_face_finalize))
+   {
+     if (ft_face->generic.finalizer)
+       ft_face->generic.finalizer (ft_face);
+ 
+     ft_face->generic.data = hb_ft_face_create (ft_face, nullptr);
+-    ft_face->generic.finalizer = (FT_Generic_Finalizer) hb_ft_face_finalize;
++    ft_face->generic.finalizer = hb_ft_face_finalize;
+   }
+ 
+   return hb_face_reference ((hb_face_t *) ft_face->generic.data);
+@@ -1029,8 +1034,9 @@
+ }
+ 
+ static void
+-_release_blob (FT_Face ft_face)
++_release_blob (void *data)
+ {
++  FT_Face ft_face = static_cast<FT_Face> (data);
+   hb_blob_destroy ((hb_blob_t *) ft_face->generic.data);
+ }
+ 
+@@ -1112,7 +1118,7 @@
+ #endif
+ 
+   ft_face->generic.data = blob;
+-  ft_face->generic.finalizer = (FT_Generic_Finalizer) _release_blob;
++  ft_face->generic.finalizer = _release_blob;
+ 
+   _hb_ft_font_set_funcs (font, ft_face, true);
+   hb_ft_font_set_load_flags (font, FT_LOAD_DEFAULT | FT_LOAD_NO_HINTING);
