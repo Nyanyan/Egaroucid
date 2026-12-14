@@ -230,6 +230,15 @@ class Contest_book {
             entries.clear();
         }
 
+        const std::unordered_map<Board, Contest_book_entry, Contest_book_hash> &all_entries() const {
+            return entries;
+        }
+
+        void set_entry(const Board &representative, Contest_book_entry entry) {
+            loaded = true;
+            entries[representative] = std::move(entry);
+        }
+
         bool init(const std::string &file, bool show_log, uint64_t expected_entries = 0) {
             clear();
             if (expected_entries > 0 && !reserve_entries(expected_entries)) {

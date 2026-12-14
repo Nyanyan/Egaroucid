@@ -206,7 +206,10 @@ inline int run_session(Controller& controller, const Call& call, const Stream& s
                 }, reconnect);
                 if (response.status == 401 || response.status == 403) { denied = true; stop = true; }
                 server_retry = response.retry_after;
-            } catch (...) { if (!stop) log("stream_failed", Json::object(), true); }
+            } catch (...) {
+                std::lock_guard<std::mutex> lock(mutex);
+                if (!stop && !stream_paused && !reconnect) log("stream_failed", Json::object(), true);
+            }
             {
                 std::lock_guard<std::mutex> lock(mutex);
                 stream_open = false;
@@ -258,6 +261,17 @@ inline int run_session(Controller& controller, const Call& call, const Stream& s
     };
     bool awaiting_hello = true;
     bool draining = false, waiting_logged = false, graceful = false;
+    bool pause_practice_sent = false;
+    std::optional<Millis> pause_ready_at;
+    auto queue_environment = [&](bool practice_mode) {
+        if (!environment.is_object()) return;
+        Json env = environment;
+        env["practice"] = practice_mode;
+        std::lock_guard<std::mutex> lock(mutex);
+        std::erase_if(commands, [](const Command& c) { return c.body.at("action") == "agent_environment"; });
+        commands.push_front({Json{{"action", "agent_environment"}, {"environment", std::move(env)}}});
+        wake.notify_all();
+    };
     auto begin_drain = [&] {
         if (draining) return;
         draining = true;
@@ -361,11 +375,28 @@ inline int run_session(Controller& controller, const Call& call, const Stream& s
             if ((draining || !pending_books.empty()) && !running) {
                 {
                     std::lock_guard<std::mutex> lock(mutex);
+                    if (accepting || !incoming.empty()) continue;
+                    if (stream_open && !pause_practice_sent && !interrupted()) {
+                        pause_practice_sent = true;
+                        // Hold auto-matching before closing the stream so a match cannot be assigned in flight.
+                        pause_ready_at = now_ms() + 1500;
+                        if (environment.is_object()) {
+                            Json env = environment;
+                            env["practice"] = true;
+                            std::erase_if(commands, [](const Command& c) { return c.body.at("action") == "agent_environment"; });
+                            commands.push_front({Json{{"action", "agent_environment"}, {"environment", std::move(env)}}});
+                            wake.notify_all();
+                        }
+                        continue;
+                    }
+                    if (stream_open && pause_ready_at && now_ms() < *pause_ready_at && !interrupted()) continue;
                     stream_paused = true;
                     reconnect = true;
                     // The next iteration drains any final events received while the stream was closing.
                     if (stream_open || accepting || !incoming.empty()) continue;
                 }
+                pause_practice_sent = false;
+                pause_ready_at.reset();
                 controller.disconnected();
                 awaiting_hello = true;
                 controller.stop();
@@ -387,12 +418,19 @@ inline int run_session(Controller& controller, const Call& call, const Stream& s
                     finish_disconnect(0);
                     break;
                 }
+                queue_environment(environment.is_object() ? environment.value("practice", false) : false);
                 std::lock_guard<std::mutex> lock(mutex);
                 accepted.clear();
                 accept_cancel = false;
                 if (!interrupted()) stream_paused = false;
                 wake.notify_all();
                 continue;
+            }
+            if (pause_practice_sent && running) {
+                // A match arrived during the pre-close settle window; restore rated environment and finish it first.
+                pause_practice_sent = false;
+                pause_ready_at.reset();
+                queue_environment(environment.is_object() ? environment.value("practice", false) : false);
             }
             {
                 std::lock_guard<std::mutex> lock(mutex);

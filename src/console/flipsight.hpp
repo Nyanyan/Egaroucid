@@ -12,6 +12,7 @@
 #endif
 #include "flipsight_session.hpp"
 #include "flipsight_book_learning.hpp"
+#include "flipsight_v3_solver.hpp"
 #include "flipsight_input.hpp"
 #include "option.hpp"
 #include "info.hpp"
@@ -87,9 +88,40 @@ inline MoveResult engine_search(const Leg& leg, bool pondering, int id, bool* se
 
 inline constexpr int FLIPSIGHT_BOOK_THREAD_ID = 16; // Live matches use IDs 0 through 15.
 
+template<class F> Search_result search_with_interrupt(bool* searching, F search) {
+    std::mutex mutex;
+    std::condition_variable wake;
+    bool complete = false;
+    std::thread watcher([&] {
+        std::unique_lock<std::mutex> lock(mutex);
+        while (!complete) {
+            if (interrupted) {
+                *searching = false;
+                return;
+            }
+            wake.wait_for(lock, std::chrono::milliseconds(50), [&] { return complete; });
+        }
+    });
+    auto finish = [&] {
+        { std::lock_guard<std::mutex> lock(mutex); complete = true; }
+        wake.notify_all();
+        watcher.join();
+    };
+    Search_result result;
+    try { result = search(); } catch (...) { finish(); throw; }
+    finish();
+    return result;
+}
+
 inline void generate_book(FlipSightBook& book, const FinishedMatch& loss, const Event& log) {
     const auto began = now_ms();
     auto match_id = loss.snapshot.at("id");
+    const Json empty_state;
+    const Json& state = loss.snapshot.contains("state") ? loss.snapshot.at("state") : empty_state;
+    if (!match_finished_by_discs(loss.snapshot, state, loss.record)) {
+        log("book_generation_skipped", {{"match_id", match_id}, {"reason", "Match ended by interruption or non-discs"}}, false);
+        return;
+    }
     auto lesson = book_lesson(loss);
     if (lesson.lines.empty()) {
         log("book_generation_skipped", {{"match_id", match_id}, {"reason", "No usable game record"}}, false);
@@ -101,78 +133,95 @@ inline void generate_book(FlipSightBook& book, const FinishedMatch& loss, const 
         log("book_generation_skipped", {{"match_id", match_id}, {"reason", "Paired replay requires both boards"}}, false);
         return;
     }
+
     const int threads = static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
-    const BookSearch search = [&](const Board& board, uint64_t legal, int depth, Millis limit) -> std::optional<Search_result> {
-        bool searching = true;
-        const int empties = HW2 - board.n_discs();
-        depth = std::min(depth, empties);
-        const bool exact = depth == empties;
-        const int selectivity = exact || depth <= 14 ? MPC_100_LEVEL : depth >= 22 ? MPC_98_LEVEL : MPC_88_LEVEL;
-        const bool parallel = threads > 1;
-        auto result = search_with_stop(limit, &searching, [&] {
-            auto copy = board;
-            ::Search search_state(&copy, selectivity, parallel, false);
-            search_state.thread_id = FLIPSIGHT_BOOK_THREAD_ID;
-            auto [value, policy] = first_nega_scout_legal(&search_state, -SCORE_MAX, SCORE_MAX, depth,
-                exact, {}, legal, tim(), &searching);
-            Search_result result;
-            if (searching && is_valid_score(value) && is_valid_policy(policy) && (legal & (1ULL << policy))) {
-                result.value = value;
-                result.policy = policy;
-                result.depth = depth;
-                result.is_end_search = exact;
-                result.probability = SELECTIVITY_PERCENTAGE[selectivity];
-            }
-            return result;
-        });
-        if (result.depth != depth) return {};
-        return result;
-    };
-    const std::function<bool()> stopping = [] { return interrupted != 0; };
-    BookLearner learner(lesson, search, stopping);
     thread_pool.grow(threads - 1);
     thread_pool.set_max_thread_size(FLIPSIGHT_BOOK_THREAD_ID, threads - 1);
+
     auto incumbent = book.load(lesson.start);
-    learner.load(archive.add(lesson));
+    auto archive_data = archive.add(lesson);
+
+    V3SolverConfig cfg;
+    cfg.verify_time_ms = 10000;
+    cfg.deep_time_ms = 10000;
+    cfg.hint_level = 21;
+    cfg.max_iters = 12;
+    cfg.run_strong_gate = true;
+
     log("book_generation_started", {{"match_id", match_id}, {"boards", lesson.lines.size()}, {"threads", threads},
-        {"budget_ms", 240000}}, false);
-    learner.seed(began + 25000);
-    auto trial = learner.improve(incumbent, began + 235000, [&](const BookTrial& candidate) {
-        const auto verdict = candidate.verdict == BookVerification::approved ? "approved" :
-            candidate.verdict == BookVerification::loss ? "loss" :
-            candidate.verdict == BookVerification::rejected ? "rejected" : "incomplete";
-        log("book_candidate_checked", {{"match_id", match_id}, {"candidate", learner.trials()},
-            {"verdict", verdict}, {"totals", candidate.totals}, {"positions", candidate.moves.size()},
-            {"elapsed_ms", now_ms() - began}}, false);
-    });
-    archive.add_analysis(learner.observations());
-    if (interrupted) return;
-    Json fields = {{"match_id", match_id}, {"searches", learner.searches()}, {"replays", learner.replays()},
-        {"incomplete_searches", learner.incomplete_searches()}, {"comparisons", learner.comparisons()},
-        {"completed_comparisons", learner.completed_comparisons()},
-        {"positions", trial.moves.size()}, {"totals", trial.totals}, {"candidates", learner.trials()},
-        {"candidates_exhausted", learner.candidates_exhausted()},
-        {"elapsed_ms", now_ms() - began}};
-    if (now_ms() >= began + 240000) {
-        fields["reason"] = "Book generation time budget expired";
-        log("book_generation_skipped", fields, false);
-    } else if (trial.verdict == BookVerification::loss) {
-        fields["path"] = book.save_question(lesson, trial.moves, incumbent).string();
-        log("book_generation_question", fields, false);
-    } else if (trial.verdict == BookVerification::approved) {
-        fields["path"] = book.publish(lesson, trial.moves, &incumbent).string();
-        log("book_generation_finished", fields, false);
-    } else {
-        if (learner.trials() > 0) {
-            fields["reason"] = "No tested candidate qualified for play";
-        } else if (learner.comparisons() == 0) {
-            fields["reason"] = "No played-move comparisons were started";
-        } else if (learner.completed_comparisons() == 0) {
-            fields["reason"] = "No played-move comparison completed";
-        } else {
-            fields["reason"] = "Completed comparisons found no better move";
+        {"policy", "v3_cegar_native_cpp"}, {"warm_tt", true}, {"verify_time_ms", cfg.verify_time_ms},
+        {"deep_time_ms", cfg.deep_time_ms}, {"hint_level", cfg.hint_level}, {"max_iters", cfg.max_iters}}, false);
+
+    // Reuse the live transposition table directly (never reset TT), advancing its generation per search so aging stays healthy.
+    const V3TimeSearchFn time_search = [&](const Board& board, uint64_t legal, Millis limit_ms) -> std::optional<Search_result> {
+        if (interrupted || !legal) return {};
+        transposition_table.reset_importance_concurrent();
+        bool searching = true;
+        auto res = search_with_interrupt(&searching, [&] {
+            Search_result r;
+            std::vector<Clog_result> clogs;
+            iterative_deepening_search_time_limit(
+                board, -SCORE_MAX, SCORE_MAX, false, clogs,
+                legal, threads > 1, FLIPSIGHT_BOOK_THREAD_ID, &r,
+                static_cast<uint64_t>(limit_ms), &searching, nullptr, true
+            );
+            return r;
+        });
+        if (interrupted || !is_valid_policy(res.policy) || !(legal & (1ULL << res.policy))) return {};
+        return res;
+    };
+
+    const V3HintMovesFn hint_moves = [&](const Board& board, uint64_t legal, int n_show, int level) -> std::vector<std::pair<int, int>> {
+        std::vector<std::pair<int, int>> results;
+        if (interrupted || !legal || n_show <= 0) return results;
+        const int n_moves = board.n_discs() - 4;
+        bool is_mid_search = true;
+        int depth = 0;
+        uint_fast8_t mpc_level = MPC_88_LEVEL;
+        get_level(level, n_moves, &is_mid_search, &depth, &mpc_level);
+        const int empties = HW2 - board.n_discs();
+        depth = std::min(depth, empties);
+        uint64_t rem = legal;
+        const int k = std::min<int>(n_show, static_cast<int>(std::popcount(legal)));
+        for (int i = 0; i < k && rem && !interrupted; ++i) {
+            bool searching = true;
+            auto res = search_with_interrupt(&searching, [&] {
+                return tree_search_legal(board, -SCORE_MAX, SCORE_MAX, depth, mpc_level, false,
+                    rem, threads > 1, TIME_LIMIT_INF, FLIPSIGHT_BOOK_THREAD_ID, &searching);
+            });
+            if (interrupted || !is_valid_policy(res.policy) || !(rem & (1ULL << res.policy))) break;
+            results.emplace_back(res.policy, res.value);
+            rem &= ~(1ULL << res.policy);
         }
-        log("book_generation_skipped", fields, false);
+        std::stable_sort(results.begin(), results.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+        return results;
+    };
+
+    const std::function<bool()> stopping = [] { return interrupted != 0; };
+    V3BookSolver solver(archive_data, lesson, time_search, hint_moves, stopping, cfg);
+    auto outcome = solver.solve(incumbent, [&](int iter, const Json& gates, bool all_passed) {
+        log("book_candidate_checked", {{"match_id", match_id}, {"policy", "v3_cegar_native_cpp"},
+            {"iter", iter}, {"verdict", all_passed ? "approved" : "loss"},
+            {"gates", gates}, {"elapsed_ms", now_ms() - began}}, false);
+    });
+
+    if (outcome.interrupted || interrupted) {
+        log("book_generation_skipped", {{"match_id", match_id}, {"policy", "v3_cegar_native_cpp"},
+            {"reason", "Interrupted"}, {"iterations", outcome.iterations},
+            {"elapsed_ms", now_ms() - began}}, false);
+        return;
+    }
+    if (outcome.passed) {
+        auto published_path = book.publish_contest_book(lesson, outcome.final_book);
+        log("book_generation_finished", {{"match_id", match_id}, {"policy", "v3_cegar_native_cpp"},
+            {"warm_tt", true}, {"iterations", outcome.iterations}, {"positions", outcome.book_entries},
+            {"final_gates", outcome.final_gates}, {"path", published_path.string()},
+            {"elapsed_ms", now_ms() - began}}, false);
+    } else {
+        log("book_generation_failed", {{"match_id", match_id}, {"policy", "v3_cegar_native_cpp"},
+            {"reason", "Failed to verify non-losing book within max_iters"},
+            {"iterations", outcome.iterations}, {"final_gates", outcome.final_gates},
+            {"elapsed_ms", now_ms() - began}}, true);
     }
 }
 

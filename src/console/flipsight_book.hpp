@@ -233,6 +233,35 @@ public:
 
     const std::string& root() const { return directory; }
 
+    void clear_cache() {
+        std::lock_guard<std::mutex> guard(mutex);
+        books.clear();
+    }
+
+    std::filesystem::path target_path(const std::string& start, std::string* representative_out = nullptr) const {
+        std::string representative;
+        if (!contest_book_representative_start(start, &representative))
+            throw std::runtime_error("Invalid FlipSight book start");
+        if (representative_out) *representative_out = representative;
+        auto path = contest_book_path_for_start(directory, start);
+        if (!std::filesystem::exists(path))
+            path = std::filesystem::path(directory) / (contest_book_sanitize_name(representative) + CONTEST_BOOK_EXTENSION);
+        return path;
+    }
+
+    std::filesystem::path publish_contest_book(const BookLesson& lesson, const Contest_book& updated) {
+        std::filesystem::create_directories(directory);
+        BookWriteLock lock(std::filesystem::path(directory) / ".flipsight.lock");
+        std::string representative;
+        auto path = target_path(lesson.start, &representative);
+        const auto exact_name = contest_book_sanitize_name(lesson.start) + CONTEST_BOOK_EXTENSION;
+        const auto filename = path.filename().string();
+        const auto& initial = filename == exact_name || filename.ends_with("_" + exact_name) ? lesson.start : representative;
+        write_book(path, updated, initial, lesson);
+        clear_cache();
+        return path;
+    }
+
     Contest_book load(const std::string& start) const {
         Contest_book book;
         auto path = contest_book_path_for_start(directory, start);

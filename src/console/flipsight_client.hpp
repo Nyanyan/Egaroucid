@@ -122,8 +122,33 @@ struct FinishedMatch {
 };
 using FinishMatch = std::function<void(FinishedMatch)>;
 
+inline bool match_finished_by_discs(const Json& snapshot, const Json& state, const Json& record) {
+    const auto status = snapshot.value("status", std::string());
+    if (status == "aborted" || status == "timeout" || status == "stopped") return false;
+    auto check_reason = [](const Json& obj) -> bool {
+        if (!obj.is_object() || !obj.contains("finish_reason") || !obj["finish_reason"].is_string()) return true;
+        const auto reason = obj["finish_reason"].get<std::string>();
+        return reason.empty() || reason == "discs";
+    };
+    if (!check_reason(snapshot) || !check_reason(state) || !check_reason(record)) return false;
+    if (state.is_object()) {
+        const auto st = state.value("status", std::string());
+        if (st == "aborted" || st == "timeout" || st == "stopped") return false;
+        const auto legs = state.value("legs", Json());
+        if (legs.is_array()) {
+            for (const auto& leg : legs) {
+                if (!leg.is_object()) continue;
+                const auto ls = leg.value("status", std::string());
+                if (ls == "aborted" || ls == "timeout" || ls == "stopped") return false;
+                if (!check_reason(leg)) return false;
+            }
+        }
+    }
+    return true;
+}
+
 inline bool match_lost(const Json& snapshot, const Json& state, const Json& record, int participant) {
-    if (snapshot.value("status", std::string()) == "aborted" || !supported(snapshot)) return false;
+    if (!match_finished_by_discs(snapshot, state, record) || !supported(snapshot)) return false;
     if (record.is_object() && record.contains("result")) return record["result"] == "loss";
     if (!state.is_object()) return false;
     if (snapshot.value("status", std::string()) != "finished" && state.value("status", std::string()) != "finished") return false;
@@ -171,6 +196,48 @@ private:
     std::map<Millis, Match> closed_matches;
     std::map<Millis, Millis> conflicts;
     Json bot_info = Json::object();
+    std::map<std::string, std::string> bot_names;
+
+    void remember_bot_names(const Json& payload) {
+        auto ingest = [&](const char* key) {
+            if (!payload.contains(key) || !payload.at(key).is_array()) return;
+            for (const auto& b : payload.at(key)) {
+                if (!b.is_object() || !b.contains("id")) continue;
+                auto name = b.value("name", std::string());
+                if (!name.empty()) bot_names[b.at("id").dump()] = std::move(name);
+            }
+        };
+        ingest("bots");
+        ingest("record_bots");
+    }
+    void add_opponent_fields(Json& fields, const Json& snapshot, const Json& state) const {
+        const auto bot_a = snapshot.value("bot_a", Json());
+        const auto bot_b = snapshot.value("bot_b", Json());
+        int own = same_id(bot_a, bot_id) ? 0 : same_id(bot_b, bot_id) ? 1 : -1;
+        Json opp_id = (own == 0) ? bot_b : (own == 1 ? bot_a : Json());
+        if (!opp_id.is_null()) fields["opponent_bot_id"] = opp_id;
+        std::string opp_name;
+        if (own == 0) opp_name = snapshot.value("bot_b_name", std::string());
+        else if (own == 1) opp_name = snapshot.value("bot_a_name", std::string());
+        if (opp_name.empty()) opp_name = snapshot.value("opponent_name", std::string());
+        if (opp_name.empty() && snapshot.contains("opponent") && snapshot.at("opponent").is_object())
+            opp_name = snapshot.at("opponent").value("name", std::string());
+        if (opp_name.empty() && !opp_id.is_null()) {
+            auto it = bot_names.find(opp_id.dump());
+            if (it != bot_names.end()) opp_name = it->second;
+        }
+        if (!opp_name.empty()) fields["opponent_name"] = opp_name;
+        if (state.is_object() && state.contains("engine_start") && state.at("engine_start").is_array()) {
+            for (const auto& entry : state.at("engine_start")) {
+                if (!entry.is_object() || !entry.contains("bot_id")) continue;
+                bool is_opp = !opp_id.is_null() ? same_id(entry.at("bot_id"), opp_id) : !same_id(entry.at("bot_id"), bot_id);
+                if (!is_opp) continue;
+                auto eng = entry.value("engine", std::string());
+                if (!eng.empty()) fields["opponent_engine"] = eng;
+                break;
+            }
+        }
+    }
     bool synchronized = true;
     bool move_events = false;
     bool draining = false;
@@ -306,7 +373,7 @@ private:
             fields["match_id"] = id;
             if (id <= 0) throw std::runtime_error("Move event for a non-bot match");
             auto found = matches.find(id);
-            if (draining && (found == matches.end() || !found->second.seen_running)) return;
+            if (draining && found != matches.end() && !active(found->second.snapshot) && !found->second.seen_running) return;
             if (found == matches.end()) throw std::runtime_error("Unknown move event match");
             auto leg = integer(event.at("leg"));
             if (leg < 0 || leg > 1) throw std::runtime_error("Unknown move event leg");
@@ -370,7 +437,7 @@ public:
     }
     bool running() const {
         for (const auto& item : matches)
-            if (active(item.second.snapshot) && item.second.seen_running) return true;
+            if (active(item.second.snapshot)) return true;
         return false;
     }
     static bool match_completed(const Json& snapshot) {
@@ -385,6 +452,7 @@ public:
     }
     void update(const Json& payload, Millis started, Millis received, bool full = true,
             const FinishMatch& finish = {}, const Json& record = Json(), bool from_move = false) {
+        remember_bot_names(payload);
         if (payload.contains("bot")) {
             bot_info = payload.at("bot");
             auto id = payload.at("bot").at("id");
@@ -397,7 +465,7 @@ public:
             auto match_id = integer(snapshot.at("id"));
             const Match* previous = last_match(match_id);
             const bool same_game = previous && same_round(snapshot, previous->snapshot);
-            if (draining && (!same_game || !previous->seen_running)) continue;
+            if (draining && !active(snapshot) && (!same_game || !previous->seen_running)) continue;
             if (previous && previous->server_now > server) {
                 log("stale_snapshot", {{"match_id", match_id}, {"server_now_ms", server},
                     {"current_server_now_ms", previous->server_now}}); continue;
@@ -453,8 +521,11 @@ public:
                     log("leg_state", std::move(fields));
                 }
             }
-            if (seen_running && (!same_game || !previous_running))
-                log("match_started", {{"match_id", match_id}, {"boards", board_count}, {"round_no", snapshot.value("round_no", Json())}});
+            if (seen_running && (!same_game || !previous_running)) {
+                Json started_fields = {{"match_id", match_id}, {"boards", board_count}, {"round_no", snapshot.value("round_no", Json())}};
+                add_opponent_fields(started_fields, snapshot, state);
+                log("match_started", std::move(started_fields));
+            }
             if (seen_running && state.is_object() && state.contains("legs") && state["legs"].is_array()) {
                 const auto& sources = state["legs"];
                 for (size_t i = 0; i < sources.size(); ++i) {
@@ -481,6 +552,7 @@ public:
                     int own = same_id(snapshot.value("bot_a", Json()), bot_id) ? 0 : 1;
                     fields["final_value"] = integer(totals[own]) - integer(totals[1 - own]);
                 }
+                add_opponent_fields(fields, snapshot, state);
                 log("match_finished", fields);
             }
             bool result_reported = same_game && previous->result_reported;
@@ -570,7 +642,7 @@ public:
             for (const auto& match : event.at("matches")) {
                 auto id = integer(match.at("id"));
                 auto live = matches.find(id);
-                if (!draining || (live != matches.end() && same_round(match, live->second.snapshot))) present.insert(id);
+                if (!draining || active(match) || (live != matches.end() && same_round(match, live->second.snapshot))) present.insert(id);
             }
             for (auto it = matches.begin(); it != matches.end();) {
                 const auto& [id, match] = *it++;

@@ -67,9 +67,18 @@ class SessionLog {
             ", level=" + std::to_string(f.value("level", -1)) + ", hash=" + std::to_string(f.value("hash_level", 0)) +
             ", ponder=" + (f.value("ponder", false) ? "on" : "off") + ". Connecting to FlipSight.";
         if (event == "connected") return "Connected: bot " + f.at("bot_id").dump() + ".";
+        auto opponent_suffix = [&]() -> std::string {
+            auto name = f.value("opponent_name", std::string());
+            auto eng = f.value("opponent_engine", std::string());
+            std::string oid = f.contains("opponent_bot_id") && !f.at("opponent_bot_id").is_null() ? f.at("opponent_bot_id").dump() : "";
+            if (!name.empty()) return oid.empty() ? (" vs " + name) : (" vs " + name + " (bot " + oid + ")");
+            if (!eng.empty()) return oid.empty() ? (" vs " + eng) : (" vs " + eng + " (bot " + oid + ")");
+            if (!oid.empty()) return " vs bot " + oid;
+            return "";
+        };
         if (event == "match_started") {
             matches[id] = {}; matches[id].boards = f.value("boards", 2);
-            return "Match started: match " + std::to_string(id) + ".";
+            return "Match started: match " + std::to_string(id) + opponent_suffix() + ".";
         }
         if (event == "search_finished" || event == "leg_finished") {
             auto& value = matches[id].values[f.value("leg", 0)];
@@ -78,7 +87,7 @@ class SessionLog {
                 f.value("revision", Millis(0)), event == "leg_finished"};
             return evaluation(id);
         }
-        if (event == "match_finished") return "Match finished: match " + std::to_string(id) + "." +
+        if (event == "match_finished") return "Match finished: match " + std::to_string(id) + opponent_suffix() + "." +
             evaluation(id, f.contains("final_value") ? std::optional<int>(f.at("final_value").get<int>()) : std::nullopt, false);
         if (event == "move_acknowledged") return "Played " + identity() + " move " + std::to_string(f.value("move", -1)) +
             "; " + std::to_string(f.value("remaining_ms", Millis(0))) + " ms left.";
