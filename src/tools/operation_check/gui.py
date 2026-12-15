@@ -173,12 +173,32 @@ def board_image_vector(ctx):
         require(content[start + length:].startswith(b"endstream"), "PDF stream length differs")
 
 
+def check_traditional_chinese_openings(directory):
+    def read_table(filename):
+        lines = (directory / filename).read_text(encoding="utf-8").splitlines()
+        return dict(line.split(" ", 1) for line in lines)
+
+    def board_key(moves):
+        return "".join(Board().replay(moves).cells).translate(str.maketrans("BW-", "01."))
+
+    names = read_table("openings.txt")
+    forks = read_table("openings_fork.txt")
+    expected = {"f5f6": "斜開", "f5f4": "平行開", "f5d6": "直開"}
+    for moves, name in expected.items():
+        require(names.get(board_key(moves)) == name, f"Wrong Traditional Chinese opening for {moves}")
+    require(set(forks.get(board_key("f5"), "").split("|")) == set(expected.values()),
+            "Wrong Traditional Chinese opening candidates for f5")
+    require({name for group in forks.values() for name in group.split("|")} <= set(names.values()),
+            "Unknown name in Traditional Chinese opening candidates")
+
+
 def resources(ctx):
     for name in ("eval.egev2", "eval_move_ordering_end.egev", "empty_book.egbk3",
                  "img/icon.png", "img/logo.png", "languages/languages.json",
                  "openings/japanese/openings.txt", "openings/english/openings.txt", "xot/openingslarge.txt"):
         path = ctx.args.resources / name
         require(path.is_file() and path.stat().st_size > 0, "Missing/empty resource: " + name)
+    check_traditional_chinese_openings(ctx.args.resources / "openings/traditional_chinese_taiwan")
     for language in LANGUAGES:
         path = ctx.args.resources / "languages" / (language + ".json")
         content = json.loads(path.read_text(encoding="utf-8-sig"))
