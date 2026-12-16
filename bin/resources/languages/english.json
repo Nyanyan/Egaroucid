@@ -276,7 +276,7 @@
             "endgame_error_40_to_60": "Move 40-60",
             "endgame_error_41_to_60": "Move 41-60"
         },
-        "endgame_prediction": "Final disc prediction",
+        "endgame_prediction": "10-move prediction",
         "ai_focus": "AI's Focus",
         "laser_pointer": "Laser Pointer",
         "log": "Log",

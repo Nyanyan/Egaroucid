@@ -276,7 +276,7 @@
             "endgame_error_40_to_60": "40~60手",
             "endgame_error_41_to_60": "41~60手"
         },
-        "endgame_prediction": "終局預測圖",
+        "endgame_prediction": "10手後預測圖",
         "ai_focus": "AI的注視點",
         "laser_pointer": "雷射筆",
         "log": "日誌",

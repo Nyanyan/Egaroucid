@@ -278,7 +278,7 @@
             "endgame_error_40_to_60": "40~60手目",
             "endgame_error_41_to_60": "41~60手目"
         },
-        "endgame_prediction": "終局予想図",
+        "endgame_prediction": "10手後の予想図",
         "ai_focus": "AIの注目する場所",
         "laser_pointer": "レーザーポインタ",
         "log": "ログ",
