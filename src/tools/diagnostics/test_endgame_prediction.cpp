@@ -1,0 +1,91 @@
+/*
+    Endgame prediction regressions (#673). Run from the repository root:
+    g++ -O2 -std=c++20 -march=native -pthread src/tools/diagnostics/test_endgame_prediction.cpp -o build/test_endgame_prediction.exe
+    build/test_endgame_prediction.exe
+*/
+#include <cassert>
+#include "../../gui/function/endgame_prediction.hpp"
+
+using namespace endgame_prediction;
+
+// Independent full search for level 1's last two empties, including passes.
+int exact_score(Board board, bool passed = false) {
+    uint64_t legal = board.get_legal();
+    if (!legal) {
+        if (passed) return board.score_player();
+        board.pass();
+        return -exact_score(board, true);
+    }
+    int best = -SCORE_MAX;
+    for (auto cell = first_bit(&legal); legal; cell = next_bit(&legal)) {
+        Flip flip;
+        calc_flip(&flip, &board, cell);
+        best = std::max(best, -exact_score(board.move_copy(&flip)));
+    }
+    return best;
+}
+
+int main() {
+    bit_init();
+    mobility_init();
+    flip_init();
+    if (!evaluate_init("bin/resources/eval.egev2", "bin/resources/eval_move_ordering_end.egev", false)) return 1;
+
+    std::atomic<bool> cancelled{false};
+    const Board pass{2, ~3ULL};
+    assert(!pass.get_legal() && !Board(pass.opponent, pass.player).is_end());
+    auto forced = calculate(pass, BLACK, cancelled);
+    assert(forced.samples == SAMPLES);
+    for (int cell = 0; cell < HW2; ++cell) assert(forced.gray(cell) == 255);
+    auto ended = calculate(Board{255, 0}, BLACK, cancelled);
+    assert(ended.gray(0) == 0 && ended.gray(8) == 128);
+
+    std::mt19937 rng(673);
+    Board initial;
+    initial.reset();
+    int boundary = 0, excluded = 0, endgames = 0;
+    for (int trial = 0; trial < 128; ++trial) {
+        Board board = initial;
+        while (board.check_pass()) {
+            uint64_t legal = board.get_legal();
+            const auto candidates = candidate_moves(board, legal);
+            int best = -SCORE_MAX;
+            int scores[HW2];
+            uint64_t moves = legal;
+            for (auto cell = first_bit(&moves); moves; cell = next_bit(&moves)) {
+                Flip flip;
+                calc_flip(&flip, &board, cell);
+                Board child = board.move_copy(&flip);
+                scores[cell] = board.n_discs() >= 62 ? -exact_score(child) : -mid_evaluate(&child);
+                best = std::max(best, scores[cell]);
+            }
+            moves = legal;
+            for (auto cell = first_bit(&moves); moves; cell = next_bit(&moves)) {
+                const int loss = best - scores[cell];
+                boundary += loss == 10;
+                excluded += loss > 10;
+                assert(bool(candidates & (1ULL << cell)) == (loss <= 10));
+            }
+            endgames += board.n_discs() == 62 && pop_count_ull(legal) == 2;
+            int skip = rng() % pop_count_ull(legal);
+            while (skip-- > 0) legal &= legal - 1;
+            Flip flip;
+            calc_flip(&flip, &board, first_bit(&legal));
+            board.move_board(&flip);
+        }
+    }
+    assert(boundary && excluded && endgames);
+    const auto start = tim();
+    const auto black = calculate(initial, BLACK, cancelled);
+    std::cout << "Opening: " << tim() - start << " ms for " << black.samples << " samples\n";
+    const auto white = calculate(initial, WHITE, cancelled);
+    assert(black.samples == SAMPLES && white.samples == SAMPLES);
+    for (int cell = 0; cell < HW2; ++cell) {
+        assert(black.white_minus_black[cell] == -white.white_minus_black[cell]);
+        assert(0 < black.gray(cell) && black.gray(cell) < 255);
+    }
+    cancelled = true;
+    assert(calculate(initial, BLACK, cancelled).samples == 0);
+    std::cout << "PASS: " << boundary << " moves at 10, " << excluded << " above 10, "
+              << endgames << " two-choice endgames, pass, game over, colors, cancellation\n";
+}
