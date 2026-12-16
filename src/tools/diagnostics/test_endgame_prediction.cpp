@@ -1,5 +1,5 @@
 /*
-    Endgame prediction regressions (#673). Run from the repository root:
+    Ten-move prediction regressions (#673). Run from the repository root:
     g++ -O2 -std=c++20 -march=native -pthread src/tools/diagnostics/test_endgame_prediction.cpp -o build/test_endgame_prediction.exe
     build/test_endgame_prediction.exe
 */
@@ -40,14 +40,14 @@ int score_moves(Board board, uint64_t legal, std::array<int, HW2>& scores) {
 }
 
 // Traverse each legal prefix once, counting transpositions separately.
-void enumerate_games(Board board, int player, int max_loss, int spent, Result& result) {
+void enumerate_games(Board board, int player, int max_loss, int spent, Result& result, int depth = 0) {
     uint64_t legal = board.get_legal();
     if (!legal) {
         board.pass();
         player ^= 1;
         legal = board.get_legal();
     }
-    if (!legal) {
+    if (!legal || depth == 10) {
         int cells[HW2];
         board.translate_to_arr(cells, player);
         for (int i = 0; i < HW2; ++i) {
@@ -64,7 +64,7 @@ void enumerate_games(Board board, int player, int max_loss, int spent, Result& r
         if (loss > max_loss || spent + loss > 2 * max_loss) continue;
         Flip flip;
         calc_flip(&flip, &board, cell);
-        enumerate_games(board.move_copy(&flip), player ^ 1, max_loss, spent + loss, result);
+        enumerate_games(board.move_copy(&flip), player ^ 1, max_loss, spent + loss, result, depth + 1);
     }
 }
 
@@ -112,6 +112,21 @@ int main() {
     std::mt19937 rng(673);
     Board initial;
     initial.reset();
+    // With one disc of loss per move the entire opening fits under the sample cap.
+    // The oracle stops at ten placements even if the board is still playable.
+    Result opening;
+    enumerate_games(initial, BLACK, 1, 0, opening);
+    const auto short_run = Simulation(initial, BLACK, 1).run(cancelled);
+    assert(opening.samples == 712 && short_run.exhausted && short_run.samples == opening.samples);
+    assert(short_run.black == opening.black && short_run.white == opening.white);
+    // A forced pass must not consume a placement.
+    Board passing{0x8870717f3f777b01ULL, 0x00008080c08884feULL};
+    assert(!passing.get_legal() && !passing.is_end());
+    Result after_pass;
+    enumerate_games(passing, WHITE, 1, 0, after_pass);
+    const auto passed = Simulation(passing, WHITE, 1).run(cancelled);
+    assert(passed.exhausted && passed.samples == 18 && passed.samples == after_pass.samples);
+    assert(passed.black == after_pass.black && passed.white == after_pass.white);
     int boundary = 0, excluded = 0, endgames = 0;
     for (int trial = 0; trial < 128; ++trial) {
         Board board = initial;
@@ -144,11 +159,13 @@ int main() {
     std::cout << "Opening: " << tim() - start << " ms for " << black.samples << " samples\n";
     const auto white = calculate(initial, WHITE, cancelled);
     assert(black.samples == SAMPLES && white.samples == SAMPLES);
+    int occupied = 0;
     for (int cell = 0; cell < HW2; ++cell) {
         assert(black.black[cell] == white.white[cell] && black.white[cell] == white.black[cell]);
-        assert(black.black[cell] && black.white[cell]);
+        occupied += black.black[cell] + black.white[cell];
         assert(black.black[cell] + black.white[cell] <= SAMPLES);
     }
+    assert(occupied == 14 * SAMPLES);
     cancelled = true;
     assert(calculate(initial, BLACK, cancelled).samples == 0);
     Cache cache;

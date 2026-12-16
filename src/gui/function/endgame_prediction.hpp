@@ -2,7 +2,7 @@
     Egaroucid Project
 
     @file endgame_prediction.hpp
-        Display-only prediction of final disc colors (#673)
+        Display-only prediction of disc colors ten moves ahead (#673)
     @date 2026
     @license GPL-3.0-or-later
 */
@@ -18,13 +18,14 @@
 #include "../../engine/level.hpp"
 
 namespace endgame_prediction {
+    constexpr int LOOKAHEAD = 10;
     constexpr int SAMPLES = 10000;
     constexpr int UPDATE_INTERVAL = 100;
     constexpr int MAX_LOSS = 6;
     static_assert(level_definition[1].mid_lookahead == 1 && level_definition[1].complete0 == 2);
 
-    // Count colors separately. Games ending with an empty square still count
-    // towards the denominator, but neither color gets that square.
+    // An empty square at the horizon counts towards neither color, but
+    // its continuation still contributes to the sample count.
     struct Result {
         std::array<int, HW2> black{};
         std::array<int, HW2> white{};
@@ -129,8 +130,13 @@ namespace endgame_prediction {
             }
         }
 
-        // Return true when the sampled game was the last leaf under this prefix.
-        bool play_game(int node, Board board, int player, int budget) {
+        // Count placements, not passes. Each ten-move prefix is a leaf, even
+        // when many different games could follow it.
+        bool play_game(int node, Board board, int player, int budget, int moves_left) {
+            if (moves_left == 0) {
+                record(board, player);
+                return true;
+            }
             uint64_t legal = board.get_legal();
             if (!legal) {
                 board.pass();
@@ -148,7 +154,7 @@ namespace endgame_prediction {
             const int child = first + std::uniform_int_distribution<int>(0, tree[node].remaining - 1)(rng);
             Flip flip;
             calc_flip(&flip, &board, tree[child].move);
-            if (play_game(child, board.move_copy(&flip), player ^ 1, budget - tree[child].loss)) {
+            if (play_game(child, board.move_copy(&flip), player ^ 1, budget - tree[child].loss, moves_left - 1)) {
                 const int last = first + --tree[node].remaining;
                 tree[child] = tree[last];
             }
@@ -170,7 +176,7 @@ namespace endgame_prediction {
         Result run(const std::atomic<bool>& cancelled, int target = SAMPLES) {
             while (!result.complete() && result.samples < target && !cancelled.load(std::memory_order_relaxed)) {
                 // Both colors share a fresh budget for each continuation.
-                result.exhausted = play_game(0, root, root_player, 2 * max_loss);
+                result.exhausted = play_game(0, root, root_player, 2 * max_loss, LOOKAHEAD);
             }
             if (result.complete()) {
                 std::vector<Node>().swap(tree);
