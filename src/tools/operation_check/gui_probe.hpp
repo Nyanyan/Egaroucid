@@ -234,17 +234,19 @@ class Gui_probe {
             bool failed = false;
             auto& history = data.graph_resources.nodes[0];
             const bool late = case_name == U"endgame-prediction-exhausted";
-            std::string transcript = "e6f4f3d6c4e7f5g3h3c5c6b5g4b7f7g2e8f8c7b4h1c8c3h4e3g5h6d7a4g7a7b2b6e2d3h2d1a6a1e1b8";
-            if (late) transcript += "a5d8c2h5a8c1f2g8d2";
+            const bool centered = case_name == U"endgame-prediction-centered";
+            const bool book_labels = case_name == U"endgame-prediction-book";
+            // Use prefixes with predictions crossing the corresponding labels.
+            const int ply = late ? 50 : centered ? 40 : case_name == U"endgame-prediction-hints" ? 41 : 29;
+            std::string transcript = "e6f4f3d6c4e7f5g3h3c5c6b5g4b7f7g2e8f8c7b4h1c8c3h4e3g5h6d7a4g7a7b2b6e2d3h2d1a6a1e1b8a5d8c2h5a8c1f2g8d2";
+            transcript.resize(2 * ply);
             history = import_transcript_processing(history, data.history_elem, transcript, &failed);
-            require(!failed && history.back().player == (late ? BLACK : WHITE), "Invalid prediction fixture");
+            require(!failed && history.back().player == (ply % 2 ? WHITE : BLACK), "Invalid prediction fixture");
             data.history_elem = history.back();
             data.graph_resources.n_discs = data.history_elem.board.n_discs();
             data.menu_elements.show_endgame_prediction = true;
             data.menu_elements.show_last_move = true;
             data.menu_elements.show_legal = true;
-            const bool centered = case_name == U"endgame-prediction-centered";
-            const bool book_labels = case_name == U"endgame-prediction-book";
             data.menu_elements.use_disc_hint = case_name == U"endgame-prediction-hints" || centered || book_labels;
             data.menu_elements.hint_colorize = centered || book_labels;
             data.menu_elements.show_hint_level = !centered;
@@ -273,7 +275,7 @@ class Gui_probe {
                 };
                 Board root = data.history_elem.board;
                 book.change(root, 2, 30);
-                for (int bit : {COORD_F1, COORD_H5}) {
+                for (int bit : {COORD_B6, COORD_H5}) {
                     Flip flip;
                     calc_flip(&flip, &root, static_cast<uint_fast8_t>(bit));
                     add_lines(add_lines, root.move_copy(&flip), 4, -2);
@@ -576,14 +578,17 @@ class Gui_probe {
             const auto expected = endgame_prediction::calculate(position.board, position.player, false);
             if (case_name == U"endgame-prediction-exhausted") {
                 require(expected.exhausted && expected.samples == 640, "Expected all 640 paths at the 6/12 loss limits");
+            } else if (case_name == U"endgame-prediction-hints" || case_name == U"endgame-prediction-centered") {
+                const int paths = case_name == U"endgame-prediction-hints" ? 5822 : 9855;
+                require(expected.exhausted && expected.samples == paths, "Wrong ten-move path count");
             } else {
                 require(expected.samples == endgame_prediction::SAMPLES, "Prediction ended before the sample limit");
             }
             result[U"prediction_samples"] = expected.samples;
             const auto legal = position.board.get_legal();
             const double scale = data.window_state.window_scale;
-            require(position.policy >= 0 && expected.predicted_color(position.policy) == WHITE && legal,
-                "Missing white prediction on the last move or legal moves");
+            require(position.policy >= 0 && expected.predicted_color(position.policy) != VACANT && legal,
+                "Missing prediction on the last move or legal moves");
             Board board = position.board;
             int discs[HW2];
             board.translate_to_arr(discs, position.player);
@@ -603,19 +608,18 @@ class Gui_probe {
             if (case_name == U"endgame-prediction-hints") {
                 require(has_ink(COORD_H5, -13, 0, -13, -4, dark_cyan), "Best score lost its cyan tint on white");
             } else if (case_name == U"endgame-prediction-centered") {
-                require(has_ink(COORD_A4, -10, 10, -8, 8, [](Color p) { return p == Color(92); }) &&
+                require(has_ink(COORD_H2, -10, 10, -8, 8, [](Color p) { return p == Color(92); }) &&
                     has_ink(COORD_A1, -10, 10, -8, 8, [](Color p) { return p == Color(196); }), "Missing gray move numbers");
-                require(has_ink(COORD_H5, -10, 10, -8, 8, [](Color p) { return p.r > p.g && p.g > 70 && p.b < 50; }) &&
-                    has_ink(COORD_F1, -10, 10, -8, 8, [](Color p) { return p.r > 180 && p.g > 150 && p.b < 100; }) &&
-                    has_ink(COORD_A3, -10, 10, -8, 8, [](Color p) { return p.g > p.b && p.b > p.r && p.r < 60; }),
+                require(has_ink(COORD_A8, -10, 10, -8, 8, [](Color p) { return p.r > 180 && p.g > 150 && p.b < 100; }) &&
+                    has_ink(COORD_H5, -10, 10, -8, 8, [](Color p) { return p.g > p.b && p.b > p.r && p.r < 60; }),
                     "Missing colored score on a prediction circle");
             } else if (case_name == U"endgame-prediction-book") {
                 const auto light_cyan = [](Color p) { return p.r < 120 && p.g > 145 && p.b > p.g; };
-                require(has_ink(COORD_H5, -13, 0, -4, 7, dark_cyan) && has_ink(COORD_F1, -13, 0, -4, 7, light_cyan),
+                require(has_ink(COORD_H5, -13, 0, -4, 7, dark_cyan) && has_ink(COORD_B6, -13, 0, -4, 7, light_cyan),
                     "Missing book line counts on prediction circles");
-                require(has_ink(COORD_H5, -7, 7, 10, 14, dark_cyan) && has_ink(COORD_F1, -7, 7, 10, 14, light_cyan),
+                require(has_ink(COORD_H5, -7, 7, 10, 14, dark_cyan) && has_ink(COORD_B6, -7, 7, 10, 14, light_cyan),
                     "Missing book accuracy on prediction circles");
-                require(has_ink(COORD_F1, 7, 14, -4, 7, [](Color p) { return p.r == p.g && p.r > 90; }) &&
+                require(has_ink(COORD_B6, 7, 14, -4, 7, [](Color p) { return p.r == p.g && p.r > 90; }) &&
                     has_ink(COORD_H5, 7, 14, -4, 7, [](Color p) { return p.r == p.g && p.r < 185; }),
                     "Missing umigame counts on prediction circles");
             }
