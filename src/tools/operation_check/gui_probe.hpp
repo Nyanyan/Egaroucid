@@ -214,6 +214,11 @@ class Gui_probe {
         return history;
     }
 
+    bool is_prediction_case() const {
+        return case_name == U"endgame-prediction" || case_name == U"endgame-prediction-hints" ||
+            case_name == U"endgame-prediction-exhausted";
+    }
+
     void check_case(Common_resources& data) {
         require(!data.resources.icon.isEmpty() && !data.resources.logo.isEmpty(), "Textures not loaded");
         require(!data.fonts.font.isEmpty(), "Font not loaded");
@@ -224,12 +229,14 @@ class Gui_probe {
 
         if (case_name == U"startup" || case_name == U"scenes") {
             return;
-        } else if (case_name == U"endgame-prediction" || case_name == U"endgame-prediction-hints") {
+        } else if (is_prediction_case()) {
             bool failed = false;
             auto& history = data.graph_resources.nodes[0];
-            history = import_transcript_processing(history, data.history_elem,
-                "e6f4f3d6c4e7f5g3h3c5c6b5g4b7f7g2e8f8c7b4h1c8c3h4e3g5h6d7a4g7a7b2b6e2d3h2d1a6a1e1b8", &failed);
-            require(!failed && history.back().player == WHITE, "Invalid prediction fixture");
+            const bool late = case_name == U"endgame-prediction-exhausted";
+            std::string transcript = "e6f4f3d6c4e7f5g3h3c5c6b5g4b7f7g2e8f8c7b4h1c8c3h4e3g5h6d7a4g7a7b2b6e2d3h2d1a6a1e1b8";
+            if (late) transcript += "a5d8c2h5a8c1f2g8d2";
+            history = import_transcript_processing(history, data.history_elem, transcript, &failed);
+            require(!failed && history.back().player == (late ? BLACK : WHITE), "Invalid prediction fixture");
             data.history_elem = history.back();
             data.graph_resources.n_discs = data.history_elem.board.n_discs();
             data.menu_elements.show_endgame_prediction = true;
@@ -482,7 +489,7 @@ class Gui_probe {
 
     void capture_scene(App& manager) {
         const bool stable_discs_case = case_name == U"stable-discs" || case_name == U"stable-discs-rules";
-        const bool prediction_case = case_name == U"endgame-prediction" || case_name == U"endgame-prediction-hints";
+        const bool prediction_case = is_prediction_case();
         if (++frames < (stable_discs_case ? 30 : prediction_case ? 3 : 8)) return;
         if (!capturing) {
             ScreenCapture::RequestCurrentFrame();
@@ -546,10 +553,16 @@ class Gui_probe {
             const auto& data = *manager.get();
             const auto& position = data.history_elem;
             const auto expected = endgame_prediction::calculate(position.board, position.player, false);
+            if (case_name == U"endgame-prediction-exhausted") {
+                require(expected.exhausted && expected.samples == 640, "Expected all 640 paths at the 6/12 loss limits");
+            } else {
+                require(expected.samples == endgame_prediction::SAMPLES, "Prediction ended before the sample limit");
+            }
+            result[U"prediction_samples"] = expected.samples;
             const auto legal = position.board.get_legal();
             const double scale = data.window_state.window_scale;
             require(position.policy >= 0 && expected.predicted_color(position.policy) == WHITE && legal,
-                "Missing predicted flip on the last move or legal moves");
+                "Missing white prediction on the last move or legal moves");
             Board board = position.board;
             int discs[HW2];
             board.translate_to_arr(discs, position.player);
@@ -709,7 +722,7 @@ public:
                 check_case(data);
                 if (case_name != U"scenes" && case_name != U"startup" &&
                     case_name != U"stable-discs" && case_name != U"stable-discs-rules" &&
-                    case_name != U"endgame-prediction" && case_name != U"endgame-prediction-hints" &&
+                    !is_prediction_case() &&
                     case_name != U"board-image-clipboard") {
                     finish(manager, true);
                     return;

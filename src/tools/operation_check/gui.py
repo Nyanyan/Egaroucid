@@ -220,6 +220,7 @@ CASES = [
     Case("stable-discs-rules", "Background seven-move rule proof is rendered outside the endgame threshold", lambda ctx: simple(ctx, "stable-discs-rules")),
     Case("endgame-prediction", "Show only final colors reaching 70%, behind last and legal moves", lambda ctx: simple(ctx, "endgame-prediction")),
     Case("endgame-prediction-hints", "Final colors alongside move evaluations", lambda ctx: simple(ctx, "endgame-prediction-hints")),
+    Case("endgame-prediction-exhausted", "Finish after all 640 paths within the 6/12 loss limits", lambda ctx: simple(ctx, "endgame-prediction-exhausted")),
     Case("settings-defaults", "Old settings missing editor keys retain defaults", lambda ctx: simple(ctx, "settings-defaults")),
     Case("settings-invalid", "Invalid editor settings fall back/clamp", invalid_settings),
     Case("settings", "Save/reload settings and restart the GUI", settings),
