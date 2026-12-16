@@ -33,13 +33,22 @@ int main() {
     if (!evaluate_init("bin/resources/eval.egev2", "bin/resources/eval_move_ordering_end.egev", false)) return 1;
 
     std::atomic<bool> cancelled{false};
+    Result threshold;
+    assert(threshold.predicted_color(0) == VACANT);
+    threshold.samples = 10000;
+    threshold.black[0] = 6999;
+    threshold.white[1] = 6999;
+    assert(threshold.predicted_color(0) == VACANT && threshold.predicted_color(1) == VACANT);
+    threshold.black[0]++;
+    threshold.white[1]++;
+    assert(threshold.predicted_color(0) == BLACK && threshold.predicted_color(1) == WHITE);
     const Board pass{2, ~3ULL};
     assert(!pass.get_legal() && !Board(pass.opponent, pass.player).is_end());
     auto forced = calculate(pass, BLACK, cancelled);
     assert(forced.samples == SAMPLES);
-    for (int cell = 0; cell < HW2; ++cell) assert(forced.gray(cell) == 255);
+    for (int cell = 0; cell < HW2; ++cell) assert(forced.predicted_color(cell) == WHITE);
     auto ended = calculate(Board{255, 0}, BLACK, cancelled);
-    assert(ended.gray(0) == 0 && ended.gray(8) == 128);
+    assert(ended.predicted_color(0) == BLACK && ended.predicted_color(8) == VACANT);
 
     std::mt19937 rng(673);
     Board initial;
@@ -50,6 +59,8 @@ int main() {
         while (board.check_pass()) {
             uint64_t legal = board.get_legal();
             const auto candidates = candidate_moves(board, legal);
+            const auto within_six = candidate_moves(board, legal, 6);
+            const auto within_four = candidate_moves(board, legal, 4);
             int best = -SCORE_MAX;
             int scores[HW2];
             uint64_t moves = legal;
@@ -66,6 +77,8 @@ int main() {
                 boundary += loss == 10;
                 excluded += loss > 10;
                 assert(bool(candidates & (1ULL << cell)) == (loss <= 10));
+                assert(bool(within_six & (1ULL << cell)) == (loss <= 6));
+                assert(bool(within_four & (1ULL << cell)) == (loss <= 4));
             }
             endgames += board.n_discs() == 62 && pop_count_ull(legal) == 2;
             int skip = rng() % pop_count_ull(legal);
@@ -82,8 +95,9 @@ int main() {
     const auto white = calculate(initial, WHITE, cancelled);
     assert(black.samples == SAMPLES && white.samples == SAMPLES);
     for (int cell = 0; cell < HW2; ++cell) {
-        assert(black.white_minus_black[cell] == -white.white_minus_black[cell]);
-        assert(0 < black.gray(cell) && black.gray(cell) < 255);
+        assert(black.black[cell] == white.white[cell] && black.white[cell] == white.black[cell]);
+        assert(black.black[cell] && black.white[cell]);
+        assert(black.black[cell] + black.white[cell] <= SAMPLES);
     }
     cancelled = true;
     assert(calculate(initial, BLACK, cancelled).samples == 0);
@@ -96,7 +110,7 @@ int main() {
         std::this_thread::yield();
     }
     const auto* cached = cache.get(pass, BLACK, false);
-    assert(cached && cached->gray(0) == 255);
+    assert(cached && cached->predicted_color(0) == WHITE);
     assert(!cache.get(pass, WHITE, false));
     assert(!cache.get(initial, WHITE, true));
     cache.stop();

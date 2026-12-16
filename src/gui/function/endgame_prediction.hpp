@@ -21,16 +21,18 @@ namespace endgame_prediction {
     constexpr int MAX_LOSS = 10;
     static_assert(level_definition[1].mid_lookahead == 1 && level_definition[1].complete0 == 2);
 
-    // Signed votes per bit index. An empty square at game over casts no vote.
+    // Count colors separately. Games ending with an empty square still count
+    // towards the denominator, but neither color gets that square.
     struct Result {
-        std::array<int, HW2> white_minus_black{};
+        std::array<int, HW2> black{};
+        std::array<int, HW2> white{};
         int samples = 0;
 
-        uint8_t gray(int cell) const {
-            if (!samples) {
-                return 128;
-            }
-            return static_cast<uint8_t>((255 * (samples + white_minus_black[cell]) + samples) / (2 * samples));
+        int predicted_color(int cell) const {
+            if (samples == 0) return VACANT;
+            if (black[cell] * 10 >= 7 * samples) return BLACK;
+            if (white[cell] * 10 >= 7 * samples) return WHITE;
+            return VACANT;
         }
     };
 
@@ -50,7 +52,7 @@ namespace endgame_prediction {
 
     // Evaluate all moves in one level-1 pass, independent of the game AI,
     // book, shared random generator and transposition table.
-    inline uint64_t candidate_moves(Board board, uint64_t legal) {
+    inline uint64_t candidate_moves(Board board, uint64_t legal, int max_loss = MAX_LOSS) {
         if ((legal & (legal - 1)) == 0) {
             return legal;
         }
@@ -69,7 +71,7 @@ namespace endgame_prediction {
         }
         uint64_t candidates = 0;
         for (auto cell = first_bit(&legal); legal; cell = next_bit(&legal)) {
-            if (scores[cell] >= best - MAX_LOSS) {
+            if (scores[cell] >= best - max_loss) {
                 candidates |= 1ULL << cell;
             }
         }
@@ -111,7 +113,8 @@ namespace endgame_prediction {
             const uint64_t white = player == WHITE ? board.player : board.opponent;
             const uint64_t black = player == BLACK ? board.player : board.opponent;
             for (int cell = 0; cell < HW2; ++cell) {
-                result.white_minus_black[cell] += int((white >> cell) & 1) - int((black >> cell) & 1);
+                result.white[cell] += int((white >> cell) & 1);
+                result.black[cell] += int((black >> cell) & 1);
             }
             ++result.samples;
         }

@@ -228,7 +228,7 @@ class Gui_probe {
             bool failed = false;
             auto& history = data.graph_resources.nodes[0];
             history = import_transcript_processing(history, data.history_elem,
-                "e6f4f3d6c4e7f5g3h3c5c6b5g4b7f7g2e8f8c7b4h1c8c3h4e3g5h6d7a4g7a7b2b6e2d3", &failed);
+                "e6f4f3d6c4e7f5g3h3c5c6b5g4b7f7g2e8f8c7b4h1c8c3h4e3g5h6d7a4g7a7b2b6e2d3h2d1a6a1e1b8", &failed);
             require(!failed && history.back().player == WHITE, "Invalid prediction fixture");
             data.history_elem = history.back();
             data.graph_resources.n_discs = data.history_elem.board.n_discs();
@@ -534,7 +534,12 @@ class Gui_probe {
             const auto expected = endgame_prediction::calculate(position.board, position.player, false);
             const auto legal = position.board.get_legal();
             const double scale = data.window_state.window_scale;
-            require(position.policy >= 0 && legal, "Missing last move or legal moves");
+            require(position.policy >= 0 && expected.predicted_color(position.policy) == WHITE && legal,
+                "Missing predicted flip on the last move or legal moves");
+            Board board = position.board;
+            int discs[HW2];
+            board.translate_to_arr(discs, position.player);
+            int visible = 0;
             for (int cell = 0; cell < HW2; ++cell) {
                 const int bit = HW2_M1 - cell;
                 const int x = BOARD_SX + cell % HW * BOARD_CELL_SIZE + BOARD_CELL_SIZE / 2;
@@ -542,17 +547,24 @@ class Gui_probe {
                 const auto pixel = [&](int dx) {
                     return frame[static_cast<int>(y * scale)][static_cast<int>((x + dx) * scale)];
                 };
-                const Color shade(expected.gray(bit));
-                require(pixel(8) == shade, "Wrong prediction shade or radius");
+                const int color = expected.predicted_color(bit);
+                const Color base = discs[cell] == BLACK ? data.colors.black :
+                    discs[cell] == WHITE ? data.colors.white : data.colors.green;
+                const Color face = color == BLACK ? data.colors.black : color == WHITE ? data.colors.white : base;
+                require(pixel(9) == face && pixel(13) == base, "Incorrect prediction or background");
+                if (color != VACANT) {
+                    ++visible;
+                    require(pixel(11) != base, "Missing prediction rim or incorrect radius");
+                }
                 if (bit == position.policy) {
                     require(pixel(0) == data.colors.red, "Prediction covered last move");
                 } else if ((legal & (1ULL << bit)) && !data.menu_elements.use_disc_hint) {
                     require(pixel(0) == data.colors.cyan, "Prediction covered legal move");
                 } else {
-                    require(pixel(0) == shade, "Missing prediction on disc or empty square");
+                    require(pixel(0) == face, "Unexpected square center");
                     if (legal & (1ULL << bit)) {
                         bool has_value = false;
-                        for (int dy = -22; dy < -11; ++dy) {
+                        for (int dy = -22; dy < -13; ++dy) {
                             for (int dx = -10; dx <= 10; ++dx) {
                                 const auto p = frame[static_cast<int>((y + dy) * scale)][static_cast<int>((x + dx) * scale)];
                                 has_value |= p != data.colors.green;
@@ -562,6 +574,8 @@ class Gui_probe {
                     }
                 }
             }
+            require(visible > 0 && visible < HW2, "Fixture must exercise the 70% threshold");
+            result[U"visible_predictions"] = visible;
         }
         if (stable_discs_case) {
             const auto& data = *manager.get();

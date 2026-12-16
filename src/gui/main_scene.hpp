@@ -1914,11 +1914,22 @@ private:
         if (!result) {
             return;
         }
-        constexpr int radius = LEGAL_SIZE + 3;
+        constexpr int radius = LEGAL_SIZE + 5;
+        const auto& colors = getData().colors;
         for (int cell = 0; cell < HW2; ++cell) {
+            const int bit = HW2_M1 - cell;
+            const int color = result->predicted_color(bit);
+            if (color == VACANT) {
+                continue;
+            }
             const int x = BOARD_SX + cell % HW * BOARD_CELL_SIZE + BOARD_CELL_SIZE / 2;
             const int y = BOARD_SY + cell / HW * BOARD_CELL_SIZE + BOARD_CELL_SIZE / 2;
-            Circle(x, y, radius).draw(Color(result->gray(HW2_M1 - cell)));
+            const Circle marker(x, y, radius);
+            marker.draw(color == BLACK ? colors.black : colors.white);
+            const auto same_color = color == position.player ? position.board.player : position.board.opponent;
+            if (same_color & (1ULL << bit)) {
+                marker.drawFrame(1.5, 0, Color(128));
+            }
         }
     }
 

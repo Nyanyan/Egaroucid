@@ -218,7 +218,7 @@ CASES = [
     Case("startup", "Normal loading, initial board, rendering, shutdown", lambda ctx: simple(ctx, "startup")),
     Case("stable-discs", "Rendered stable-disc markers match an exhaustive endgame oracle", lambda ctx: simple(ctx, "stable-discs")),
     Case("stable-discs-rules", "Background seven-move rule proof is rendered outside the endgame threshold", lambda ctx: simple(ctx, "stable-discs-rules")),
-    Case("endgame-prediction", "Final colors on all squares behind last and legal moves", lambda ctx: simple(ctx, "endgame-prediction")),
+    Case("endgame-prediction", "Show only final colors reaching 70%, behind last and legal moves", lambda ctx: simple(ctx, "endgame-prediction")),
     Case("endgame-prediction-hints", "Final colors alongside move evaluations", lambda ctx: simple(ctx, "endgame-prediction-hints")),
     Case("settings-defaults", "Old settings missing editor keys retain defaults", lambda ctx: simple(ctx, "settings-defaults")),
     Case("settings-invalid", "Invalid editor settings fall back/clamp", invalid_settings),
