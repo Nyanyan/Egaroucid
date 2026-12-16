@@ -1912,14 +1912,6 @@ private:
         const auto& position = getData().history_elem;
         const auto result = prediction.get(position.board, position.player, global_searching);
         const auto& colors = getData().colors;
-        if (!result.complete()) {
-            constexpr int inset = BOARD_ROUND_DIAMETER;
-            constexpr int track = BOARD_SIZE - 2 * inset;
-            const int y = BOARD_SY + BOARD_SIZE + BOARD_ROUND_FRAME_WIDTH / 2 - 2;
-            const double width = double(track) * result.samples / endgame_prediction::SAMPLES;
-            Rect(BOARD_SX + inset, y, track, 4).draw(colors.light_green);
-            RectF(BOARD_SX + inset, y, width, 4).draw(colors.dark_green);
-        }
         if (result.samples == 0) {
             return;
         }
