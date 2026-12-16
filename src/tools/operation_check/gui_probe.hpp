@@ -565,10 +565,10 @@ class Gui_probe {
                 const Color base = discs[cell] == BLACK ? data.colors.black :
                     discs[cell] == WHITE ? data.colors.white : data.colors.green;
                 const Color face = color == BLACK ? data.colors.black : color == WHITE ? data.colors.white : base;
-                require(pixel(9) == face && pixel(13) == base, "Incorrect prediction or background");
+                require(pixel(10) == face && pixel(15) == base, "Incorrect prediction or background");
                 if (color != VACANT) {
                     ++visible;
-                    require(pixel(11) != base, "Missing prediction rim or incorrect radius");
+                    require(pixel(13) != base, "Missing prediction rim or incorrect radius");
                 }
                 if (bit == position.policy) {
                     require(pixel(0) == data.colors.red, "Prediction covered last move");
@@ -578,8 +578,8 @@ class Gui_probe {
                     require(pixel(0) == face, "Unexpected square center");
                     if (legal & (1ULL << bit)) {
                         bool has_value = false;
-                        for (int dy = -22; dy < -13; ++dy) {
-                            for (int dx = -10; dx <= 10; ++dx) {
+                        for (int dy = -22; dy < -14; ++dy) {
+                            for (int dx = -22; dx < -4; ++dx) {
                                 const auto p = frame[static_cast<int>((y + dy) * scale)][static_cast<int>((x + dx) * scale)];
                                 has_value |= p != data.colors.green;
                             }

@@ -1923,7 +1923,7 @@ private:
         if (result.samples == 0) {
             return;
         }
-        constexpr int radius = LEGAL_SIZE + 5;
+        constexpr int radius = 14;
         for (int cell = 0; cell < HW2; ++cell) {
             const int bit = HW2_M1 - cell;
             const int color = result.predicted_color(bit);
@@ -2125,7 +2125,7 @@ private:
                 Color color = get_hint_color(value, hint_infos[i].type, is_best_score);
                 // Leave the middle of the square clear for its predicted color.
                 if (show_prediction) {
-                    font(value).draw(14, Arg::center(sx + BOARD_CELL_SIZE / 2, sy + 7), color);
+                    font(value).draw(13, sx + 3, sy - 2, color);
                 } else if (simplified_hint_mode) {
                     font(value).draw(23, Arg::center(sx + BOARD_CELL_SIZE / 2, sy + BOARD_CELL_SIZE / 2), color);
                 } else {
@@ -2140,7 +2140,7 @@ private:
                 } else {
                     // level info
                     if (getData().menu_elements.show_hint_level) {
-                        const int level_y = sy + (show_prediction ? 35 : 21);
+                        const int level_y = sy + (show_prediction ? 36 : 21);
                         if (hint_infos[i].type == AI_TYPE_BOOK) {
                             if (!ignore_book_info) {
                                 getData().fonts.font_bold(U"book").draw(10, sx + 3, level_y, color);
