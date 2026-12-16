@@ -57,6 +57,8 @@ private:
     Book_accuracy_status book_accuracy_status;
     Display_stability_cache display_stability;
     endgame_prediction::Cache prediction;
+    std::array<uint64_t, 2> prediction_marks{};
+    MSRenderTexture prediction_text;
     bool changing_scene;
     int taking_screen_shot_state;
     bool pausing_in_pass;
@@ -302,6 +304,7 @@ public:
         }
 
         // Predict all squares, behind the last move, legal moves and hints.
+        prediction_marks = {};
         if (getData().menu_elements.show_endgame_prediction && !changing_scene) {
             draw_endgame_prediction();
         } else {
@@ -323,7 +326,8 @@ public:
 
         // play ordering drawing
         if (getData().menu_elements.show_play_ordering) {
-            draw_play_ordering();
+            const auto& board = getData().history_elem.board;
+            draw_board_text(board.player | board.opponent, [&] { draw_play_ordering(); });
         }
         if (getData().menu_elements.show_to_be_flipped_discs && !pausing_in_pass) {
             draw_to_be_flipped_discs();
@@ -353,7 +357,9 @@ public:
                     hint_calculate();
                 } else {
                     try_hint_get();
-                    legal_ignore = draw_hint(getData().menu_elements.use_book && getData().menu_elements.show_book_accuracy);
+                    draw_board_text(getData().history_elem.board.get_legal(), [&] {
+                        legal_ignore = draw_hint(getData().menu_elements.use_book && getData().menu_elements.show_book_accuracy);
+                    });
                 }
             }
         }
@@ -402,10 +408,13 @@ public:
         if (getData().menu_elements.use_book) {
             // book accuracy drawing
             if (getData().menu_elements.show_book_accuracy && (!hint_ignore || show_value_ai_turn)) {
-                draw_book_n_lines(legal_ignore);
-                if (book_accuracy_status.book_accuracy_calculated) {
-                    draw_book_accuracy(legal_ignore);
-                } else {
+                draw_board_text(legal_ignore, [&] {
+                    draw_book_n_lines(legal_ignore);
+                    if (book_accuracy_status.book_accuracy_calculated) {
+                        draw_book_accuracy(legal_ignore);
+                    }
+                });
+                if (!book_accuracy_status.book_accuracy_calculated) {
                     calculate_book_accuracy();
                 }
             }
@@ -414,7 +423,7 @@ public:
             if (getData().menu_elements.use_umigame_value && (!hint_ignore || show_value_ai_turn)) {
                 update_umigame_value_settings();
                 if (umigame_status.umigame_calculated) {
-                    draw_umigame(legal_ignore);
+                    draw_board_text(legal_ignore, [&] { draw_umigame(legal_ignore); });
                 } else {
                     calculate_umigame();
                 }
@@ -1908,6 +1917,13 @@ private:
         }
     }
 
+    static Circle prediction_marker(int bit) {
+        const int cell = HW2_M1 - bit;
+        const int x = BOARD_SX + cell % HW * BOARD_CELL_SIZE + BOARD_CELL_SIZE / 2;
+        const int y = BOARD_SY + cell / HW * BOARD_CELL_SIZE + BOARD_CELL_SIZE / 2;
+        return Circle(x, y, 14);
+    }
+
     void draw_endgame_prediction() {
         const auto& position = getData().history_elem;
         const auto result = prediction.get(position.board, position.player, global_searching);
@@ -1915,22 +1931,59 @@ private:
         if (result.samples == 0) {
             return;
         }
-        constexpr int radius = 14;
         for (int cell = 0; cell < HW2; ++cell) {
             const int bit = HW2_M1 - cell;
             const int color = result.predicted_color(bit);
             if (color == VACANT) {
                 continue;
             }
-            const int x = BOARD_SX + cell % HW * BOARD_CELL_SIZE + BOARD_CELL_SIZE / 2;
-            const int y = BOARD_SY + cell / HW * BOARD_CELL_SIZE + BOARD_CELL_SIZE / 2;
-            const Circle marker(x, y, radius);
+            prediction_marks[color] |= 1ULL << bit;
+            const Circle marker = prediction_marker(bit);
             marker.draw(color == BLACK ? colors.black : colors.white);
             const auto same_color = color == position.player ? position.board.player : position.board.opponent;
             if (same_color & (1ULL << bit)) {
                 marker.drawFrame(1.5, 0, Color(128));
             }
         }
+    }
+
+    template<class Draw>
+    void draw_board_text(uint64_t cells, Draw draw) {
+        if (!(cells & (prediction_marks[BLACK] | prediction_marks[WHITE]))) {
+            draw();
+            return;
+        }
+        const Size size = Graphics2D::GetRenderTargetSize();
+        if (prediction_text.size() != size) {
+            prediction_text = MSRenderTexture{size};
+        }
+        if (!prediction_text) {
+            draw();
+            return;
+        }
+        {
+            const ScopedRenderTarget2D target{prediction_text.clear(ColorF{0.0, 0.0})};
+            {
+                // Keep glyph coverage in alpha, including antialiased edges.
+                const ScopedRenderStates2D text{BlendState{true, Blend::SrcAlpha, Blend::InvSrcAlpha,
+                    BlendOp::Add, Blend::One, Blend::InvSrcAlpha, BlendOp::Add}};
+                draw();
+            }
+            // Replace only the ink under each marker, preserving its coverage.
+            const ScopedRenderStates2D ink{BlendState{true, Blend::DestAlpha, Blend::Zero}};
+            for (int color : {BLACK, WHITE}) {
+                uint64_t marks = cells & prediction_marks[color];
+                for (auto bit = first_bit(&marks); marks; bit = next_bit(&marks)) {
+                    prediction_marker(bit).draw(color == BLACK ? Palette::White : Palette::Black);
+                }
+            }
+            Graphics2D::Flush();
+        }
+        prediction_text.resolve();
+        // The text layer already includes the window scale.
+        const Transformer2D identity{Mat3x2::Identity(), Transformer2D::Target::SetLocal};
+        const ScopedRenderStates2D composite{BlendState::Premultiplied, SamplerState::ClampNearest};
+        prediction_text.draw(0, 0);
     }
 
     void draw_last_move() {
