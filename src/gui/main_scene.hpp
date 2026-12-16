@@ -2050,7 +2050,8 @@ private:
             auto is_hint_value_valid = [&](int idx) {
                 return -HW2 <= ai_status.hint_values[idx] && ai_status.hint_values[idx] <= (double)HW2 + HINT_PRIORITY + 0.009;
             };
-            bool simplified_hint_mode = !getData().menu_elements.show_endgame_prediction && !getData().menu_elements.show_hint_level && !getData().menu_elements.show_book_accuracy && !getData().menu_elements.use_umigame_value;
+            const bool show_prediction = getData().menu_elements.show_endgame_prediction;
+            bool simplified_hint_mode = !getData().menu_elements.show_hint_level && !getData().menu_elements.show_book_accuracy && !getData().menu_elements.use_umigame_value;
             std::vector<Hint_info> hint_infos;
             for (int cell = 0; cell < HW2; ++cell) {
                 if (ai_status.hint_use[HW2_M1 - cell] && is_hint_value_valid(HW2_M1 - cell)) {
@@ -2103,29 +2104,34 @@ private:
                 int value = (int)round(hint_infos[i].value);
                 Font font = get_hint_font(is_best_score);
                 Color color = get_hint_color(value, hint_infos[i].type, is_best_score);
-                if (simplified_hint_mode) {
-                    // main value
+                // Leave the middle of the square clear for its predicted color.
+                if (show_prediction) {
+                    font(value).draw(16, Arg::center(sx + BOARD_CELL_SIZE / 2, sy + 8), color);
+                } else if (simplified_hint_mode) {
                     font(value).draw(23, Arg::center(sx + BOARD_CELL_SIZE / 2, sy + BOARD_CELL_SIZE / 2), color);
+                } else {
+                    font(value).draw(18, sx + 3, sy, color);
+                }
+                if (simplified_hint_mode) {
                     // level info for simple mode (only 100%)
                     if (hint_infos[i].type == 100) {
                         const double check_width = BOARD_CELL_SIZE * 0.2;
                         getData().resources.check.scaled(check_width / (double)getData().resources.check.height()).draw(Arg::topRight(sx + BOARD_CELL_SIZE - 2, sy + 2));
                     }
                 } else {
-                    // main value
-                    font(value).draw(18, sx + 3, sy, color);
                     // level info
                     if (getData().menu_elements.show_hint_level) {
+                        const int level_y = sy + (show_prediction ? 35 : 21);
                         if (hint_infos[i].type == AI_TYPE_BOOK) {
                             if (!ignore_book_info) {
-                                getData().fonts.font_bold(U"book").draw(10, sx + 3, sy + 21, color);
+                                getData().fonts.font_bold(U"book").draw(10, sx + 3, level_y, color);
                             }
                         } else if (hint_infos[i].type > HINT_MAX_LEVEL) {
-                            getData().fonts.font_bold(Format(hint_infos[i].type) + U"%").draw(10, sx + 3, sy + 21, color);
+                            getData().fonts.font_bold(Format(hint_infos[i].type) + U"%").draw(10, sx + 3, level_y, color);
                         } else {
                             RectF lv_rect = getData().fonts.font(U"Lv.").region(8, sx + 3, sy + 25);
-                            getData().fonts.font_bold(U"Lv").draw(8, sx + 3, sy + 22.5, color);
-                            getData().fonts.font_bold(Format(hint_infos[i].type)).draw(9.5, lv_rect.x + lv_rect.w, sy + 21, color);
+                            getData().fonts.font_bold(U"Lv").draw(8, sx + 3, level_y + 1.5, color);
+                            getData().fonts.font_bold(Format(hint_infos[i].type)).draw(9.5, lv_rect.x + lv_rect.w, level_y, color);
                         }
                     }
                 }

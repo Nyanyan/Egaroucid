@@ -224,6 +224,19 @@ class Gui_probe {
 
         if (case_name == U"startup" || case_name == U"scenes") {
             return;
+        } else if (case_name == U"endgame-prediction" || case_name == U"endgame-prediction-hints") {
+            bool failed = false;
+            auto& history = data.graph_resources.nodes[0];
+            history = import_transcript_processing(history, data.history_elem,
+                "e6f4f3d6c4e7f5g3h3c5c6b5g4b7f7g2e8f8c7b4h1c8c3h4e3g5h6d7a4g7a7b2b6e2d3", &failed);
+            require(!failed && history.back().player == WHITE, "Invalid prediction fixture");
+            data.history_elem = history.back();
+            data.graph_resources.n_discs = data.history_elem.board.n_discs();
+            data.menu_elements.show_endgame_prediction = true;
+            data.menu_elements.show_last_move = true;
+            data.menu_elements.show_legal = true;
+            data.menu_elements.use_disc_hint = case_name == U"endgame-prediction-hints";
+            data.menu_elements.show_opening_on_cell = false;
         } else if (case_name == U"stable-discs" || case_name == U"stable-discs-rules") {
             // Reference fixtures from test_display_stability.cpp: an endgame
             // with flips back to the original color, and a seven-move rule proof.
@@ -469,7 +482,8 @@ class Gui_probe {
 
     void capture_scene(App& manager) {
         const bool stable_discs_case = case_name == U"stable-discs" || case_name == U"stable-discs-rules";
-        if (++frames < (stable_discs_case ? 30 : 8)) return;
+        const bool prediction_case = case_name == U"endgame-prediction" || case_name == U"endgame-prediction-hints";
+        if (++frames < (stable_discs_case || prediction_case ? 30 : 8)) return;
         if (!capturing) {
             ScreenCapture::RequestCurrentFrame();
             capturing = true;
@@ -514,6 +528,41 @@ class Gui_probe {
             result[U"png_capture_paths"] = 3;
         }
 #endif
+        if (prediction_case) {
+            const auto& data = *manager.get();
+            const auto& position = data.history_elem;
+            const auto expected = endgame_prediction::calculate(position.board, position.player, false);
+            const auto legal = position.board.get_legal();
+            const double scale = data.window_state.window_scale;
+            require(position.policy >= 0 && legal, "Missing last move or legal moves");
+            for (int cell = 0; cell < HW2; ++cell) {
+                const int bit = HW2_M1 - cell;
+                const int x = BOARD_SX + cell % HW * BOARD_CELL_SIZE + BOARD_CELL_SIZE / 2;
+                const int y = BOARD_SY + cell / HW * BOARD_CELL_SIZE + BOARD_CELL_SIZE / 2;
+                const auto pixel = [&](int dx) {
+                    return frame[static_cast<int>(y * scale)][static_cast<int>((x + dx) * scale)];
+                };
+                const Color shade(expected.gray(bit));
+                require(pixel(8) == shade, "Wrong prediction shade or radius");
+                if (bit == position.policy) {
+                    require(pixel(0) == data.colors.red, "Prediction covered last move");
+                } else if ((legal & (1ULL << bit)) && !data.menu_elements.use_disc_hint) {
+                    require(pixel(0) == data.colors.cyan, "Prediction covered legal move");
+                } else {
+                    require(pixel(0) == shade, "Missing prediction on disc or empty square");
+                    if (legal & (1ULL << bit)) {
+                        bool has_value = false;
+                        for (int dy = -22; dy < -11; ++dy) {
+                            for (int dx = -10; dx <= 10; ++dx) {
+                                const auto p = frame[static_cast<int>((y + dy) * scale)][static_cast<int>((x + dx) * scale)];
+                                has_value |= p != data.colors.green;
+                            }
+                        }
+                        require(has_value, "Missing evaluation above prediction");
+                    }
+                }
+            }
+        }
         if (stable_discs_case) {
             const auto& data = *manager.get();
             uint64_t displayed = 0;
@@ -632,6 +681,7 @@ public:
                 check_case(data);
                 if (case_name != U"scenes" && case_name != U"startup" &&
                     case_name != U"stable-discs" && case_name != U"stable-discs-rules" &&
+                    case_name != U"endgame-prediction" && case_name != U"endgame-prediction-hints" &&
                     case_name != U"board-image-clipboard") {
                     finish(manager, true);
                     return;
