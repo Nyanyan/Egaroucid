@@ -26,8 +26,21 @@ int exact_score(Board board, bool passed = false) {
     return best;
 }
 
+// Score each child from scratch, independently of the simulation's move filter.
+int score_moves(Board board, uint64_t legal, std::array<int, HW2>& scores) {
+    int best = -SCORE_MAX;
+    for (auto cell = first_bit(&legal); legal; cell = next_bit(&legal)) {
+        Flip flip;
+        calc_flip(&flip, &board, cell);
+        Board child = board.move_copy(&flip);
+        scores[cell] = board.n_discs() >= 62 ? -exact_score(child) : -mid_evaluate(&child);
+        best = std::max(best, scores[cell]);
+    }
+    return best;
+}
+
 // Traverse each legal prefix once, counting transpositions separately.
-void enumerate_games(Board board, int player, int loss, Result& result) {
+void enumerate_games(Board board, int player, int max_loss, int spent, Result& result) {
     uint64_t legal = board.get_legal();
     if (!legal) {
         board.pass();
@@ -44,11 +57,14 @@ void enumerate_games(Board board, int player, int loss, Result& result) {
         ++result.samples;
         return;
     }
-    auto moves = candidate_moves(board, legal, loss);
-    for (auto cell = first_bit(&moves); moves; cell = next_bit(&moves)) {
+    std::array<int, HW2> scores;
+    const int best = score_moves(board, legal, scores);
+    for (auto cell = first_bit(&legal); legal; cell = next_bit(&legal)) {
+        const int loss = best - scores[cell];
+        if (loss > max_loss || spent + loss > 2 * max_loss) continue;
         Flip flip;
         calc_flip(&flip, &board, cell);
-        enumerate_games(board.move_copy(&flip), player ^ 1, loss, result);
+        enumerate_games(board.move_copy(&flip), player ^ 1, max_loss, spent + loss, result);
     }
 }
 
@@ -78,22 +94,20 @@ int main() {
     assert(ended.predicted_color(0) == BLACK && ended.predicted_color(8) == VACANT);
 
     const Board late("B-BBW--B-BBWWWBB--WWWWWBBWBBWWBBWWBBWWBBWBBWB--BWWBBWBW-WWWWWWB-B");
-    for (auto [loss, count] : {std::pair{1, 9}, {2, 54}, {4, 536}, {6, 1434}, {10, 24840}}) {
+    for (auto [loss, count] : {std::pair{1, 4}, {2, 42}, {4, 204}, {6, 640}, {10, 4159}}) {
         Result oracle;
-        enumerate_games(late, BLACK, loss, oracle);
+        enumerate_games(late, BLACK, loss, 0, oracle);
         assert(oracle.samples == count);
         Simulation simulation(late, BLACK, loss);
-        const auto first = simulation.run(cancelled, 5);
-        assert(first.samples == 5 && !first.complete());
+        const auto first = simulation.run(cancelled, 3);
+        assert(first.samples == 3 && !first.complete());
         const auto finished = simulation.run(cancelled);
-        assert(finished.complete() && finished.samples == std::min(count, SAMPLES));
-        assert(finished.exhausted == (count <= SAMPLES));
-        if (finished.exhausted) {
-            assert(finished.black == oracle.black && finished.white == oracle.white);
-        }
+        assert(finished.exhausted && finished.samples == count);
+        assert(finished.black == oracle.black && finished.white == oracle.white);
         assert(simulation.run(cancelled).samples == finished.samples);
         std::cout << "Loss " << loss << ": " << finished.samples << " of " << count << " games\n";
     }
+    assert(calculate(late, BLACK, cancelled).samples == 640);
 
     std::mt19937 rng(673);
     Board initial;
@@ -103,27 +117,18 @@ int main() {
         Board board = initial;
         while (board.check_pass()) {
             uint64_t legal = board.get_legal();
-            const auto candidates = candidate_moves(board, legal);
-            const auto within_six = candidate_moves(board, legal, 6);
-            const auto within_four = candidate_moves(board, legal, 4);
-            int best = -SCORE_MAX;
-            int scores[HW2];
+            std::array<int, HW2> losses, scores;
+            const auto candidates = candidate_moves(board, legal, MAX_LOSS, &losses);
+            const auto best_only = candidate_moves(board, legal, 0);
+            const int best = score_moves(board, legal, scores);
             uint64_t moves = legal;
             for (auto cell = first_bit(&moves); moves; cell = next_bit(&moves)) {
-                Flip flip;
-                calc_flip(&flip, &board, cell);
-                Board child = board.move_copy(&flip);
-                scores[cell] = board.n_discs() >= 62 ? -exact_score(child) : -mid_evaluate(&child);
-                best = std::max(best, scores[cell]);
-            }
-            moves = legal;
-            for (auto cell = first_bit(&moves); moves; cell = next_bit(&moves)) {
                 const int loss = best - scores[cell];
-                boundary += loss == 10;
-                excluded += loss > 10;
-                assert(bool(candidates & (1ULL << cell)) == (loss <= 10));
-                assert(bool(within_six & (1ULL << cell)) == (loss <= 6));
-                assert(bool(within_four & (1ULL << cell)) == (loss <= 4));
+                boundary += loss == 6;
+                excluded += loss > 6;
+                assert(bool(candidates & (1ULL << cell)) == (loss <= 6));
+                assert(bool(best_only & (1ULL << cell)) == (loss == 0));
+                if (loss <= 6) assert(losses[cell] == loss);
             }
             endgames += board.n_discs() == 62 && pop_count_ull(legal) == 2;
             int skip = rng() % pop_count_ull(legal);
@@ -174,6 +179,6 @@ int main() {
     assert(cache.get(pass, BLACK, false).samples == 0);
     std::cout << "Partial: " << partial.samples << ", paused: " << paused.samples
               << ", resumed: " << resumed.samples << " (matches uninterrupted run)\n";
-    std::cout << "PASS: " << boundary << " moves at 10, " << excluded << " above 10, "
+    std::cout << "PASS: " << boundary << " moves at 6, " << excluded << " above 6, "
               << endgames << " two-choice endgames, pass, game over, colors, cancellation\n";
 }

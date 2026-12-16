@@ -20,7 +20,7 @@
 namespace endgame_prediction {
     constexpr int SAMPLES = 10000;
     constexpr int UPDATE_INTERVAL = 100;
-    constexpr int MAX_LOSS = 10;
+    constexpr int MAX_LOSS = 6;
     static_assert(level_definition[1].mid_lookahead == 1 && level_definition[1].complete0 == 2);
 
     // Count colors separately. Games ending with an empty square still count
@@ -59,8 +59,12 @@ namespace endgame_prediction {
 
     // Evaluate all moves in one level-1 pass, independent of the game AI,
     // book, shared random generator and transposition table.
-    inline uint64_t candidate_moves(Board board, uint64_t legal, int max_loss = MAX_LOSS) {
+    inline uint64_t candidate_moves(Board board, uint64_t legal, int max_loss = MAX_LOSS,
+            std::array<int, HW2>* losses = nullptr) {
         if ((legal & (legal - 1)) == 0) {
+            if (losses && legal) {
+                (*losses)[first_bit(&legal)] = 0;
+            }
             return legal;
         }
         Search search(&board);
@@ -78,8 +82,12 @@ namespace endgame_prediction {
         }
         uint64_t candidates = 0;
         for (auto cell = first_bit(&legal); legal; cell = next_bit(&legal)) {
-            if (scores[cell] >= best - max_loss) {
+            const int loss = best - scores[cell];
+            if (loss <= max_loss) {
                 candidates |= 1ULL << cell;
+                if (losses) {
+                    (*losses)[cell] = loss;
+                }
             }
         }
         return candidates;
@@ -87,12 +95,12 @@ namespace endgame_prediction {
 
     class Simulation {
         // Index by move history, not board: transpositions are distinct games.
-        // Index 0 is the root and doubles as the end of each child list.
+        // Each prefix owns a contiguous range of moves with unvisited leaves.
         struct Node {
-            uint64_t remaining = 0;
             int first_child = 0;
-            int next_sibling = 0;
-            int move = -1;
+            uint8_t remaining = 0;
+            uint8_t move = 0;
+            uint8_t loss = 0;
         };
         std::vector<Node> tree{Node{}};
         Board root;
@@ -111,8 +119,18 @@ namespace endgame_prediction {
             ++result.samples;
         }
 
+        void expand(int node, Board board, uint64_t legal, int budget) {
+            std::array<int, HW2> losses;
+            uint64_t moves = candidate_moves(board, legal, std::min(max_loss, budget), &losses);
+            tree[node].first_child = static_cast<int>(tree.size());
+            tree[node].remaining = static_cast<uint8_t>(pop_count_ull(moves));
+            for (auto cell = first_bit(&moves); moves; cell = next_bit(&moves)) {
+                tree.push_back({0, 0, static_cast<uint8_t>(cell), static_cast<uint8_t>(losses[cell])});
+            }
+        }
+
         // Return true when the sampled game was the last leaf under this prefix.
-        bool play_game(int node, Board board, int player) {
+        bool play_game(int node, Board board, int player, int budget) {
             uint64_t legal = board.get_legal();
             if (!legal) {
                 board.pass();
@@ -124,27 +142,15 @@ namespace endgame_prediction {
                 }
             }
             if (!tree[node].remaining) {
-                tree[node].remaining = candidate_moves(board, legal, max_loss);
+                expand(node, board, legal, budget);
             }
-            uint64_t moves = tree[node].remaining;
-            int skip = std::uniform_int_distribution<int>(0, pop_count_ull(moves) - 1)(rng);
-            while (skip-- > 0) {
-                moves &= moves - 1;
-            }
-            const auto cell = first_bit(&moves);
-            int child = tree[node].first_child;
-            while (child && tree[child].move != cell) {
-                child = tree[child].next_sibling;
-            }
-            if (!child) {
-                child = static_cast<int>(tree.size());
-                tree.push_back({0, 0, tree[node].first_child, cell});
-                tree[node].first_child = child;
-            }
+            const int first = tree[node].first_child;
+            const int child = first + std::uniform_int_distribution<int>(0, tree[node].remaining - 1)(rng);
             Flip flip;
-            calc_flip(&flip, &board, cell);
-            if (play_game(child, board.move_copy(&flip), player ^ 1)) {
-                tree[node].remaining &= ~(1ULL << cell);
+            calc_flip(&flip, &board, tree[child].move);
+            if (play_game(child, board.move_copy(&flip), player ^ 1, budget - tree[child].loss)) {
+                const int last = first + --tree[node].remaining;
+                tree[child] = tree[last];
             }
             return !tree[node].remaining;
         }
@@ -163,7 +169,8 @@ namespace endgame_prediction {
         // Stop between games so resuming preserves both counts and RNG state.
         Result run(const std::atomic<bool>& cancelled, int target = SAMPLES) {
             while (!result.complete() && result.samples < target && !cancelled.load(std::memory_order_relaxed)) {
-                result.exhausted = play_game(0, root, root_player);
+                // Both colors share a fresh budget for each continuation.
+                result.exhausted = play_game(0, root, root_player, 2 * max_loss);
             }
             if (result.complete()) {
                 std::vector<Node>().swap(tree);
