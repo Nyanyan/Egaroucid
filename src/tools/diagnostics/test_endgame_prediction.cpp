@@ -4,6 +4,7 @@
     build/test_endgame_prediction.exe
 */
 #include <cassert>
+#include <thread>
 #include "../../gui/function/endgame_prediction.hpp"
 
 using namespace endgame_prediction;
@@ -86,6 +87,20 @@ int main() {
     }
     cancelled = true;
     assert(calculate(initial, BLACK, cancelled).samples == 0);
+    Cache cache;
+    assert(!cache.get(initial, BLACK, false));
+    assert(!cache.get(initial, BLACK, true));
+    assert(!cache.get(pass, BLACK, true));
+    const auto deadline = tim() + 2000;
+    while (!cache.get(pass, BLACK, true) && tim() < deadline) {
+        std::this_thread::yield();
+    }
+    const auto* cached = cache.get(pass, BLACK, false);
+    assert(cached && cached->gray(0) == 255);
+    assert(!cache.get(pass, WHITE, false));
+    assert(!cache.get(initial, WHITE, true));
+    cache.stop();
+    assert(!cache.get(initial, WHITE, false));
     std::cout << "PASS: " << boundary << " moves at 10, " << excluded << " above 10, "
               << endgames << " two-choice endgames, pass, game over, colors, cancellation\n";
 }

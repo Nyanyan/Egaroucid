@@ -10,6 +10,8 @@
 #pragma once
 #include <array>
 #include <atomic>
+#include <chrono>
+#include <future>
 #include <random>
 #include "../../engine/evaluate.hpp"
 #include "../../engine/level.hpp"
@@ -24,8 +26,11 @@ namespace endgame_prediction {
         std::array<int, HW2> white_minus_black{};
         int samples = 0;
 
-        int gray(int cell) const {
-            return (255 * (samples + white_minus_black[cell]) + samples) / (2 * samples);
+        uint8_t gray(int cell) const {
+            if (!samples) {
+                return 128;
+            }
+            return static_cast<uint8_t>((255 * (samples + white_minus_black[cell]) + samples) / (2 * samples));
         }
     };
 
@@ -112,4 +117,46 @@ namespace endgame_prediction {
         }
         return result;
     }
+
+    // Keep the completed prediction while the position is unchanged. The
+    // bitboards are relative to the turn, so also key by the absolute color.
+    class Cache {
+        Board board{0, 0};
+        int player = -1;
+        Result result;
+        std::atomic<bool> cancelled{false};
+        std::future<Result> job;
+
+    public:
+        ~Cache() {
+            stop();
+        }
+
+        void stop() {
+            if (job.valid()) {
+                cancelled.store(true, std::memory_order_relaxed);
+                job.get();
+            }
+        }
+
+        const Result* get(Board current, int turn, bool allow_search) {
+            if (current != board || turn != player) {
+                stop();
+                board = current;
+                player = turn;
+                result = {};
+            }
+            if (job.valid() && job.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+                result = job.get();
+            }
+            if (result.samples) {
+                return &result;
+            }
+            if (allow_search && !job.valid()) {
+                cancelled.store(false, std::memory_order_relaxed);
+                job = std::async(std::launch::async, calculate, current, turn, std::cref(cancelled));
+            }
+            return nullptr;
+        }
+    };
 }

@@ -15,6 +15,7 @@
 #include "./../engine/engine_all.hpp"
 #include "function/function_all.hpp"
 #include "function/display_stability.hpp"
+#include "function/endgame_prediction.hpp"
 #include "draw.hpp"
 #include "screen_shot.hpp"
 
@@ -55,6 +56,7 @@ private:
     Umigame_status umigame_status;
     Book_accuracy_status book_accuracy_status;
     Display_stability_cache display_stability;
+    endgame_prediction::Cache prediction;
     bool changing_scene;
     int taking_screen_shot_state;
     bool pausing_in_pass;
@@ -299,7 +301,13 @@ public:
             changing_book_by_right_click = (getData().book_information.changing != BOOK_CHANGE_NO_CELL);
         }
 
-        // draw on discs
+        // Predict all squares, behind the last move, legal moves and hints.
+        if (getData().menu_elements.show_endgame_prediction && !changing_scene) {
+            draw_endgame_prediction();
+        } else {
+            prediction.stop();
+        }
+
         // last move drawing
         const bool force_show_last_move = getData().menu_elements.show_last_flipped_discs;
         if (getData().menu_elements.show_last_move || force_show_last_move) {
@@ -827,6 +835,7 @@ private:
     void stop_calculating() {
         std::cerr << "terminating calculation" << std::endl;
         display_stability.stop();
+        prediction.stop();
         global_searching = false;
         clear_interrupted_calculation_flags();
         if (ai_status.ai_future.valid()) {
@@ -883,6 +892,7 @@ private:
 
     void pause_calculating() {
         display_stability.stop();
+        prediction.stop();
         ai_calculation_interrupted |= ai_status.ai_thinking;
         hint_calculation_interrupted |= ai_status.hint_calculating;
         analyze_calculation_interrupted |= ai_status.analyzing;
@@ -1898,6 +1908,20 @@ private:
         }
     }
 
+    void draw_endgame_prediction() {
+        const auto& position = getData().history_elem;
+        const auto* result = prediction.get(position.board, position.player, global_searching);
+        if (!result) {
+            return;
+        }
+        constexpr int radius = LEGAL_SIZE + 3;
+        for (int cell = 0; cell < HW2; ++cell) {
+            const int x = BOARD_SX + cell % HW * BOARD_CELL_SIZE + BOARD_CELL_SIZE / 2;
+            const int y = BOARD_SY + cell / HW * BOARD_CELL_SIZE + BOARD_CELL_SIZE / 2;
+            Circle(x, y, radius).draw(Color(result->gray(HW2_M1 - cell)));
+        }
+    }
+
     void draw_last_move() {
         if (getData().history_elem.policy != -1) {
             int x = BOARD_SX + (HW_M1 - getData().history_elem.policy % HW) * BOARD_CELL_SIZE + BOARD_CELL_SIZE / 2;
@@ -2026,7 +2050,7 @@ private:
             auto is_hint_value_valid = [&](int idx) {
                 return -HW2 <= ai_status.hint_values[idx] && ai_status.hint_values[idx] <= (double)HW2 + HINT_PRIORITY + 0.009;
             };
-            bool simplified_hint_mode = !getData().menu_elements.show_hint_level && !getData().menu_elements.show_book_accuracy && !getData().menu_elements.use_umigame_value;
+            bool simplified_hint_mode = !getData().menu_elements.show_endgame_prediction && !getData().menu_elements.show_hint_level && !getData().menu_elements.show_book_accuracy && !getData().menu_elements.use_umigame_value;
             std::vector<Hint_info> hint_infos;
             for (int cell = 0; cell < HW2; ++cell) {
                 if (ai_status.hint_use[HW2_M1 - cell] && is_hint_value_valid(HW2_M1 - cell)) {
