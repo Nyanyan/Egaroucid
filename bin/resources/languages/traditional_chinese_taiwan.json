@@ -253,7 +253,6 @@
             "last_move": "上一步",
             "last_flipped_discs": "上一步翻轉棋子",
             "stable": "穩定子",
-            "endgame_prediction": "終局預測圖",
             "to_be_flipped_discs": "翻轉棋子",
             "play_ordering": "下子順序",
             "play_ordering_board_format": "棋盤格式",
@@ -277,6 +276,7 @@
             "endgame_error_40_to_60": "40~60手",
             "endgame_error_41_to_60": "41~60手"
         },
+        "endgame_prediction": "終局預測圖",
         "ai_focus": "AI的注視點",
         "laser_pointer": "雷射筆",
         "log": "日誌",

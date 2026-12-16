@@ -255,7 +255,6 @@
             "last_move": "上次落点",
             "last_flipped_discs": "上一步翻转棋子",
             "stable": "稳定子",
-            "endgame_prediction": "终局预测图",
             "to_be_flipped_discs": "翻转棋子",
             "play_ordering": "落子顺序",
             "play_ordering_board_format": "棋盘格式",
@@ -279,6 +278,7 @@
             "endgame_error_40_to_60": "40~60手",
             "endgame_error_41_to_60": "41~60手"
         },
+        "endgame_prediction": "终局预测图",
         "ai_focus": "AI聚焦的领域",
         "laser_pointer": "激光笔",
         "log": "记录",

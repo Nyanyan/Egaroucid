@@ -203,7 +203,7 @@ def resources(ctx):
     for language in LANGUAGES:
         path = ctx.args.resources / "languages" / (language + ".json")
         content = json.loads(path.read_text(encoding="utf-8-sig"))
-        require(content["display"]["disc"]["endgame_prediction"], f"Missing {language} endgame prediction label")
+        require(content["display"]["endgame_prediction"], f"Missing {language} endgame prediction label")
         for key in ("mark", "value", "save_image", "clear", "arrow", "flip", "coordinate",
                     "file_format", "png", "svg", "eps", "pdf"):
             require(isinstance(content.get("board_image", {}).get(key), str) and content["board_image"][key],

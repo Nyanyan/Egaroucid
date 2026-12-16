@@ -253,7 +253,6 @@
             "last_move": "Last Move",
             "last_flipped_discs": "Flipped in Last Move",
             "stable": "Stable",
-            "endgame_prediction": "Final disc prediction",
             "to_be_flipped_discs": "Flipped Discs",
             "play_ordering": "Play Ordering",
             "play_ordering_board_format": "Board Format",
@@ -277,6 +276,7 @@
             "endgame_error_40_to_60": "Move 40-60",
             "endgame_error_41_to_60": "Move 41-60"
         },
+        "endgame_prediction": "Final disc prediction",
         "ai_focus": "AI's Focus",
         "laser_pointer": "Laser Pointer",
         "log": "Log",

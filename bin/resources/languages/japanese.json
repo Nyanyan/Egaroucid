@@ -255,7 +255,6 @@
             "last_move": "直前の手",
             "last_flipped_discs": "直前に返った石",
             "stable": "確定石",
-            "endgame_prediction": "終局予想図",
             "to_be_flipped_discs": "返る石",
             "play_ordering": "着手順",
             "play_ordering_board_format": "盤面形式",
@@ -279,6 +278,7 @@
             "endgame_error_40_to_60": "40~60手目",
             "endgame_error_41_to_60": "41~60手目"
         },
+        "endgame_prediction": "終局予想図",
         "ai_focus": "AIの注目する場所",
         "laser_pointer": "レーザーポインタ",
         "log": "ログ",
