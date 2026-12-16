@@ -585,6 +585,7 @@ struct Settings {
     bool use_book_learn_error_sum;
     bool use_book_learn_error_leaf;
     bool show_stable_discs;
+    bool show_endgame_prediction;
     bool show_to_be_flipped_discs;
     bool show_last_flipped_discs;
     bool change_book_by_right_click;
@@ -753,6 +754,7 @@ struct Menu_elements {
     bool show_graph;
     bool show_opening_on_cell;
     bool show_stable_discs;
+    bool show_endgame_prediction;
     bool show_to_be_flipped_discs;
     bool show_last_flipped_discs;
     bool show_play_ordering;
@@ -915,6 +917,7 @@ struct Menu_elements {
         show_graph = settings->show_graph;
         show_opening_on_cell = settings->show_opening_on_cell;
         show_stable_discs = settings->show_stable_discs;
+        show_endgame_prediction = settings->show_endgame_prediction;
         show_to_be_flipped_discs = settings->show_to_be_flipped_discs;
         show_last_flipped_discs = settings->show_last_flipped_discs;
         show_play_ordering = settings->show_play_ordering;

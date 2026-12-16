@@ -27,6 +27,7 @@ struct Display_profile_values {
     bool show_graph{ true };
     bool show_opening_on_cell{ true };
     bool show_stable_discs{ false };
+    bool show_endgame_prediction{ false };
     bool show_to_be_flipped_discs{ false };
     bool show_last_flipped_discs{ false };
     bool show_play_ordering{ false };
@@ -112,6 +113,7 @@ inline Display_profile_values to_display_profile_values(const Settings& settings
     values.show_graph = settings.show_graph;
     values.show_opening_on_cell = settings.show_opening_on_cell;
     values.show_stable_discs = settings.show_stable_discs;
+    values.show_endgame_prediction = settings.show_endgame_prediction;
     values.show_to_be_flipped_discs = settings.show_to_be_flipped_discs;
     values.show_last_flipped_discs = settings.show_last_flipped_discs;
     values.show_play_ordering = settings.show_play_ordering;
@@ -156,6 +158,7 @@ inline Display_profile_values to_display_profile_values(const Menu_elements& men
     values.show_graph = menu_elements.show_graph;
     values.show_opening_on_cell = menu_elements.show_opening_on_cell;
     values.show_stable_discs = menu_elements.show_stable_discs;
+    values.show_endgame_prediction = menu_elements.show_endgame_prediction;
     values.show_to_be_flipped_discs = menu_elements.show_to_be_flipped_discs;
     values.show_last_flipped_discs = menu_elements.show_last_flipped_discs;
     values.show_play_ordering = menu_elements.show_play_ordering;
@@ -201,6 +204,7 @@ inline void apply_display_profile_values(const Display_profile_values& values, S
     settings->show_graph = normalized_values.show_graph;
     settings->show_opening_on_cell = normalized_values.show_opening_on_cell;
     settings->show_stable_discs = normalized_values.show_stable_discs;
+    settings->show_endgame_prediction = normalized_values.show_endgame_prediction;
     settings->show_to_be_flipped_discs = normalized_values.show_to_be_flipped_discs;
     settings->show_last_flipped_discs = normalized_values.show_last_flipped_discs;
     settings->show_play_ordering = normalized_values.show_play_ordering;
@@ -244,6 +248,7 @@ inline void apply_display_profile_values(const Display_profile_values& values, M
     menu_elements->show_graph = normalized_values.show_graph;
     menu_elements->show_opening_on_cell = normalized_values.show_opening_on_cell;
     menu_elements->show_stable_discs = normalized_values.show_stable_discs;
+    menu_elements->show_endgame_prediction = normalized_values.show_endgame_prediction;
     menu_elements->show_to_be_flipped_discs = normalized_values.show_to_be_flipped_discs;
     menu_elements->show_last_flipped_discs = normalized_values.show_last_flipped_discs;
     menu_elements->show_play_ordering = normalized_values.show_play_ordering;
@@ -313,6 +318,7 @@ inline void export_display_profile_json(JSON& json, const Display_profile_values
     json[U"show_graph"] = normalized_values.show_graph;
     json[U"show_opening_on_cell"] = normalized_values.show_opening_on_cell;
     json[U"show_stable_discs"] = normalized_values.show_stable_discs;
+    json[U"show_endgame_prediction"] = normalized_values.show_endgame_prediction;
     json[U"show_to_be_flipped_discs"] = normalized_values.show_to_be_flipped_discs;
     json[U"show_last_flipped_discs"] = normalized_values.show_last_flipped_discs;
     json[U"show_play_ordering"] = normalized_values.show_play_ordering;
@@ -363,6 +369,7 @@ inline bool load_display_profile_values(const FilePath& path, Display_profile_va
     import_display_profile_bool(json, U"show_graph", &values->show_graph);
     import_display_profile_bool(json, U"show_opening_on_cell", &values->show_opening_on_cell);
     import_display_profile_bool(json, U"show_stable_discs", &values->show_stable_discs);
+    import_display_profile_bool(json, U"show_endgame_prediction", &values->show_endgame_prediction);
     import_display_profile_bool(json, U"show_to_be_flipped_discs", &values->show_to_be_flipped_discs);
     import_display_profile_bool(json, U"show_last_flipped_discs", &values->show_last_flipped_discs);
     import_display_profile_bool(json, U"show_play_ordering", &values->show_play_ordering);
@@ -418,6 +425,7 @@ inline bool equals_display_profile_values(const Display_profile_values& lhs, con
     if (lhs.show_graph != rhs.show_graph) return false;
     if (lhs.show_opening_on_cell != rhs.show_opening_on_cell) return false;
     if (lhs.show_stable_discs != rhs.show_stable_discs) return false;
+    if (lhs.show_endgame_prediction != rhs.show_endgame_prediction) return false;
     if (lhs.show_to_be_flipped_discs != rhs.show_to_be_flipped_discs) return false;
     if (lhs.show_last_flipped_discs != rhs.show_last_flipped_discs) return false;
     if (lhs.show_play_ordering != rhs.show_play_ordering) return false;

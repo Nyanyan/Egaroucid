@@ -253,6 +253,7 @@
             "last_move": "Last Move",
             "last_flipped_discs": "Flipped in Last Move",
             "stable": "Stable",
+            "endgame_prediction": "Final disc prediction",
             "to_be_flipped_discs": "Flipped Discs",
             "play_ordering": "Play Ordering",
             "play_ordering_board_format": "Board Format",

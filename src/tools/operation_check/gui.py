@@ -87,6 +87,7 @@ def settings(ctx):
             "board_image_format")
     require([saved.get(key) for key in keys] == [11, 1, 1, 1, 3], "Shutdown did not save editor settings")
     require(saved.get("timer_time_limit_min") == 7 and saved.get("show_legal") is False, "Shutdown display settings differ")
+    require(saved.get("show_endgame_prediction") is True, "Shutdown lost endgame prediction setting")
     # Restart from the actual saved files, without rebuilding the fixture.
     native(ctx, "settings-restored")
     require(json.loads(path.read_text(encoding="utf-8-sig"))["board_image_mark"] == 11, "Restart changed selected mark")
@@ -202,6 +203,7 @@ def resources(ctx):
     for language in LANGUAGES:
         path = ctx.args.resources / "languages" / (language + ".json")
         content = json.loads(path.read_text(encoding="utf-8-sig"))
+        require(content["display"]["disc"]["endgame_prediction"], f"Missing {language} endgame prediction label")
         for key in ("mark", "value", "save_image", "clear", "arrow", "flip", "coordinate",
                     "file_format", "png", "svg", "eps", "pdf"):
             require(isinstance(content.get("board_image", {}).get(key), str) and content["board_image"][key],

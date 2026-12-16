@@ -243,6 +243,7 @@ class Gui_probe {
             require(settings.board_image_format == (case_name == U"settings-invalid" ? BOARD_IMAGE_FORMAT_PDF : BOARD_IMAGE_FORMAT_PNG),
                 "Image format default/clamp differs");
         } else if (case_name == U"settings-restored") {
+            require(data.menu_elements.show_endgame_prediction, "Restart lost endgame prediction setting");
             require(data.settings.board_image_mark == BOARD_IMAGE_FLIP && data.settings.board_image_coordinate == 1 &&
                 data.settings.board_image_color == 1 && data.settings.board_image_outer_frame_color == 1 &&
                 data.settings.board_image_format == BOARD_IMAGE_FORMAT_PDF,
@@ -250,6 +251,8 @@ class Gui_probe {
             require(!data.menu_elements.show_legal && data.menu_elements.timer_time_limit_min == 7,
                 "Restart did not restore display settings");
         } else if (case_name == U"settings") {
+            require(!data.menu_elements.show_endgame_prediction, "Prediction should default to off");
+            data.menu_elements.show_endgame_prediction = true;
             data.settings.board_image_mark = BOARD_IMAGE_FLIP;
             data.settings.board_image_coordinate = 1;
             data.settings.board_image_color = 1;
@@ -291,6 +294,7 @@ class Gui_probe {
             require(load_ai_profile_values(U"ai-test.json", &loaded_ai, &loaded_name), "AI profile load failed");
             require(equals_ai_profile_values(ai_values, loaded_ai) && loaded_name == name, "AI profile roundtrip differs");
             Display_profile_values display = to_display_profile_values(data.menu_elements);
+            display.show_endgame_prediction = true;
             display.show_timer = true;
             display.timer_time_limit_min = 7;
             display.show_legal = false;

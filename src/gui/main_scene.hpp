@@ -1195,6 +1195,9 @@ private:
         if (shortcut_key == U"show_last_move") {
             getData().menu_elements.show_last_move = !getData().menu_elements.show_last_move;
         }
+        if (shortcut_key == U"show_endgame_prediction") {
+            getData().menu_elements.show_endgame_prediction = !getData().menu_elements.show_endgame_prediction;
+        }
         if (shortcut_key == U"show_stable_discs") {
             getData().menu_elements.show_stable_discs = !getData().menu_elements.show_stable_discs;
         }

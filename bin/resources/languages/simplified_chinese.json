@@ -255,6 +255,7 @@
             "last_move": "上次落点",
             "last_flipped_discs": "上一步翻转棋子",
             "stable": "稳定子",
+            "endgame_prediction": "终局预测图",
             "to_be_flipped_discs": "翻转棋子",
             "play_ordering": "落子顺序",
             "play_ordering_board_format": "棋盘格式",

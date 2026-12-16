@@ -65,6 +65,7 @@ void init_default_settings(const Directories* directories, const Resources* reso
     settings->book_learn_error_per_move = 2;
     settings->book_learn_error_sum = 2;
     settings->show_stable_discs = false;
+    settings->show_endgame_prediction = false;
     settings->show_to_be_flipped_discs = false;
     settings->show_last_flipped_discs = false;
     settings->change_book_by_right_click = false;
@@ -417,6 +418,7 @@ void init_settings(const Directories* directories, const Resources* resources, S
         if (init_settings_import_int(setting_json, U"book_learn_error_per_move", &settings->book_learn_error_per_move) != ERR_OK) {
             std::cerr << "err16" << std::endl;
         }
+        init_settings_import_bool(setting_json, U"show_endgame_prediction", &settings->show_endgame_prediction);
         if (init_settings_import_bool(setting_json, U"show_stable_discs", &settings->show_stable_discs) != ERR_OK) {
             std::cerr << "err17" << std::endl;
         }
