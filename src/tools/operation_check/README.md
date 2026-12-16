@@ -121,6 +121,8 @@ GUI側の結果とログは、各ケースのフォルダ内の`native-result.js
 | `stable-discs` | 終盤の全手順探索で得た確定石と、実際に描画されたマーカーの一致。一度裏返って元に戻る石は除外 |
 | `stable-discs-rules` | 空き11マスより多い局面でも7手先のルール判定を非同期で行い、追加の確定石マーカーを描画すること |
 | `endgame-prediction`, `endgame-prediction-hints` | 空きマスを含む64マスで、終局時に黒または白になる割合が70%以上のマスだけに予想の丸が付き、直前の手・合法手・評価値と併せて表示できること |
+| `endgame-prediction-centered` | マス中央の色付き簡易評価値と着手番号が予想の丸に重なっても読めること |
+| `endgame-prediction-book` | 予想の丸に重なるBookの手順数・精度とうみがめ数の文字色を確認すること |
 | `endgame-prediction-exhausted` | 残り10マスの検証局面で、1手6石損・黒白合計12石損以内の全640手順を調べた時点で計算が終わり、予想の丸が正しく表示されること |
 | `settings-defaults` | 盤面画像の設定項目がない旧設定ファイルの読込 |
 | `settings-invalid` | 盤面画像の設定値の型や範囲が不正な場合の処理 |

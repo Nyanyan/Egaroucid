@@ -216,6 +216,7 @@ class Gui_probe {
 
     bool is_prediction_case() const {
         return case_name == U"endgame-prediction" || case_name == U"endgame-prediction-hints" ||
+            case_name == U"endgame-prediction-centered" || case_name == U"endgame-prediction-book" ||
             case_name == U"endgame-prediction-exhausted";
     }
 
@@ -242,8 +243,42 @@ class Gui_probe {
             data.menu_elements.show_endgame_prediction = true;
             data.menu_elements.show_last_move = true;
             data.menu_elements.show_legal = true;
-            data.menu_elements.use_disc_hint = case_name == U"endgame-prediction-hints";
+            const bool centered = case_name == U"endgame-prediction-centered";
+            const bool book_labels = case_name == U"endgame-prediction-book";
+            data.menu_elements.use_disc_hint = case_name == U"endgame-prediction-hints" || centered || book_labels;
+            data.menu_elements.hint_colorize = centered || book_labels;
+            data.menu_elements.show_hint_level = !centered;
+            data.menu_elements.show_play_ordering = centered;
+            data.menu_elements.play_ordering_transcript_format = false;
             data.menu_elements.show_opening_on_cell = false;
+            if (book_labels) {
+                data.menu_elements.use_book = true;
+                data.menu_elements.show_book_accuracy = true;
+                data.menu_elements.use_umigame_value = true;
+                data.menu_elements.umigame_value_depth = 60;
+                // Equal-valued continuations give multi-digit umigame counts on both marker colors.
+                auto add_lines = [&](auto& self, Board board, int depth, int score) -> void {
+                    Book_elem entry;
+                    entry.value = static_cast<int8_t>(score);
+                    entry.level = 30;
+                    entry.n_lines = 1234;
+                    book.reg(board, entry);
+                    if (!depth) return;
+                    uint64_t moves = board.get_legal();
+                    for (auto bit = first_bit(&moves); moves; bit = next_bit(&moves)) {
+                        Flip flip;
+                        calc_flip(&flip, &board, bit);
+                        self(self, board.move_copy(&flip), depth - 1, -score);
+                    }
+                };
+                Board root = data.history_elem.board;
+                book.change(root, 2, 30);
+                for (int bit : {COORD_F1, COORD_H5}) {
+                    Flip flip;
+                    calc_flip(&flip, &root, static_cast<uint_fast8_t>(bit));
+                    add_lines(add_lines, root.move_copy(&flip), 4, -2);
+                }
+            }
         } else if (case_name == U"stable-discs" || case_name == U"stable-discs-rules") {
             // Reference fixtures from test_display_stability.cpp: an endgame
             // with flips back to the original color, and a seven-move rule proof.
@@ -552,6 +587,38 @@ class Gui_probe {
             Board board = position.board;
             int discs[HW2];
             board.translate_to_arr(discs, position.player);
+            // Check glyph interiors separately from the original text outside the circle.
+            auto has_ink = [&](int bit, int left, int right, int top, int bottom, auto matches) {
+                const int x = BOARD_SX + (HW2_M1 - bit) % HW * BOARD_CELL_SIZE + BOARD_CELL_SIZE / 2;
+                const int y = BOARD_SY + (HW2_M1 - bit) / HW * BOARD_CELL_SIZE + BOARD_CELL_SIZE / 2;
+                for (int dy = top; dy < bottom; ++dy) {
+                    for (int dx = left; dx < right; ++dx) {
+                        if ((dx + .5) * (dx + .5) + (dy + .5) * (dy + .5) > 13 * 13) continue;
+                        if (matches(frame[static_cast<int>((y + dy) * scale)][static_cast<int>((x + dx) * scale)])) return true;
+                    }
+                }
+                return false;
+            };
+            const auto dark_cyan = [](Color p) { return p.r < 75 && p.g > 105 && p.g < p.b && p.b < 200; };
+            if (case_name == U"endgame-prediction-hints") {
+                require(has_ink(COORD_H5, -13, 0, -13, -4, dark_cyan), "Best score lost its cyan tint on white");
+            } else if (case_name == U"endgame-prediction-centered") {
+                require(has_ink(COORD_A4, -10, 10, -8, 8, [](Color p) { return p == Color(92); }) &&
+                    has_ink(COORD_A1, -10, 10, -8, 8, [](Color p) { return p == Color(196); }), "Missing gray move numbers");
+                require(has_ink(COORD_H5, -10, 10, -8, 8, [](Color p) { return p.r > p.g && p.g > 70 && p.b < 50; }) &&
+                    has_ink(COORD_F1, -10, 10, -8, 8, [](Color p) { return p.r > 180 && p.g > 150 && p.b < 100; }) &&
+                    has_ink(COORD_A3, -10, 10, -8, 8, [](Color p) { return p.g > p.b && p.b > p.r && p.r < 60; }),
+                    "Missing colored score on a prediction circle");
+            } else if (case_name == U"endgame-prediction-book") {
+                const auto light_cyan = [](Color p) { return p.r < 120 && p.g > 145 && p.b > p.g; };
+                require(has_ink(COORD_H5, -13, 0, -4, 7, dark_cyan) && has_ink(COORD_F1, -13, 0, -4, 7, light_cyan),
+                    "Missing book line counts on prediction circles");
+                require(has_ink(COORD_H5, -7, 7, 10, 14, dark_cyan) && has_ink(COORD_F1, -7, 7, 10, 14, light_cyan),
+                    "Missing book accuracy on prediction circles");
+                require(has_ink(COORD_F1, 7, 14, -4, 7, [](Color p) { return p.r == p.g && p.r > 90; }) &&
+                    has_ink(COORD_H5, 7, 14, -4, 7, [](Color p) { return p.r == p.g && p.r < 185; }),
+                    "Missing umigame counts on prediction circles");
+            }
             int visible = 0;
             for (int cell = 0; cell < HW2; ++cell) {
                 const int bit = HW2_M1 - cell;
@@ -561,12 +628,14 @@ class Gui_probe {
                     return frame[static_cast<int>(y * scale)][static_cast<int>((x + dx) * scale)];
                 };
                 const int color = expected.predicted_color(bit);
+                if (color != VACANT) ++visible;
+                // Centered scores and book labels can cover the sampling points below.
+                if (case_name == U"endgame-prediction-centered" || case_name == U"endgame-prediction-book") continue;
                 const Color base = discs[cell] == BLACK ? data.colors.black :
                     discs[cell] == WHITE ? data.colors.white : data.colors.green;
                 const Color face = color == BLACK ? data.colors.black : color == WHITE ? data.colors.white : base;
                 require(pixel(10) == face && pixel(15) == base, "Incorrect prediction or background");
                 if (color != VACANT) {
-                    ++visible;
                     require(pixel(13) != base, "Missing prediction rim or incorrect radius");
                 }
                 if (bit == position.policy) {
@@ -580,7 +649,7 @@ class Gui_probe {
                         for (int dy = -22; dy < -14; ++dy) {
                             for (int dx = -22; dx < -4; ++dx) {
                                 const auto p = frame[static_cast<int>((y + dy) * scale)][static_cast<int>((x + dx) * scale)];
-                                has_value |= p != data.colors.green;
+                                has_value |= p.g > 200 && p.b > 200;
                             }
                         }
                         require(has_value, "Missing evaluation at the top left");
@@ -588,7 +657,7 @@ class Gui_probe {
                         for (int dy = -4; dy < 10; ++dy) {
                             for (int dx = -22; dx < -15; ++dx) {
                                 const auto p = frame[static_cast<int>((y + dy) * scale)][static_cast<int>((x + dx) * scale)];
-                                has_level |= p != data.colors.green;
+                                has_level |= p.g > 200 && p.b > 200;
                             }
                         }
                         require(has_level, "Missing level directly below the evaluation");
