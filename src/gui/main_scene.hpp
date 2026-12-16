@@ -58,6 +58,7 @@ private:
     Display_stability_cache display_stability;
     endgame_prediction::Cache prediction;
     std::array<uint64_t, 2> prediction_marks{};
+    std::array<Color, HW2> prediction_hint_colors;
     MSRenderTexture prediction_text;
     bool changing_scene;
     int taking_screen_shot_state;
@@ -1947,6 +1948,21 @@ private:
         }
     }
 
+    Color prediction_text_color(int marker, const Color& hint) {
+        const auto& colors = getData().colors;
+        const bool light_background = marker == WHITE;
+        if (hint == colors.cyan) {
+            return light_background ? Color(0, 124, 159) : Color(94, 211, 231);
+        }
+        if (hint == colors.yellow) {
+            return light_background ? Color(137, 94, 0) : Color(235, 211, 69);
+        }
+        if (hint == colors.light_green) {
+            return light_background ? Color(13, 112, 54) : Color(138, 218, 165);
+        }
+        return light_background ? Color(92) : Color(196);
+    }
+
     template<class Draw>
     void draw_board_text(uint64_t cells, Draw draw) {
         if (!(cells & (prediction_marks[BLACK] | prediction_marks[WHITE]))) {
@@ -1961,6 +1977,9 @@ private:
             draw();
             return;
         }
+        // Move numbers and umigame values are monochrome. Hints and book labels
+        // record their original color per square during this draw pass.
+        prediction_hint_colors.fill(Palette::White);
         {
             const ScopedRenderTarget2D target{prediction_text.clear(ColorF{0.0, 0.0})};
             {
@@ -1974,7 +1993,7 @@ private:
             for (int color : {BLACK, WHITE}) {
                 uint64_t marks = cells & prediction_marks[color];
                 for (auto bit = first_bit(&marks); marks; bit = next_bit(&marks)) {
-                    prediction_marker(bit).draw(color == BLACK ? Palette::White : Palette::Black);
+                    prediction_marker(bit).draw(prediction_text_color(color, prediction_hint_colors[bit]));
                 }
             }
             Graphics2D::Flush();
@@ -2167,6 +2186,7 @@ private:
                 int value = (int)round(hint_infos[i].value);
                 Font font = get_hint_font(is_best_score);
                 Color color = get_hint_color(value, hint_infos[i].type, is_best_score);
+                prediction_hint_colors[HW2_M1 - hint_infos[i].cell] = color;
                 if (simplified_hint_mode) {
                     // main value
                     font(value).draw(23, Arg::center(sx + BOARD_CELL_SIZE / 2, sy + BOARD_CELL_SIZE / 2), color);
@@ -2878,6 +2898,7 @@ private:
                         }
                     }
                     Color color = get_hint_color(-book_elem.value, AI_TYPE_BOOK, round(-book_elem.value) == round(best_score));
+                    prediction_hint_colors[cell] = color;
                     getData().fonts.font_bold(n_lines_str).draw(9.5, sx + 3, sy + 21, color);
                 }
             }
@@ -2964,6 +2985,7 @@ private:
                         book_level_info = U"S";
                     }
                     Color color = get_hint_color(-book_elem.value, AI_TYPE_BOOK, round(-book_elem.value) == round(best_score));
+                    prediction_hint_colors[cell] = color;
                     getData().fonts.font_bold(Unicode::Widen(judge) + U" " + book_level_info).draw(9.5, sx + 3, sy + 33, color);
                 }
             }
