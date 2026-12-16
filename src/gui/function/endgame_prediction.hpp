@@ -13,6 +13,7 @@
 #include <future>
 #include <mutex>
 #include <random>
+#include <vector>
 #include "../../engine/evaluate.hpp"
 #include "../../engine/level.hpp"
 
@@ -28,6 +29,11 @@ namespace endgame_prediction {
         std::array<int, HW2> black{};
         std::array<int, HW2> white{};
         int samples = 0;
+        bool exhausted = false;
+
+        bool complete() const {
+            return exhausted || samples >= SAMPLES;
+        }
 
         int predicted_color(int cell) const {
             if (samples == 0) return VACANT;
@@ -80,32 +86,22 @@ namespace endgame_prediction {
     }
 
     class Simulation {
+        // Index by move history, not board: transpositions are distinct games.
+        // Index 0 is the root and doubles as the end of each child list.
+        struct Node {
+            uint64_t remaining = 0;
+            int first_child = 0;
+            int next_sibling = 0;
+            int move = -1;
+        };
+        std::vector<Node> tree{Node{}};
         Board root;
         int root_player;
+        int max_loss;
         std::mt19937 rng;
         Result result;
 
-        void play_game(Board board, int player) {
-            while (true) {
-                uint64_t legal = board.get_legal();
-                if (!legal) {
-                    board.pass();
-                    player ^= 1;
-                    legal = board.get_legal();
-                    if (!legal) {
-                        break;
-                    }
-                }
-                uint64_t candidates = candidate_moves(board, legal);
-                int skip = std::uniform_int_distribution<int>(0, pop_count_ull(candidates) - 1)(rng);
-                while (skip-- > 0) {
-                    candidates &= candidates - 1;
-                }
-                Flip flip;
-                calc_flip(&flip, &board, first_bit(&candidates));
-                board.move_board(&flip);
-                player ^= 1;
-            }
+        void record(const Board& board, int player) {
             const uint64_t white = player == WHITE ? board.player : board.opponent;
             const uint64_t black = player == BLACK ? board.player : board.opponent;
             for (int cell = 0; cell < HW2; ++cell) {
@@ -115,8 +111,46 @@ namespace endgame_prediction {
             ++result.samples;
         }
 
+        // Return true when the sampled game was the last leaf under this prefix.
+        bool play_game(int node, Board board, int player) {
+            uint64_t legal = board.get_legal();
+            if (!legal) {
+                board.pass();
+                player ^= 1;
+                legal = board.get_legal();
+                if (!legal) {
+                    record(board, player);
+                    return true;
+                }
+            }
+            if (!tree[node].remaining) {
+                tree[node].remaining = candidate_moves(board, legal, max_loss);
+            }
+            uint64_t moves = tree[node].remaining;
+            int skip = std::uniform_int_distribution<int>(0, pop_count_ull(moves) - 1)(rng);
+            while (skip-- > 0) {
+                moves &= moves - 1;
+            }
+            const auto cell = first_bit(&moves);
+            int child = tree[node].first_child;
+            while (child && tree[child].move != cell) {
+                child = tree[child].next_sibling;
+            }
+            if (!child) {
+                child = static_cast<int>(tree.size());
+                tree.push_back({0, 0, tree[node].first_child, cell});
+                tree[node].first_child = child;
+            }
+            Flip flip;
+            calc_flip(&flip, &board, cell);
+            if (play_game(child, board.move_copy(&flip), player ^ 1)) {
+                tree[node].remaining &= ~(1ULL << cell);
+            }
+            return !tree[node].remaining;
+        }
+
     public:
-        Simulation(Board position, int turn) : root(position), root_player(turn) {
+        Simulation(Board position, int turn, int loss = MAX_LOSS) : root(position), root_player(turn), max_loss(loss) {
             std::seed_seq seed{uint32_t(root.player), uint32_t(root.player >> 32),
                                uint32_t(root.opponent), uint32_t(root.opponent >> 32)};
             rng.seed(seed);
@@ -128,8 +162,11 @@ namespace endgame_prediction {
 
         // Stop between games so resuming preserves both counts and RNG state.
         Result run(const std::atomic<bool>& cancelled, int target = SAMPLES) {
-            while (result.samples < target && !cancelled.load(std::memory_order_relaxed)) {
-                play_game(root, root_player);
+            while (!result.complete() && result.samples < target && !cancelled.load(std::memory_order_relaxed)) {
+                result.exhausted = play_game(0, root, root_player);
+            }
+            if (result.complete()) {
+                std::vector<Node>().swap(tree);
             }
             return result;
         }
@@ -149,10 +186,9 @@ namespace endgame_prediction {
         std::future<void> job;
 
         void run() {
-            int samples = latest.samples;
-            while (samples < SAMPLES && !cancelled.load(std::memory_order_relaxed)) {
-                const auto batch = simulation.run(cancelled, std::min(SAMPLES, samples + UPDATE_INTERVAL));
-                samples = batch.samples;
+            auto batch = latest;
+            while (!batch.complete() && !cancelled.load(std::memory_order_relaxed)) {
+                batch = simulation.run(cancelled, batch.samples + UPDATE_INTERVAL);
                 std::lock_guard lock(mutex);
                 latest = batch;
             }
@@ -176,7 +212,7 @@ namespace endgame_prediction {
                 simulation = Simulation(current, turn);
                 latest = {};
             }
-            if (allow_search && !job.valid() && latest.samples < SAMPLES) {
+            if (allow_search && !job.valid() && !latest.complete()) {
                 cancelled.store(false, std::memory_order_relaxed);
                 job = std::async(std::launch::async, &Cache::run, this);
             }

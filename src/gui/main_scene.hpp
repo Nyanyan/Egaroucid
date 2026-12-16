@@ -1912,7 +1912,7 @@ private:
         const auto& position = getData().history_elem;
         const auto result = prediction.get(position.board, position.player, global_searching);
         const auto& colors = getData().colors;
-        if (result.samples < endgame_prediction::SAMPLES) {
+        if (!result.complete()) {
             constexpr int inset = BOARD_ROUND_DIAMETER;
             constexpr int track = BOARD_SIZE - 2 * inset;
             const int y = BOARD_SY + BOARD_SIZE + BOARD_ROUND_FRAME_WIDTH / 2 - 2;

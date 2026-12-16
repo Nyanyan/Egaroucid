@@ -26,6 +26,32 @@ int exact_score(Board board, bool passed = false) {
     return best;
 }
 
+// Traverse each legal prefix once, counting transpositions separately.
+void enumerate_games(Board board, int player, int loss, Result& result) {
+    uint64_t legal = board.get_legal();
+    if (!legal) {
+        board.pass();
+        player ^= 1;
+        legal = board.get_legal();
+    }
+    if (!legal) {
+        int cells[HW2];
+        board.translate_to_arr(cells, player);
+        for (int i = 0; i < HW2; ++i) {
+            result.black[HW2_M1 - i] += cells[i] == BLACK;
+            result.white[HW2_M1 - i] += cells[i] == WHITE;
+        }
+        ++result.samples;
+        return;
+    }
+    auto moves = candidate_moves(board, legal, loss);
+    for (auto cell = first_bit(&moves); moves; cell = next_bit(&moves)) {
+        Flip flip;
+        calc_flip(&flip, &board, cell);
+        enumerate_games(board.move_copy(&flip), player ^ 1, loss, result);
+    }
+}
+
 int main() {
     bit_init();
     mobility_init();
@@ -45,10 +71,29 @@ int main() {
     const Board pass{2, ~3ULL};
     assert(!pass.get_legal() && !Board(pass.opponent, pass.player).is_end());
     auto forced = calculate(pass, BLACK, cancelled);
-    assert(forced.samples == SAMPLES);
+    assert(forced.samples == 1 && forced.exhausted);
     for (int cell = 0; cell < HW2; ++cell) assert(forced.predicted_color(cell) == WHITE);
     auto ended = calculate(Board{255, 0}, BLACK, cancelled);
+    assert(ended.samples == 1 && ended.exhausted);
     assert(ended.predicted_color(0) == BLACK && ended.predicted_color(8) == VACANT);
+
+    const Board late("B-BBW--B-BBWWWBB--WWWWWBBWBBWWBBWWBBWWBBWBBWB--BWWBBWBW-WWWWWWB-B");
+    for (auto [loss, count] : {std::pair{1, 9}, {2, 54}, {4, 536}, {6, 1434}, {10, 24840}}) {
+        Result oracle;
+        enumerate_games(late, BLACK, loss, oracle);
+        assert(oracle.samples == count);
+        Simulation simulation(late, BLACK, loss);
+        const auto first = simulation.run(cancelled, 5);
+        assert(first.samples == 5 && !first.complete());
+        const auto finished = simulation.run(cancelled);
+        assert(finished.complete() && finished.samples == std::min(count, SAMPLES));
+        assert(finished.exhausted == (count <= SAMPLES));
+        if (finished.exhausted) {
+            assert(finished.black == oracle.black && finished.white == oracle.white);
+        }
+        assert(simulation.run(cancelled).samples == finished.samples);
+        std::cout << "Loss " << loss << ": " << finished.samples << " of " << count << " games\n";
+    }
 
     std::mt19937 rng(673);
     Board initial;
@@ -122,7 +167,8 @@ int main() {
     assert(paused.samples >= partial.samples && paused.samples < SAMPLES);
     const auto resumed = wait_for(initial, SAMPLES);
     assert(resumed.black == black.black && resumed.white == black.white);
-    assert(wait_for(pass, SAMPLES).predicted_color(0) == WHITE);
+    const auto cached = wait_for(pass, 1);
+    assert(cached.complete() && cached.samples == 1 && cached.predicted_color(0) == WHITE);
     assert(cache.get(pass, WHITE, false).samples == 0);
     wait_for(initial, UPDATE_INTERVAL);
     assert(cache.get(pass, BLACK, false).samples == 0);
