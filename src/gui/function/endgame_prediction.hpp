@@ -10,14 +10,15 @@
 #pragma once
 #include <array>
 #include <atomic>
-#include <chrono>
 #include <future>
+#include <mutex>
 #include <random>
 #include "../../engine/evaluate.hpp"
 #include "../../engine/level.hpp"
 
 namespace endgame_prediction {
-    constexpr int SAMPLES = 512;
+    constexpr int SAMPLES = 10000;
+    constexpr int UPDATE_INTERVAL = 100;
     constexpr int MAX_LOSS = 10;
     static_assert(level_definition[1].mid_lookahead == 1 && level_definition[1].complete0 == 2);
 
@@ -78,19 +79,14 @@ namespace endgame_prediction {
         return candidates;
     }
 
-    inline Result calculate(Board root, int root_player, const std::atomic<bool>& cancelled) {
-        // Reopening a position should reproduce its shades.
-        std::seed_seq seed{uint32_t(root.player), uint32_t(root.player >> 32),
-                           uint32_t(root.opponent), uint32_t(root.opponent >> 32)};
-        std::mt19937 rng(seed);
+    class Simulation {
+        Board root;
+        int root_player;
+        std::mt19937 rng;
         Result result;
-        for (int sample = 0; sample < SAMPLES; ++sample) {
-            Board board = root;
-            int player = root_player;
+
+        void play_game(Board board, int player) {
             while (true) {
-                if (cancelled.load(std::memory_order_relaxed)) {
-                    return {};
-                }
                 uint64_t legal = board.get_legal();
                 if (!legal) {
                     board.pass();
@@ -118,17 +114,49 @@ namespace endgame_prediction {
             }
             ++result.samples;
         }
-        return result;
+
+    public:
+        Simulation(Board position, int turn) : root(position), root_player(turn) {
+            std::seed_seq seed{uint32_t(root.player), uint32_t(root.player >> 32),
+                               uint32_t(root.opponent), uint32_t(root.opponent >> 32)};
+            rng.seed(seed);
+        }
+
+        bool matches(Board position, int turn) const {
+            return root == position && root_player == turn;
+        }
+
+        // Stop between games so resuming preserves both counts and RNG state.
+        Result run(const std::atomic<bool>& cancelled, int target = SAMPLES) {
+            while (result.samples < target && !cancelled.load(std::memory_order_relaxed)) {
+                play_game(root, root_player);
+            }
+            return result;
+        }
+    };
+
+    inline Result calculate(Board root, int player, const std::atomic<bool>& cancelled) {
+        return Simulation(root, player).run(cancelled);
     }
 
-    // Keep the completed prediction while the position is unchanged. The
+    // Publish snapshots while the worker accumulates games. The
     // bitboards are relative to the turn, so also key by the absolute color.
     class Cache {
-        Board board{0, 0};
-        int player = -1;
-        Result result;
+        Simulation simulation{Board{0, 0}, -1};
+        std::mutex mutex;
+        Result latest;
         std::atomic<bool> cancelled{false};
-        std::future<Result> job;
+        std::future<void> job;
+
+        void run() {
+            int samples = latest.samples;
+            while (samples < SAMPLES && !cancelled.load(std::memory_order_relaxed)) {
+                const auto batch = simulation.run(cancelled, std::min(SAMPLES, samples + UPDATE_INTERVAL));
+                samples = batch.samples;
+                std::lock_guard lock(mutex);
+                latest = batch;
+            }
+        }
 
     public:
         ~Cache() {
@@ -142,24 +170,18 @@ namespace endgame_prediction {
             }
         }
 
-        const Result* get(Board current, int turn, bool allow_search) {
-            if (current != board || turn != player) {
+        Result get(Board current, int turn, bool allow_search) {
+            if (!simulation.matches(current, turn)) {
                 stop();
-                board = current;
-                player = turn;
-                result = {};
+                simulation = Simulation(current, turn);
+                latest = {};
             }
-            if (job.valid() && job.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-                result = job.get();
-            }
-            if (result.samples) {
-                return &result;
-            }
-            if (allow_search && !job.valid()) {
+            if (allow_search && !job.valid() && latest.samples < SAMPLES) {
                 cancelled.store(false, std::memory_order_relaxed);
-                job = std::async(std::launch::async, calculate, current, turn, std::cref(cancelled));
+                job = std::async(std::launch::async, &Cache::run, this);
             }
-            return nullptr;
+            std::lock_guard lock(mutex);
+            return latest;
         }
     };
 }

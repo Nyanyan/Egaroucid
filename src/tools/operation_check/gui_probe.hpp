@@ -483,7 +483,7 @@ class Gui_probe {
     void capture_scene(App& manager) {
         const bool stable_discs_case = case_name == U"stable-discs" || case_name == U"stable-discs-rules";
         const bool prediction_case = case_name == U"endgame-prediction" || case_name == U"endgame-prediction-hints";
-        if (++frames < (stable_discs_case || prediction_case ? 30 : 8)) return;
+        if (++frames < (stable_discs_case ? 30 : prediction_case ? 3 : 8)) return;
         if (!capturing) {
             ScreenCapture::RequestCurrentFrame();
             capturing = true;
@@ -492,6 +492,20 @@ class Gui_probe {
         if (!ScreenCapture::HasNewFrame()) return;
         const Image& frame = ScreenCapture::GetFrame();
         require(!frame.isEmpty() && frame.width() >= 600 && frame.height() >= 400, "Missing/undersized rendered frame");
+        if (prediction_case) {
+            // Wait for the progress bar to clear instead of assuming a CPU speed.
+            const auto& data = *manager.get();
+            const double scale = data.window_state.window_scale;
+            const int y = BOARD_SY + BOARD_SIZE + BOARD_ROUND_FRAME_WIDTH / 2;
+            const auto bar = frame[static_cast<int>(y * scale)][static_cast<int>((BOARD_SX + BOARD_SIZE / 2) * scale)];
+            if (bar == data.colors.light_green || bar == data.colors.dark_green) {
+                if (bar == data.colors.dark_green && !FileSystem::Exists(U"frame-progress.png")) {
+                    require(frame.save(U"frame-progress.png"), "Could not save intermediate prediction");
+                }
+                capturing = false;
+                return;
+            }
+        }
         std::set<uint32_t> colors;
         for (int y = 0; y < frame.height(); y += 3) {
             for (int x = 0; x < frame.width(); x += 3) {

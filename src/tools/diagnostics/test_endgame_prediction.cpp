@@ -102,19 +102,32 @@ int main() {
     cancelled = true;
     assert(calculate(initial, BLACK, cancelled).samples == 0);
     Cache cache;
-    assert(!cache.get(initial, BLACK, false));
-    assert(!cache.get(initial, BLACK, true));
-    assert(!cache.get(pass, BLACK, true));
-    const auto deadline = tim() + 2000;
-    while (!cache.get(pass, BLACK, true) && tim() < deadline) {
-        std::this_thread::yield();
-    }
-    const auto* cached = cache.get(pass, BLACK, false);
-    assert(cached && cached->predicted_color(0) == WHITE);
-    assert(!cache.get(pass, WHITE, false));
-    assert(!cache.get(initial, WHITE, true));
+    assert(cache.get(initial, BLACK, false).samples == 0);
+    auto wait_for = [&](Board board, int samples) {
+        const auto deadline = tim() + 10000;
+        Result snapshot;
+        do {
+            auto next = cache.get(board, BLACK, true);
+            assert(next.samples >= snapshot.samples && next.samples <= SAMPLES);
+            snapshot = next;
+            std::this_thread::yield();
+        } while (snapshot.samples < samples && tim() < deadline);
+        assert(snapshot.samples >= samples);
+        return snapshot;
+    };
+    const auto partial = wait_for(initial, UPDATE_INTERVAL);
+    assert(partial.samples < SAMPLES && partial.samples % UPDATE_INTERVAL == 0);
     cache.stop();
-    assert(!cache.get(initial, WHITE, false));
+    const auto paused = cache.get(initial, BLACK, false);
+    assert(paused.samples >= partial.samples && paused.samples < SAMPLES);
+    const auto resumed = wait_for(initial, SAMPLES);
+    assert(resumed.black == black.black && resumed.white == black.white);
+    assert(wait_for(pass, SAMPLES).predicted_color(0) == WHITE);
+    assert(cache.get(pass, WHITE, false).samples == 0);
+    wait_for(initial, UPDATE_INTERVAL);
+    assert(cache.get(pass, BLACK, false).samples == 0);
+    std::cout << "Partial: " << partial.samples << ", paused: " << paused.samples
+              << ", resumed: " << resumed.samples << " (matches uninterrupted run)\n";
     std::cout << "PASS: " << boundary << " moves at 10, " << excluded << " above 10, "
               << endgames << " two-choice endgames, pass, game over, colors, cancellation\n";
 }

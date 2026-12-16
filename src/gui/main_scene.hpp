@@ -1910,15 +1910,23 @@ private:
 
     void draw_endgame_prediction() {
         const auto& position = getData().history_elem;
-        const auto* result = prediction.get(position.board, position.player, global_searching);
-        if (!result) {
+        const auto result = prediction.get(position.board, position.player, global_searching);
+        const auto& colors = getData().colors;
+        if (result.samples < endgame_prediction::SAMPLES) {
+            constexpr int inset = BOARD_ROUND_DIAMETER;
+            constexpr int track = BOARD_SIZE - 2 * inset;
+            const int y = BOARD_SY + BOARD_SIZE + BOARD_ROUND_FRAME_WIDTH / 2 - 2;
+            const double width = double(track) * result.samples / endgame_prediction::SAMPLES;
+            Rect(BOARD_SX + inset, y, track, 4).draw(colors.light_green);
+            RectF(BOARD_SX + inset, y, width, 4).draw(colors.dark_green);
+        }
+        if (result.samples == 0) {
             return;
         }
         constexpr int radius = LEGAL_SIZE + 5;
-        const auto& colors = getData().colors;
         for (int cell = 0; cell < HW2; ++cell) {
             const int bit = HW2_M1 - cell;
-            const int color = result->predicted_color(bit);
+            const int color = result.predicted_color(bit);
             if (color == VACANT) {
                 continue;
             }
@@ -2117,7 +2125,7 @@ private:
                 Color color = get_hint_color(value, hint_infos[i].type, is_best_score);
                 // Leave the middle of the square clear for its predicted color.
                 if (show_prediction) {
-                    font(value).draw(16, Arg::center(sx + BOARD_CELL_SIZE / 2, sy + 8), color);
+                    font(value).draw(14, Arg::center(sx + BOARD_CELL_SIZE / 2, sy + 7), color);
                 } else if (simplified_hint_mode) {
                     font(value).draw(23, Arg::center(sx + BOARD_CELL_SIZE / 2, sy + BOARD_CELL_SIZE / 2), color);
                 } else {
