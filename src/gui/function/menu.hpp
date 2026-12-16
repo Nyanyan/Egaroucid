@@ -27,6 +27,7 @@ constexpr int menu_offset_x = 10;
 constexpr int menu_offset_y = 1;
 constexpr int menu_image_offset_y = 3;
 constexpr int menu_child_offset = 2;
+constexpr uint64_t MENU_SUBMENU_DELAY_MS = 300;
 constexpr int bar_additional_offset = 6;
 constexpr double radio_ratio = 0.2;
 
@@ -108,6 +109,7 @@ private:
     std::vector<menu_elem> children;
     bool is_active;
     bool was_active;
+    uint64_t submenu_hold_until = 0;
     Click_supporter click_supporter;
     bool is_clicked;
 
@@ -414,16 +416,59 @@ public:
         }
     }
 
-    void update() {
+private:
+    bool should_hold_submenu() const {
+        if (!is_active || children.size() < 2 || MouseL.pressed() || Time::GetMillisec() >= submenu_hold_until) {
+            return false;
+        }
+        // The submenu is top-aligned. Only the part of the trapezoid below
+        // this row needs protection while crossing other rows.
+        const Vec2 cursor = Cursor::PosF();
+        const Rect& last = children.back().rect;
+        const int bottom = rect.y + rect.h;
+        if (cursor.x < rect.x || cursor.x >= last.x || cursor.y < bottom) {
+            return false;
+        }
+        const double t = (cursor.x - rect.x) / (last.x - rect.x);
+        return cursor.y <= bottom + t * (last.y + last.h - bottom);
+    }
+
+public:
+    static void update_children(std::vector<menu_elem>& items) {
+        // Decide which row owns the hover before updating any siblings.
+        const menu_elem* held = nullptr;
+        for (const menu_elem& item : items) {
+            if (item.should_hold_submenu()) {
+                held = &item;
+                break;
+            }
+        }
+        bool active_child_bar_found = false;
+        for (menu_elem& item : items) {
+            item.update(held ? held == &item : item.rect.mouseOver());
+            // Never extend the deadline just because the cursor is in the trapezoid.
+            if (!held && item.has_child && item.is_active) {
+                item.submenu_hold_until = Time::GetMillisec() + MENU_SUBMENU_DELAY_MS;
+            }
+            active_child_bar_found |= item.bar_active();
+        }
+        if (active_child_bar_found) {
+            for (menu_elem& item : items) {
+                if (!item.bar_active()) {
+                    item.set_inactive();
+                }
+            }
+        }
+    }
+
+    void update(bool hovered) {
+        was_active = is_active;
+        is_active = hovered;
         if (mode == MENU_MODE_SEPARATOR) {
-            was_active = is_active;
-            is_active = rect.mouseOver();
             bar_changeable = false;
             is_clicked = false;
             return;
         }
-        was_active = is_active;
-        is_active = rect.mouseOver();
         if (mode == MENU_MODE_BAR || mode == MENU_MODE_2BARS || mode == MENU_MODE_BAR_CHECK) {
             refresh_bar_circles();
         }
@@ -508,26 +553,12 @@ public:
             bar_changeable = false;
             bar_active_circle = 0;
         }
-        // if a child bar is active, other children must be inactive
-        // Only update children when this element is currently active or was active
-        // (to allow smooth transitions). When the parent is inactive, avoid
-        // calling child.update() so children don't react while parent is closed.
-        bool active_child_bar_found = false;
-        for (menu_elem& child: children) {
-            if (is_active || was_active) {
-                child.update();
-                active_child_bar_found |= child.bar_active();
-            } else {
-                // Make sure inactive parent's children remain inactive and don't
-                // keep stale states (like bar_changeable) from previous frames.
-                child.set_inactive();
-            }
-        }
-        if (active_child_bar_found) {
+        // Keep updating the previously open branch as the cursor enters it.
+        if (is_active || was_active) {
+            update_children(children);
+        } else {
             for (menu_elem& child: children) {
-                if (!child.bar_active()) {
-                    child.set_inactive();
-                }
+                child.set_inactive();
             }
         }
         // if a child is active, this element is active
@@ -654,7 +685,7 @@ public:
     }
 
     void draw() {
-        update();
+        update(rect.mouseOver());
         draw_noupdate();
     }
 
@@ -808,17 +839,14 @@ public:
             n_is_open = true;
         }
         if (is_open) {
+            menu_elem::update_children(children);
             int radio_checked = -1;
-            bool active_child_bar_found = false;
             int idx = 0;
             for (menu_elem& child: children) {
-                child.update();
                 // radio button check
                 if (child.clicked() && child.menu_mode() == MENU_MODE_RADIO && !child.checked()) {
                     radio_checked = idx;
                 }
-                // active bar check
-                active_child_bar_found |= child.bar_active();
                 ++idx;
             }
             // radio button update
@@ -828,14 +856,6 @@ public:
                     child.set_checked(idx == radio_checked);
                 }
                 ++idx;
-            }
-            // bar update
-            if (active_child_bar_found) {
-                for (menu_elem& child: children) {
-                    if (!child.bar_active()) {
-                        child.set_inactive();
-                    }
-                }
             }
             // draw children
             for (menu_elem& child: children) {
