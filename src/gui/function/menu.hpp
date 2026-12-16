@@ -27,7 +27,7 @@ constexpr int menu_offset_x = 10;
 constexpr int menu_offset_y = 1;
 constexpr int menu_image_offset_y = 3;
 constexpr int menu_child_offset = 2;
-constexpr uint64_t MENU_SUBMENU_DELAY_MS = 150;
+constexpr uint64_t MENU_SUBMENU_DELAY_MS = 100;
 constexpr int bar_additional_offset = 6;
 constexpr double radio_ratio = 0.2;
 
