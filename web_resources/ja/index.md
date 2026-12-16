@@ -194,10 +194,12 @@ GPL-3.0ライセンスの下で自由に使っていただいて構いません�
 - 技術的アドバイス
   - Jon Marc Hornstein
 - 定石名整理・提供
-  - Kyrin
-  - わんりゅー
-  - うえのん
-  - Matthias Berg
+  - Kyrin (日本語)
+  - わんりゅー (日本語)
+  - うえのん (日本語)
+  - Matthias Berg (英語)
+  - 台湾オセロコミュニティ (繁体字中国語 翻訳・校閲)
+  - 黑白棋王者 (OTHELLO KING) 開発者 James Chiu (繁体字中国語 整理・補訳)
 - Book提供
   - Gunnar Andersson
 - ユーザテスト

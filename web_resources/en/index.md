@@ -192,10 +192,12 @@ I would like to thank these people for great contributions (in no particular ord
 - Technical Advice
   - Jon Marc Hornstein
 - Opening names Organize / Provision
-  - Kyrin
-  - Wanryu
-  - Uenon
-  - Matthias Berg
+  - Kyrin (Japanese)
+  - Wanryu (Japanese)
+  - Uenon (Japanese)
+  - Matthias Berg (English)
+  - Partly by the Taiwanese Othello community (Traditional Chinese translation and review)
+  - James Chiu, developer of OTHELLO KING (Traditional Chinese compilation and additional translation)
 - Book Provision
   - Gunnar Andersson
 - User Test
