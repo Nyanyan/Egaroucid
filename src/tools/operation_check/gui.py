@@ -222,7 +222,7 @@ CASES = [
     Case("endgame-prediction-hints", "Ten-move predictions alongside move evaluations", lambda ctx: simple(ctx, "endgame-prediction-hints")),
     Case("endgame-prediction-centered", "Check centered scores and move numbers over prediction circles", lambda ctx: simple(ctx, "endgame-prediction-centered")),
     Case("endgame-prediction-book", "Check book accuracy and umigame counts over prediction circles", lambda ctx: simple(ctx, "endgame-prediction-book")),
-    Case("endgame-prediction-exhausted", "Finish after all 640 paths within the 6/12 loss limits", lambda ctx: simple(ctx, "endgame-prediction-exhausted")),
+    Case("endgame-prediction-exhausted", "Finish after all 204 paths within the 4/8 loss limits", lambda ctx: simple(ctx, "endgame-prediction-exhausted")),
     Case("settings-defaults", "Old settings missing editor keys retain defaults", lambda ctx: simple(ctx, "settings-defaults")),
     Case("settings-invalid", "Invalid editor settings fall back/clamp", invalid_settings),
     Case("settings", "Save/reload settings and restart the GUI", settings),

@@ -576,14 +576,10 @@ class Gui_probe {
             const auto& data = *manager.get();
             const auto& position = data.history_elem;
             const auto expected = endgame_prediction::calculate(position.board, position.player, false);
-            if (case_name == U"endgame-prediction-exhausted") {
-                require(expected.exhausted && expected.samples == 640, "Expected all 640 paths at the 6/12 loss limits");
-            } else if (case_name == U"endgame-prediction-hints" || case_name == U"endgame-prediction-centered") {
-                const int paths = case_name == U"endgame-prediction-hints" ? 5822 : 9855;
-                require(expected.exhausted && expected.samples == paths, "Wrong ten-move path count");
-            } else {
-                require(expected.samples == endgame_prediction::SAMPLES, "Prediction ended before the sample limit");
-            }
+            const int paths = case_name == U"endgame-prediction-exhausted" ? 204 :
+                case_name == U"endgame-prediction-hints" ? 1125 :
+                case_name == U"endgame-prediction-centered" ? 1556 : 2356;
+            require(expected.exhausted && expected.samples == paths, "Wrong ten-move path count at the 4/8 loss limits");
             result[U"prediction_samples"] = expected.samples;
             const auto legal = position.board.get_legal();
             const double scale = data.window_state.window_scale;
@@ -610,7 +606,7 @@ class Gui_probe {
             } else if (case_name == U"endgame-prediction-centered") {
                 require(has_ink(COORD_H2, -10, 10, -8, 8, [](Color p) { return p == Color(92); }) &&
                     has_ink(COORD_A1, -10, 10, -8, 8, [](Color p) { return p == Color(196); }), "Missing gray move numbers");
-                require(has_ink(COORD_A8, -10, 10, -8, 8, [](Color p) { return p.r > 180 && p.g > 150 && p.b < 100; }) &&
+                require(has_ink(COORD_A5, -10, 10, -8, 8, [](Color p) { return p.r > 180 && p.g > 150 && p.b < 100; }) &&
                     has_ink(COORD_H5, -10, 10, -8, 8, [](Color p) { return p.g > p.b && p.b > p.r && p.r < 60; }),
                     "Missing colored score on a prediction circle");
             } else if (case_name == U"endgame-prediction-book") {
