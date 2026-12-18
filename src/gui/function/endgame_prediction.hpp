@@ -21,7 +21,7 @@ namespace endgame_prediction {
     constexpr int LOOKAHEAD = 10;
     constexpr int SAMPLES = 10000;
     constexpr int UPDATE_INTERVAL = 100;
-    constexpr int MAX_LOSS = 6;
+    constexpr int MAX_LOSS = 4;
     static_assert(level_definition[1].mid_lookahead == 1 && level_definition[1].complete0 == 2);
 
     // An empty square at the horizon counts towards neither color, but

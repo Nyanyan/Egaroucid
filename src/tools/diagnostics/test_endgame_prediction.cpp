@@ -107,7 +107,7 @@ int main() {
         assert(simulation.run(cancelled).samples == finished.samples);
         std::cout << "Loss " << loss << ": " << finished.samples << " of " << count << " games\n";
     }
-    assert(calculate(late, BLACK, cancelled).samples == 640);
+    assert(calculate(late, BLACK, cancelled).samples == 204);
 
     std::mt19937 rng(673);
     Board initial;
@@ -139,11 +139,11 @@ int main() {
             uint64_t moves = legal;
             for (auto cell = first_bit(&moves); moves; cell = next_bit(&moves)) {
                 const int loss = best - scores[cell];
-                boundary += loss == 6;
-                excluded += loss > 6;
-                assert(bool(candidates & (1ULL << cell)) == (loss <= 6));
+                boundary += loss == MAX_LOSS;
+                excluded += loss > MAX_LOSS;
+                assert(bool(candidates & (1ULL << cell)) == (loss <= MAX_LOSS));
                 assert(bool(best_only & (1ULL << cell)) == (loss == 0));
-                if (loss <= 6) assert(losses[cell] == loss);
+                if (loss <= MAX_LOSS) assert(losses[cell] == loss);
             }
             endgames += board.n_discs() == 62 && pop_count_ull(legal) == 2;
             int skip = rng() % pop_count_ull(legal);
@@ -196,6 +196,6 @@ int main() {
     assert(cache.get(pass, BLACK, false).samples == 0);
     std::cout << "Partial: " << partial.samples << ", paused: " << paused.samples
               << ", resumed: " << resumed.samples << " (matches uninterrupted run)\n";
-    std::cout << "PASS: " << boundary << " moves at 6, " << excluded << " above 6, "
+    std::cout << "PASS: " << boundary << " moves at " << MAX_LOSS << ", " << excluded << " above " << MAX_LOSS << ", "
               << endgames << " two-choice endgames, pass, game over, colors, cancellation\n";
 }
