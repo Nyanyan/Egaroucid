@@ -223,6 +223,15 @@ cmake -S . -B build_lib -DBUILD_ENGINE_LIB=ON -DBUILD_CONSOLE=OFF -DBUILD_GUI=OF
 cmake --build build_lib --config Release
 ```
 
+Add `-DNO_BOOK=ON` to the CMake configuration command to exclude opening book
+support from the library, console and GUI. This skips loading `book.egbk3`
+during initialization. The C API keeps the same layout and ignores `use_book`
+and `book_accuracy_level`. Book support is enabled by default.
+
+For direct compiler builds, define `NO_BOOK`. For the supplied Visual Studio
+projects, use `/p:NoBook=true` with MSBuild to also skip the GUI's post-build
+book copy.
+
 ### Public Header
 
 ```c

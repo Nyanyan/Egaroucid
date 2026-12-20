@@ -36,6 +36,12 @@ cd Egaroucid</code>
 
 <code class="code_block">cmake -S . -B build_lib -DBUILD_ENGINE_LIB=ON -DBUILD_SHARED_LIBS=ON -DBUILD_CONSOLE=OFF -DBUILD_GUI=OFF</code>
 
+定石ブックを使わない場合は、CMake の設定時に <code>-DNO_BOOK=ON</code> を追加すると、ブック機能を除いてビルドできます。既定値は <code>OFF</code> です。静的・共有ライブラリの両方に使え、同時にビルドする GUI と Console にも適用されます。
+
+<code class="code_block">cmake -S . -B build_lib -DBUILD_ENGINE_LIB=ON -DBUILD_CONSOLE=OFF -DBUILD_GUI=OFF -DNO_BOOK=ON</code>
+
+通常のビルドでは、探索時に <code>use_book = 0</code> を指定しても、初期化時に <code>egaroucid_global_init</code> が <code>book.egbk3</code> の読み込みを試みます。<code>NO_BOOK=ON</code> ではこのファイルは不要で、初期化時にもアクセスしません。探索時の <code>use_book</code> と <code>book_accuracy_level</code> は無視されます。評価ファイル <code>eval.egev2</code> と <code>eval_move_ordering_end.egev</code> は引き続き必要です。
+
 ライブラリだけをビルドする場合:
 <code class="code_block">cmake --build build_lib --config Release --target egaroucid</code>
 

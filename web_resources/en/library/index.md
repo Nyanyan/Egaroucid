@@ -36,6 +36,12 @@ By default, this builds a static library. If you need a shared library with SONA
 
 <code class="code_block">cmake -S . -B build_lib -DBUILD_ENGINE_LIB=ON -DBUILD_SHARED_LIBS=ON -DBUILD_CONSOLE=OFF -DBUILD_GUI=OFF</code>
 
+To build without opening book support, add <code>-DNO_BOOK=ON</code> when configuring CMake. The default is <code>OFF</code>. This option works with both static and shared libraries and also applies to GUI and Console targets in the same build.
+
+<code class="code_block">cmake -S . -B build_lib -DBUILD_ENGINE_LIB=ON -DBUILD_CONSOLE=OFF -DBUILD_GUI=OFF -DNO_BOOK=ON</code>
+
+By default, <code>egaroucid_global_init</code> tries to load <code>book.egbk3</code> even if you later set <code>use_book = 0</code> for a search. With <code>NO_BOOK=ON</code>, initialization skips the file entirely, so you can omit it from your distribution. Searches ignore <code>use_book</code> and <code>book_accuracy_level</code>. The evaluation files <code>eval.egev2</code> and <code>eval_move_ordering_end.egev</code> are still required.
+
 If you only want to build the library:
 <code class="code_block">cmake --build build_lib --config Release --target egaroucid</code>
 
