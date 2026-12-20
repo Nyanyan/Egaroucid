@@ -29,6 +29,11 @@ if(NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
 
+option(NO_BOOK "Build without opening book support" OFF)
+if(NO_BOOK)
+    add_compile_definitions(NO_BOOK)
+endif()
+
 # No AVX2 option
 option(HAS_NO_AVX2 "turn on Generic build" OFF)
 if(HAS_NO_AVX2)

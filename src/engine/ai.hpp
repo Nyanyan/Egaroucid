@@ -30,7 +30,9 @@
 #include "level.hpp"
 #include "setting.hpp"
 #include "midsearch.hpp"
+#ifndef NO_BOOK
 #include "book.hpp"
+#endif
 #include "util.hpp"
 #include "clogsearch.hpp"
 #include "time_management.hpp"
@@ -3230,18 +3232,19 @@ Search_result ai_common(Board board, int alpha, int beta, int level, bool use_bo
             value_sign = -1;
         }
     }
-    Book_value book_result;
-    if (use_specified_move_book) {
-        book_result = book.get_specified_best_move(&board, use_legal);
-    } else{
-        book_result = book.get_random(&board, book_acc_level, use_legal);
-    }
     int depth;
     bool is_mid_search;
     uint_fast8_t mpc_level;
     get_level(level, board.n_discs() - 4, &is_mid_search, &depth, &mpc_level);
     if (show_log && time_limit == TIME_LIMIT_INF) {
         std::cerr << "level status " << level << " " << board.n_discs() - 4 << " discs depth " << depth << "@" << SELECTIVITY_PERCENTAGE[mpc_level] << "%" << std::endl;
+    }
+#ifndef NO_BOOK
+    Book_value book_result;
+    if (use_specified_move_book) {
+        book_result = book.get_specified_best_move(&board, use_legal);
+    } else{
+        book_result = book.get_random(&board, book_acc_level, use_legal);
     }
     if (is_valid_policy(book_result.policy) && use_book) {
         if (show_log) {
@@ -3308,7 +3311,9 @@ Search_result ai_common(Board board, int alpha, int beta, int level, bool use_bo
             res.is_end_search = false;
             res.probability = 100;
         }
-    } else { // no move in book
+    } else
+#endif
+    {
         res = tree_search_legal(board, alpha, beta, depth, mpc_level, show_log, use_legal, use_multi_thread, time_limit, thread_id, searching, diagnostics);
         res.level = level;
     }
@@ -5910,6 +5915,7 @@ std::vector<int> get_symmetry_moves_including_self(std::vector<std::pair<int, Bo
 void ai_hint(Board board, int level, bool use_book, int book_acc_level, bool use_multi_thread, bool show_log, int n_display, double values[], int hint_types[]) {
     std::vector<std::pair<int, Board>> legal_moves_and_representative_board = get_legal_moves_and_representative_board(board);
     uint64_t legal = board.get_legal();
+#ifndef NO_BOOK
     if (use_book) {
         std::vector<Book_value> links = book.get_all_moves_with_value(&board);
         for (Book_value &link: links) {
@@ -5919,6 +5925,7 @@ void ai_hint(Board board, int level, bool use_book, int book_acc_level, bool use
             --n_display;
         }
     }
+#endif
     //thread_pool.tell_start_using();
     for (int search_level = 1; search_level <= level && global_searching; ++search_level) {
         //if (show_log) {

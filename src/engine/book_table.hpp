@@ -30,38 +30,6 @@
 #endif
 
 /*
-    @brief Hash function for book
-
-    All 64 bits are well mixed: the book table uses the upper bits to select a segment,
-    the middle bits to select a group, and the lower 7 bits as a tag.
-
-    @param player               a bitboard representing player
-    @param opponent             a bitboard representing opponent
-    @return hash code
-*/
-inline uint64_t book_hash_board(uint64_t player, uint64_t opponent) {
-    uint64_t h = player * 0x9E3779B97F4A7C15ULL;
-    h ^= h >> 32;
-    h = (h ^ opponent) * 0xD6E8FEB86659FD93ULL;
-    h ^= h >> 32;
-    h *= 0xD6E8FEB86659FD93ULL;
-    h ^= h >> 32;
-    return h;
-}
-
-/*
-    @brief Hash function for book
-
-    @param board                board
-    @return hash code
-*/
-struct Book_hash {
-    size_t operator()(const Board &board) const {
-        return (size_t)book_hash_board(board.player, board.opponent);
-    }
-};
-
-/*
     @brief lock for a segment of the book table
 
     Critical sections are very short, so spin first and yield only when it takes long.

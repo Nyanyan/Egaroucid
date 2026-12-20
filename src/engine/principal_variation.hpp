@@ -51,12 +51,15 @@ std::string get_principal_variation_str_tt(Board board, int depth) {
             board_cpy.pass();
         }
 
+#ifndef NO_BOOK
         Book_value book_result = book.get_specified_best_move(&board_cpy, board_cpy.get_legal());
         if (is_valid_policy(book_result.policy)) {
             pv += idx_to_coord(book_result.policy);
             calc_flip(&flip, &board_cpy, book_result.policy);
             board_cpy.move_board(&flip);
-        } else {
+        } else
+#endif
+        {
             int lower = -SCORE_MAX, upper = SCORE_MAX;
             uint_fast8_t moves[2] = {MOVE_UNDEFINED, MOVE_UNDEFINED};
             int depth;

@@ -32,7 +32,9 @@
 #include "endsearch.hpp"
 #include "midsearch_nws.hpp"
 #include "pv_mo_acc95.hpp"
+#ifndef NO_BOOK
 #include "book.hpp"
+#endif
 
 inline int aspiration_search(Search *search, int alpha, int beta, int predicted_value, const int depth, const bool skipped, uint64_t legal, const bool is_end_search, Search_node_type node_type, const Search_cancellation_context &cancellation);
 
@@ -872,6 +874,16 @@ std::pair<int, int> first_nega_scout(Search *search, int alpha, int beta, const 
     return first_nega_scout_legal(search, alpha, beta, depth, is_end_search, clogs, search->board.get_legal(), strt, searching);
 }
 
+inline bool get_analysis_book_score(Board &board, int &score) {
+#ifndef NO_BOOK
+    if (book.contain(&board)) {
+        score = -search_score_from_disc(book.get(board).value);
+        return true;
+    }
+#endif
+    return false;
+}
+
 Analyze_result first_nega_scout_analyze(Search *search, int alpha, int beta, const int depth, const bool is_end_search, const std::vector<Clog_result> clogs, int clog_depth, uint_fast8_t played_move, uint64_t strt, bool *searching) {
     const uint64_t tt_first_n_nodes = search->n_nodes;
     alpha = search_alpha_from_disc(alpha);
@@ -923,10 +935,9 @@ Analyze_result first_nega_scout_analyze(Search *search, int alpha, int beta, con
         Flip flip;
         calc_flip(&flip, &search->board, played_move);
         search->move(&flip);
-            if (book.contain(&search->board)) {
+            if (get_analysis_book_score(search->board, res.played_score)) {
                 res.played_depth = SEARCH_BOOK;
                 res.played_probability = 100;
-                res.played_score = -search_score_from_disc(book.get(search->board).value);
             } else{
                 res.played_depth = depth;
                 res.played_probability = SELECTIVITY_PERCENTAGE[search->mpc_level];
@@ -952,10 +963,8 @@ Analyze_result first_nega_scout_analyze(Search *search, int alpha, int beta, con
             move_list_sort(move_list);
             bool book_used = false;
             search->move(&move_list[0].flip);
-                if (book.contain(&search->board)) {
-                    book_used = true;
-                    g = -search_score_from_disc(book.get(search->board).value);
-                } else {
+                book_used = get_analysis_book_score(search->board, g);
+                if (!book_used) {
                     g = -nega_scout_node(search, -beta, -alpha, depth - 1, false, move_list[0].n_legal, is_end_search, SEARCH_NODE_PV, searching);
                 }
             search->undo(&move_list[0].flip);
@@ -982,10 +991,8 @@ Analyze_result first_nega_scout_analyze(Search *search, int alpha, int beta, con
                 swap_next_best_move(move_list, move_idx, canput);
                 bool book_used = false;
                 search->move(&move_list[move_idx].flip);
-                    if (book.contain(&search->board)) {
-                        book_used = true;
-                        g = -search_score_from_disc(book.get(search->board).value);
-                    } else{
+                    book_used = get_analysis_book_score(search->board, g);
+                    if (!book_used) {
                         if (res.alt_score == -SEARCH_SCORE_INF) {
                             g = -nega_scout_node(search, -beta, -alpha, depth - 1, false, move_list[move_idx].n_legal, is_end_search, SEARCH_NODE_PV, searching);
                         } else{

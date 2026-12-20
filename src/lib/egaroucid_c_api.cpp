@@ -17,7 +17,9 @@ namespace {
 
 std::mutex g_init_mutex;
 bool g_initialized = false;
+#ifndef NO_BOOK
 bool g_book_available = false;
+#endif
 bool g_core_initialized = false;
 
 struct ResourceLayout {
@@ -171,7 +173,6 @@ egaroucid_status egaroucid_global_init(const char *resource_dir) {
         const ResourceLayout layout = resolve_resource_layout(resource_dir);
         const std::string eval_file = (layout.resource_dir / "eval.egev2").generic_string();
         const std::string mo_end_file = (layout.resource_dir / "eval_move_ordering_end.egev").generic_string();
-        const std::string book_file = (layout.resource_dir / "book.egbk3").generic_string();
 
 #if USE_PATTERN_EVAL_AUTO
         pattern_eval_cpu::initialize();
@@ -193,15 +194,15 @@ egaroucid_status egaroucid_global_init(const char *resource_dir) {
         stability_init();
         if (!evaluate_init(eval_file, mo_end_file, false)) {
             g_initialized = false;
-            g_book_available = false;
             return EGAROUCID_ERROR_NOT_INITIALIZED;
         }
-        g_book_available = book_init(book_file, false);
+#ifndef NO_BOOK
+        g_book_available = book_init((layout.resource_dir / "book.egbk3").generic_string(), false);
+#endif
         g_initialized = true;
         return EGAROUCID_OK;
     } catch (...) {
         g_initialized = false;
-        g_book_available = false;
         return EGAROUCID_ERROR_NOT_INITIALIZED;
     }
 }
@@ -242,11 +243,15 @@ egaroucid_status egaroucid_search_array(
     }
     set_default_result(result);
     bool initialized = false;
-    bool book_available = false;
+    bool use_book = false;
+    int book_accuracy = 0;
     {
         std::lock_guard<std::mutex> lock(g_init_mutex);
         initialized = g_initialized;
-        book_available = g_book_available;
+#ifndef NO_BOOK
+        use_book = g_book_available && options->use_book != 0;
+        book_accuracy = std::clamp(options->book_accuracy_level, 0, BOOK_ACCURACY_LEVEL_INF);
+#endif
     }
     if (!initialized) {
         return EGAROUCID_ERROR_NOT_INITIALIZED;
@@ -259,8 +264,6 @@ egaroucid_status egaroucid_search_array(
 
     const bool forced_pass = internal_board.get_legal() == 0ULL;
     const int search_level = std::clamp(options->level, 1, MAX_LEVEL);
-    const int book_accuracy = std::clamp(options->book_accuracy_level, 0, BOOK_ACCURACY_LEVEL_INF);
-    const bool use_book = options->use_book != 0 && book_available;
     const bool use_multi_thread = options->use_multi_thread != 0;
     const bool show_log = options->show_log != 0;
     (void)options->time_limit_ms;  // accepted for future API compatibility

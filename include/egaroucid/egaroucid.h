@@ -37,6 +37,7 @@ typedef enum {
 typedef struct {
     uint32_t size;
     int level;
+    /* Both book options are ignored when built with NO_BOOK. */
     int use_book;
     int book_accuracy_level;
     int use_multi_thread;

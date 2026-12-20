@@ -9,6 +9,7 @@
 */
 
 /* Compile Options
+    -DNO_BOOK           : Exclude opening book support
     -DHAS_AVX512        : Use AVX-512
     -DHAS_NO_AVX2       : no AVX2
     -DHAS_ARM_PROCESSOR : ARM Processor
@@ -385,6 +386,9 @@ static_assert(EGAROUCID_MO_NNUE_CLOSE_DELTA >= 0);
 #if defined(EGAROUCID_NNUE) && !defined(EGAROUCID_NNUE_REUSE16) && (!defined(EGAROUCID_EVAL_NNUE_PATTERNS) || defined(EGAROUCID_NNUE_SEPARATE_LANES))
     #define EGAROUCID_NNUE_OWN_LANES
 #endif
+
+// Also used for the default path in GUI settings shared between builds.
+#define BOOK_EXTENSION ".egbk3"
 
 /*
     @brief Option
