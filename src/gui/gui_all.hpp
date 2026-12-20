@@ -12,7 +12,9 @@
 #include "function/function_all.hpp"
 
 #include "board_image.hpp"
+#ifndef NO_BOOK
 #include "book_scene.hpp"
+#endif
 #include "close_scene.hpp"
 #include "ai_profile_scene.hpp"
 #include "display_profile_scene.hpp"

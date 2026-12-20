@@ -134,7 +134,9 @@ std::vector<Shortcut_key_elem> shortcut_keys_default = {
     {U"game_information",       {},                     {{"play", "game"}, {"play", "game_information"}}},
 
     // settings
+#ifndef NO_BOOK
     {U"use_book",               {},                     {{"settings", "settings"}, {"ai_settings", "use_book"}}},
+#endif
     {U"accept_ai_loss",         {},                     {{"settings", "settings"}, {"ai_settings", "accept_ai_loss"}}}, 
     {U"ai_put_black",           {U"B"},                 {{"settings", "settings"}, {"settings", "play", "ai_put_black"}}},
     {U"ai_put_white",           {U"W"},                 {{"settings", "settings"}, {"settings", "play", "ai_put_white"}}},
@@ -153,9 +155,13 @@ std::vector<Shortcut_key_elem> shortcut_keys_default = {
     {U"show_disc_hint",         {U"V"},                 {{"display", "display"}, {"display", "cell", "display_on_cell"}, {"display", "cell", "disc_value"}}},
     {U"show_hint_level",        {},                     {{"display", "display"}, {"display", "cell", "display_on_cell"}, {"display", "cell", "disc_value"}, {"display", "cell", "show_hint_level"}}},
     {U"show_value_when_ai_calculating", {},             {{"display", "display"}, {"display", "cell", "display_on_cell"}, {"display", "cell", "disc_value"}, {"display", "cell", "show_value_when_ai_calculating"}}},
+#ifndef NO_BOOK
     {U"show_book_accuracy",     {},                     {{"display", "display"}, {"display", "cell", "display_on_cell"}, {"display", "cell", "disc_value"}, {"display", "cell", "show_book_accuracy"}}},
+#endif
     {U"hint_colorize",          {},                     {{"display", "display"}, {"display", "cell", "display_on_cell"}, {"display", "cell", "disc_value"}, {"display", "cell", "hint_colorize"}}},
+#ifndef NO_BOOK
     {U"show_umigame_value",     {U"U"},                 {{"display", "display"}, {"display", "cell", "display_on_cell"}, {"display", "cell", "umigame_value"}}},
+#endif
     {U"show_opening_on_cell",   {},                     {{"display", "display"}, {"display", "cell", "display_on_cell"}, {"display", "cell", "opening"}}},
     {U"show_next_move",         {},                     {{"display", "display"}, {"display", "cell", "display_on_cell"}, {"display", "cell", "next_move"}}},
     // on discs
@@ -221,6 +227,7 @@ std::vector<Shortcut_key_elem> shortcut_keys_default = {
     {U"output_bitboard_player_opponent",    {},         {{"in_out", "in_out"}, {"in_out", "out"}, {"in_out", "output_bitboard"}, {"in_out", "player_opponent"}}},
     {U"output_bitboard_black_white",        {},         {{"in_out", "in_out"}, {"in_out", "out"}, {"in_out", "output_bitboard"}, {"in_out", "black_white"}}},
 
+#ifndef NO_BOOK
     // book
     // book settings
     // book operation
@@ -241,6 +248,7 @@ std::vector<Shortcut_key_elem> shortcut_keys_default = {
     {U"book_reference",         {},                     {{"book", "book"}, {"book", "file_operation"}, {"book", "book_reference"}}},
     // others
     {U"show_book_info",         {},                     {{"book", "book"}, {"book", "show_book_info"}}},
+#endif
 
     // help
     {U"open_usage",             {},                     {{"help", "help"}, {"help", "usage"}}},

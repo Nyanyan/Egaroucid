@@ -330,6 +330,7 @@ int init_ai(Settings* settings, const Directories* directories, bool *stop_loadi
         return ERR_LOAD_EVAL_FILE_NOT_IMPORTED;
     }
     xot_init(EXE_DIRECTORY_PATH + "resources/xot", true);
+#ifndef NO_BOOK
     if (!book_init(settings->book_file, true, stop_loading)) {
         return ERR_LOAD_BOOK_FILE_NOT_IMPORTED;
     }
@@ -341,6 +342,7 @@ int init_ai(Settings* settings, const Directories* directories, bool *stop_loadi
         settings->book_file[settings->book_file.size() - 1] = '3'; // force book version 3
         book.save_egbk3(settings->book_file, settings->book_file + ".bak");
     }
+#endif
     return ERR_OK;
 }
 
@@ -672,7 +674,9 @@ private:
     std::future<int> load_future;
     Button skip_button;
     Button update_button;
+#ifndef NO_BOOK
     Button book_ignore_button;
+#endif
     String new_version;
     bool stop_loading;
 
@@ -681,7 +685,9 @@ public:
         // set_scene_ime_enabled(false); // important for enabling IME after loading
         skip_button.init(GO_BACK_BUTTON_BACK_SX, GO_BACK_BUTTON_SY, GO_BACK_BUTTON_WIDTH, GO_BACK_BUTTON_HEIGHT, GO_BACK_BUTTON_RADIUS, language.get("help", "skip"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
         update_button.init(GO_BACK_BUTTON_GO_SX, GO_BACK_BUTTON_SY, GO_BACK_BUTTON_WIDTH, GO_BACK_BUTTON_HEIGHT, GO_BACK_BUTTON_RADIUS, language.get("help", "download"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
+#ifndef NO_BOOK
         book_ignore_button.init(BACK_BUTTON_SX, BACK_BUTTON_SY, BACK_BUTTON_WIDTH, BACK_BUTTON_HEIGHT, BACK_BUTTON_RADIUS, language.get("loading", "launch"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
+#endif
         load_failed = false;
         tips = language.get_random("tips", "tips");
         update_found = false;
@@ -739,6 +745,7 @@ public:
                 }
             }
             if (load_failed) {
+#ifndef NO_BOOK
                 if (load_code == ERR_LOAD_BOOK_FILE_NOT_IMPORTED) {
                     getData().fonts.font(language.get("loading", "book_failed")).draw(20, RIGHT_LEFT, Y_CENTER + 50, getData().colors.white);
                     book_ignore_button.draw();
@@ -748,7 +755,9 @@ public:
                         // changeScene(U"Main_scene", SCENE_FADE_TIME);
                         changeScene(U"Main_scene", 0);
                     }
-                } else {
+                } else
+#endif
+                {
                     String err_str = language.get("loading", "load_failed") + U"\nERROR CODE: " + Format(load_code);
                     getData().fonts.font(err_str).draw(20, RIGHT_LEFT, Y_CENTER + 50, getData().colors.white);
                     if (System::GetUserActions() & UserAction::CloseButtonClicked) {

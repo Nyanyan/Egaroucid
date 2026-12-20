@@ -767,6 +767,14 @@ xcopy /I /D /Y "LICENSE" "bin"</Command>
   <ItemGroup>
     <ResourceCompile Include="app_resources\Resource.rc" />
   </ItemGroup>
+  <ItemDefinitionGroup Condition="'$(NoBook)'=='true'">
+    <ClCompile>
+      <PreprocessorDefinitions>NO_BOOK;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <PostBuildEvent Condition="'$(Configuration)'!='Debug'">
+      <Command>xcopy /I /D /Y "LICENSE" "bin"</Command>
+    </PostBuildEvent>
+  </ItemDefinitionGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>

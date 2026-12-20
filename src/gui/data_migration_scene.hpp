@@ -13,7 +13,9 @@
 #include <iostream>
 #include "./../engine/engine_all.hpp"
 #include "close_scene.hpp"
+#ifndef NO_BOOK
 #include "book_scene.hpp"
+#endif
 #include "function/function_all.hpp"
 #if SIV3D_PLATFORM(WINDOWS)
 #include <Windows.h>
@@ -238,11 +240,15 @@ private:
     Button import_button;
     TextAreaEditState text_area;
     std::future<Data_migration_result> import_future;
+#ifndef NO_BOOK
     std::future<bool> book_reload_future;
+#endif
     Data_migration_result result;
     bool importing{ false };
+#ifndef NO_BOOK
     bool book_reloading{ false };
     bool book_reload_failed{ false };
+#endif
     bool finished{ false };
 
     void init_buttons() {
@@ -276,6 +282,7 @@ public:
                 if (result.succeeded) {
                     reload_egaroucid_settings_after_data_import(&getData());
                     init_buttons();
+#ifndef NO_BOOK
                     // The book in memory is replaced with the imported book file (settings.book_file was reloaded above).
                     // In v7.8.3 the old book stayed in memory until restart; when it was changed before the restart
                     // (book learning, adding a position, ...), closing the app saved the old book with the change
@@ -287,10 +294,14 @@ public:
                         return import_book(book_file);
                     });
                     book_reloading = true;
+#else
+                    finished = true;
+#endif
                 } else {
                     finished = true;
                 }
             }
+#ifndef NO_BOOK
         } else if (book_reloading) {
             getData().fonts.font(language.get("data_migration", "importing")).draw(25, Arg::topCenter(X_CENTER, sy), getData().colors.white);
             if (book_reload_future.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
@@ -300,10 +311,13 @@ public:
                 book_reloading = false;
                 finished = true;
             }
+#endif
         } else if (finished) {
+#ifndef NO_BOOK
             if (book_reload_failed) {
                 getData().fonts.font(language.get("book", "import_failed")).draw(15, Arg::topCenter(X_CENTER, sy + 70), getData().colors.white);
             }
+#endif
             getData().fonts.font(data_migration_message_from_result(result)).draw(25, Arg::topCenter(X_CENTER, sy), getData().colors.white);
             if (result.succeeded) {
                 getData().fonts.font(language.get("data_migration", "restart_recommended")).draw(15, Arg::topCenter(X_CENTER, sy + 45), getData().colors.white);

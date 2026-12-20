@@ -79,6 +79,7 @@ void Main() {
     scene_manager.add <Shortcut_key_setting>(U"Shortcut_key_setting");
     scene_manager.add <Shortcut_button_setting>(U"Shortcut_button_setting");
     scene_manager.add <Mouse_additional_button_setting>(U"Mouse_additional_button_setting");
+#ifndef NO_BOOK
     scene_manager.add <Merge_book>(U"Merge_book");
     scene_manager.add <Refer_book>(U"Refer_book");
     scene_manager.add <Enhance_book>(U"Enhance_book");
@@ -93,6 +94,7 @@ void Main() {
     scene_manager.add <Import_book>(U"Import_book");
     scene_manager.add <Export_book>(U"Export_book");
     scene_manager.add <Show_book_info>(U"Show_book_info");
+#endif
     scene_manager.add <Import_text>(U"Import_text");
     scene_manager.add <Import_othello_quest>(U"Import_othello_quest");
     scene_manager.add <Edit_board>(U"Edit_board");

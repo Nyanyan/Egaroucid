@@ -57,10 +57,12 @@ Menu create_menu(Menu_elements* menu_elements, Resources *resources, Font font, 
 
 
     title.init(language.get("settings", "settings"));
+#ifndef NO_BOOK
         menu_e.init_check(language.get("ai_settings", "use_book") + get_shortcut_key_info(U"use_book"), &menu_elements->use_book, menu_elements->use_book);
         title.push(menu_e);
         //menu_e.init_bar(language.get("ai_settings", "book_accuracy_level"), &menu_elements->book_acc_level, menu_elements->book_acc_level, 0, BOOK_ACCURACY_LEVEL_INF);
         //title.push(menu_e);
+#endif
         menu_e.init_check(language.get("ai_settings", "accept_ai_loss") + get_shortcut_key_info(U"accept_ai_loss"), &menu_elements->accept_ai_loss, menu_elements->accept_ai_loss);
             side_menu.init_button(language.get("settings", "settings"), &menu_elements->ai_loss_graph_setting);
             menu_e.push(side_menu);
@@ -115,11 +117,14 @@ Menu create_menu(Menu_elements* menu_elements, Resources *resources, Font font, 
                 side_menu.push(side_side_menu);
                 side_side_menu.init_check(language.get("display", "cell", "show_value_when_ai_calculating") + get_shortcut_key_info(U"show_value_when_ai_calculating"), &menu_elements->show_value_when_ai_calculating, menu_elements->show_value_when_ai_calculating);
                 side_menu.push(side_side_menu);
+#ifndef NO_BOOK
                 side_side_menu.init_check(language.get("display", "cell", "show_book_accuracy") + get_shortcut_key_info(U"show_book_accuracy"), &menu_elements->show_book_accuracy, menu_elements->show_book_accuracy);
                 side_menu.push(side_side_menu);
+#endif
                 side_side_menu.init_check(language.get("display", "cell", "hint_colorize") + get_shortcut_key_info(U"hint_colorize"), &menu_elements->hint_colorize, menu_elements->hint_colorize);
                 side_menu.push(side_side_menu);
             menu_e.push(side_menu);
+#ifndef NO_BOOK
             side_menu.init_check(language.get("display", "cell", "umigame_value") + get_shortcut_key_info(U"show_umigame_value"), &menu_elements->use_umigame_value, menu_elements->use_umigame_value);
             side_side_menu.init_bar(language.get("display", "cell", "depth"), &menu_elements->umigame_value_depth, menu_elements->umigame_value_depth, 1, 60);
             side_menu.push(side_side_menu);
@@ -130,6 +135,7 @@ Menu create_menu(Menu_elements* menu_elements, Resources *resources, Font font, 
             side_side_menu.set_bar_display_mapper(umigame_score_slider_to_score);
             side_menu.push(side_side_menu);
             menu_e.push(side_menu);
+#endif
             side_menu.init_check(language.get("display", "cell", "opening") + get_shortcut_key_info(U"show_opening_on_cell"), &menu_elements->show_opening_on_cell, menu_elements->show_opening_on_cell);
             menu_e.push(side_menu);
             side_menu.init_check(language.get("display", "cell", "next_move") + get_shortcut_key_info(U"show_next_move"), &menu_elements->show_next_move, menu_elements->show_next_move);
@@ -296,6 +302,7 @@ Menu create_menu(Menu_elements* menu_elements, Resources *resources, Font font, 
 
 
 
+#ifndef NO_BOOK
     title.init(language.get("book", "book"));
         menu_e.init_button(language.get("book", "settings"), &menu_elements->dummy);
             side_menu.init_bar_check(language.get("book", "depth"), &menu_elements->book_learn_depth, menu_elements->book_learn_depth, 0, 60, &menu_elements->use_book_learn_depth, menu_elements->use_book_learn_depth, U"Inf");
@@ -342,6 +349,7 @@ Menu create_menu(Menu_elements* menu_elements, Resources *resources, Font font, 
         menu_e.init_button(language.get("book", "show_book_info") + get_shortcut_key_info(U"show_book_info"), &menu_elements->show_book_info);
         title.push(menu_e);
     menu.push(title);
+#endif
 
 
 

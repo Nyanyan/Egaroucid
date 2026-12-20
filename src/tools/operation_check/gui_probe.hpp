@@ -64,6 +64,7 @@ public:
     void update() override {
         SceneType::update();
         if (observed_scene != scene_name) return;
+#ifndef NO_BOOK
         if constexpr (std::is_same_v<SceneType, Import_book>) {
             observed_status = (this->book_deleting || this->book_importing || this->book_restoring) ? U"running" :
                 this->done ? (this->failed ? U"failed" : U"done") : U"ready";
@@ -74,7 +75,9 @@ public:
             std::is_same_v<SceneType, Reduce_book> || std::is_same_v<SceneType, Leaf_recalculate_book> ||
             std::is_same_v<SceneType, N_lines_recalculate_book>) {
             observed_status = this->before_start ? U"ready" : this->done ? U"done" : U"running";
-        } else if constexpr (std::is_same_v<SceneType, Update_check>) {
+        } else
+#endif
+        if constexpr (std::is_same_v<SceneType, Update_check>) {
             observed_status = this->update_status == UPDATE_CHECK_NONE ? U"running" :
                 this->update_status == UPDATE_CHECK_ALREADY_UPDATED ? U"already-latest" :
                 this->update_status == UPDATE_CHECK_UPDATE_FOUND ? U"update-found" : U"failed";
@@ -253,6 +256,7 @@ class Gui_probe {
             data.menu_elements.show_play_ordering = centered;
             data.menu_elements.play_ordering_transcript_format = false;
             data.menu_elements.show_opening_on_cell = false;
+#ifndef NO_BOOK
             if (book_labels) {
                 data.menu_elements.use_book = true;
                 data.menu_elements.show_book_accuracy = true;
@@ -281,6 +285,7 @@ class Gui_probe {
                     add_lines(add_lines, root.move_copy(&flip), 4, -2);
                 }
             }
+#endif
         } else if (case_name == U"stable-discs" || case_name == U"stable-discs-rules") {
             // Reference fixtures from test_display_stability.cpp: an endgame
             // with flips back to the original color, and a seven-move rule proof.

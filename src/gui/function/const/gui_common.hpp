@@ -1433,6 +1433,7 @@ struct Game_abstract {
     String game_date;      // YYYY-MM-DD format (user-specified game date)
 };
 
+#ifndef NO_BOOK
 struct Umigame_future_job {
     int cell;
     int request_id;
@@ -1453,5 +1454,6 @@ struct Book_accuracy_status {
     std::future<int> book_accuracy_future[HW2];
     int book_accuracy[HW2];
 };
+#endif
 
 using App = SceneManager<String, Common_resources>;

@@ -175,9 +175,11 @@ void save_app_data(Menu_elements menu_elements, Settings* settings, Directories 
         // Note: forced_openings are now saved via the opening_setting scene to the folder structure
         // No need to save here as the folder structure is already saved when OK is clicked
     }
+#ifndef NO_BOOK
     if (book_information.changed) {
         book.save_egbk3(settings->book_file, settings->book_file + ".bak");
     }
+#endif
 }
 
 void close_app(Menu_elements menu_elements, Settings settings, Directories directories, User_settings user_settings, Book_information book_information, Forced_openings forced_openings, Window_state window_state) {

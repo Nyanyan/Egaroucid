@@ -20,7 +20,9 @@
 #include "screen_shot.hpp"
 
 constexpr double HINT_PRIORITY = 0.49;
+#ifndef NO_BOOK
 constexpr uint64_t UMIGAME_VALUE_SETTING_DEBOUNCE_MSEC = 350;
+#endif
 
 bool compare_value_cell(std::pair<int, int>& a, std::pair<int, int>& b) {
     return a.first > b.first;
@@ -33,6 +35,7 @@ bool compare_hint_info(Hint_info& a, Hint_info& b) {
     return a.value > b.value;
 }
 
+#ifndef NO_BOOK
 Umigame_result get_umigame(Board board, int player, int depth, Umigame_condition condition) {
     return calculate_umigame(&board, player, depth, condition);
 }
@@ -40,6 +43,7 @@ Umigame_result get_umigame(Board board, int player, int depth, Umigame_condition
 int get_book_accuracy(Board board) {
     return calculate_book_accuracy(&board);
 }
+#endif
 
 class Main_scene : public App::Scene {
 private:
@@ -53,8 +57,10 @@ private:
     Button timer_reset_button;
     std::vector<Button> shortcut_buttons_grid;
     bool need_start_game_button;
+#ifndef NO_BOOK
     Umigame_status umigame_status;
     Book_accuracy_status book_accuracy_status;
+#endif
     Display_stability_cache display_stability;
     endgame_prediction::Cache prediction;
     std::array<uint64_t, 2> prediction_marks{};
@@ -64,12 +70,14 @@ private:
     int taking_screen_shot_state;
     bool pausing_in_pass;
     bool putting_1_move_by_ai;
+#ifndef NO_BOOK
     int umigame_value_applied_depth;
     Umigame_condition umigame_value_applied_condition;
     int umigame_value_pending_depth;
     Umigame_condition umigame_value_pending_condition;
     bool umigame_value_has_pending_setting;
     uint64_t umigame_value_setting_changed_msec;
+#endif
     String shortcut_key;
     String shortcut_key_pressed;
     uint64_t turn_timer_start_msec;
@@ -85,8 +93,10 @@ private:
     bool pv_calculation_interrupted;
     bool local_strategy_calculation_interrupted;
     bool local_strategy_policy_calculation_interrupted;
+#ifndef NO_BOOK
     bool umigame_calculation_interrupted;
     bool book_accuracy_calculation_interrupted;
+#endif
     bool random_board_generation_interrupted;
 public:
     std::string principal_variation;
@@ -133,12 +143,14 @@ public:
         taking_screen_shot_state = 0;
         pausing_in_pass = false;
         putting_1_move_by_ai = false;
+#ifndef NO_BOOK
         umigame_value_applied_depth = 0;
         umigame_value_applied_condition = Umigame_condition();
         umigame_value_pending_depth = 0;
         umigame_value_pending_condition = Umigame_condition();
         umigame_value_has_pending_setting = false;
         umigame_value_setting_changed_msec = 0;
+#endif
         shortcut_key = SHORTCUT_KEY_UNDEFINED;
         shortcut_key_pressed = SHORTCUT_KEY_UNDEFINED;
         turn_timer_paused = true;
@@ -150,8 +162,10 @@ public:
         pv_calculation_interrupted = false;
         local_strategy_calculation_interrupted = false;
         local_strategy_policy_calculation_interrupted = false;
+#ifndef NO_BOOK
         umigame_calculation_interrupted = false;
         book_accuracy_calculation_interrupted = false;
+#endif
         random_board_generation_interrupted = false;
         reset_turn_timer_anchor();
         std::cerr << "main scene loaded" << std::endl;
@@ -299,10 +313,12 @@ public:
 
         // book modifying by right-clicking
         bool changing_book_by_right_click = false;
+#ifndef NO_BOOK
         if (!ai_should_move && !need_start_game_button && getData().menu_elements.change_book_by_right_click) {
             change_book_by_right_click();
             changing_book_by_right_click = (getData().book_information.changing != BOOK_CHANGE_NO_CELL);
         }
+#endif
 
         // Predict all squares, behind the last move, legal moves and hints.
         prediction_marks = {};
@@ -405,6 +421,7 @@ public:
             draw_legal(legal_ignore);
         }
 
+#ifndef NO_BOOK
         // book information drawing
         if (getData().menu_elements.use_book) {
             // book accuracy drawing
@@ -430,6 +447,7 @@ public:
                 }
             }
         }
+#endif
 
         // graph drawing
         const int graph_highlight_n_discs = get_marked_random_generated_position_n_discs();
@@ -475,7 +493,9 @@ public:
             menu_display();
             menu_manipulate();
             menu_in_out();
+#ifndef NO_BOOK
             menu_book();
+#endif
             menu_help();
             menu_language();
         }
@@ -776,6 +796,7 @@ private:
         }
     }
 
+#ifndef NO_BOOK
     void reset_book_additional_features() {
         reset_umigame_calculation_status();
         book_accuracy_status.book_accuracy_calculated = false;
@@ -834,6 +855,7 @@ private:
             apply_umigame_value_settings(umigame_value_pending_depth, umigame_value_pending_condition);
         }
     }
+#endif
 
     void reset_random_board_generator() {
         ai_status.random_board_generator_calculating = false;
@@ -866,6 +888,7 @@ private:
                 ai_status.analyze_future[i].get();
             }
         }
+#ifndef NO_BOOK
         std::cerr << "terminating umigame value" << std::endl;
         for (Umigame_future_job& job: umigame_status.umigame_future_jobs) {
             if (job.future.valid()) {
@@ -879,6 +902,7 @@ private:
                 book_accuracy_status.book_accuracy_future[i].get();
             }
         }
+#endif
         std::cerr << "calculation terminated" << std::endl;
         reset_ai();
         reset_hint();
@@ -886,7 +910,9 @@ private:
         reset_local_strategy();
         reset_local_strategy_policy();
         reset_analyze();
+#ifndef NO_BOOK
         reset_book_additional_features();
+#endif
         reset_random_board_generator();
         std::cerr << "reset all calculations" << std::endl;
     }
@@ -909,8 +935,10 @@ private:
         pv_calculation_interrupted |= ai_status.pv_calculating;
         local_strategy_calculation_interrupted |= ai_status.local_strategy_calculating;
         local_strategy_policy_calculation_interrupted |= ai_status.local_strategy_policy_calculating;
+#ifndef NO_BOOK
         umigame_calculation_interrupted |= umigame_status.umigame_calculating;
         book_accuracy_calculation_interrupted |= book_accuracy_status.book_accuracy_calculating;
+#endif
         random_board_generation_interrupted |= ai_status.random_board_generator_calculating;
         ai_status.random_board_generator_calculating = false;
         global_searching = false;
@@ -923,8 +951,10 @@ private:
         pv_calculation_interrupted = false;
         local_strategy_calculation_interrupted = false;
         local_strategy_policy_calculation_interrupted = false;
+#ifndef NO_BOOK
         umigame_calculation_interrupted = false;
         book_accuracy_calculation_interrupted = false;
+#endif
         random_board_generation_interrupted = false;
     }
 
@@ -949,6 +979,7 @@ private:
             ai_status.local_strategy_policy_calculated = false;
             local_strategy_policy_calculation_interrupted = false;
         }
+#ifndef NO_BOOK
         if (umigame_calculation_interrupted && !umigame_status.umigame_calculating) {
             umigame_status.umigame_calculated = false;
             umigame_calculation_interrupted = false;
@@ -957,6 +988,7 @@ private:
             book_accuracy_status.book_accuracy_calculated = false;
             book_accuracy_calculation_interrupted = false;
         }
+#endif
     }
 
     bool load_ai_profile_shortcut(const String& shortcut_name) {
@@ -1086,9 +1118,11 @@ private:
         if (load_ai_profile_shortcut(shortcut_key)) {
             return;
         }
+#ifndef NO_BOOK
         if (shortcut_key == U"use_book") {
             getData().menu_elements.use_book = !getData().menu_elements.use_book;
         }
+#endif
         if (shortcut_key == U"accept_ai_loss") {
             getData().menu_elements.accept_ai_loss = !getData().menu_elements.accept_ai_loss;
         }
@@ -1196,18 +1230,22 @@ private:
         if (shortcut_key == U"show_value_when_ai_calculating") {
             getData().menu_elements.show_value_when_ai_calculating = !getData().menu_elements.show_value_when_ai_calculating;
         }
+#ifndef NO_BOOK
         if (shortcut_key == U"show_umigame_value") {
             getData().menu_elements.use_umigame_value = !getData().menu_elements.use_umigame_value;
         }
+#endif
         if (shortcut_key == U"show_opening_on_cell") {
             getData().menu_elements.show_opening_on_cell = !getData().menu_elements.show_opening_on_cell;
         }
         if (shortcut_key == U"show_next_move") {
             getData().menu_elements.show_next_move = !getData().menu_elements.show_next_move;
         }
+#ifndef NO_BOOK
         if (shortcut_key == U"show_book_accuracy") {
             getData().menu_elements.show_book_accuracy = !getData().menu_elements.show_book_accuracy;
         }
+#endif
         if (shortcut_key == U"hint_colorize") {
             getData().menu_elements.hint_colorize = !getData().menu_elements.hint_colorize;
         }
@@ -1502,6 +1540,7 @@ private:
         }
     }
 
+#ifndef NO_BOOK
     void menu_book() {
         // book operation
         if (shortcut_key == U"change_book_by_right_click") {
@@ -1568,6 +1607,7 @@ private:
             return;
         }
     }
+#endif
 
     void menu_help() {
         if (getData().menu_elements.usage || shortcut_key == U"open_usage") {
@@ -2133,7 +2173,10 @@ private:
             auto is_hint_value_valid = [&](int idx) {
                 return -HW2 <= ai_status.hint_values[idx] && ai_status.hint_values[idx] <= (double)HW2 + HINT_PRIORITY + 0.009;
             };
-            bool simplified_hint_mode = !getData().menu_elements.show_hint_level && !getData().menu_elements.show_book_accuracy && !getData().menu_elements.use_umigame_value;
+            bool simplified_hint_mode = !getData().menu_elements.show_hint_level;
+#ifndef NO_BOOK
+            simplified_hint_mode = simplified_hint_mode && !getData().menu_elements.show_book_accuracy && !getData().menu_elements.use_umigame_value;
+#endif
             std::vector<Hint_info> hint_infos;
             for (int cell = 0; cell < HW2; ++cell) {
                 if (ai_status.hint_use[HW2_M1 - cell] && is_hint_value_valid(HW2_M1 - cell)) {
@@ -2232,12 +2275,14 @@ private:
             Flip flip;
             calc_flip(&flip, &board, cell);
             board.move_board(&flip);
+#ifndef NO_BOOK
                 if (use_book && book.contain(board)) {
                     hint_info.type = AI_TYPE_BOOK;
                     hint_info.value = -book.get(board).value;
                     book_found = true;
                     value_found = true;
                 }
+#endif
                 if (!book_found) {
                     int lower = -SCORE_MAX, upper = SCORE_MAX;
                     uint_fast8_t moves[2];
@@ -2739,6 +2784,7 @@ private:
             getData().graph_resources.branch == GRAPH_MODE_NORMAL;
     }
 
+#ifndef NO_BOOK
     bool is_umigame_value_displayed(Board board, int player, const Umigame_condition& condition) {
         if (!book.contain(board)) {
             return false;
@@ -3095,6 +3141,7 @@ private:
             }
         }
     }
+#endif
 
     void re_calculate_openings() {
         for (int i = 0; i < 2; ++i) {
