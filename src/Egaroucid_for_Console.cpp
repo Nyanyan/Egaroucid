@@ -77,8 +77,10 @@ void init_console(Options options, std::string binary_path) {
 #if !USE_DIM0_ONLY_EVALUATION
     eval_fm_use_dim0_mpc_search = options.fm_mpc_dim0;
 #endif
+#ifndef NO_BOOK
     if (!options.nobook)
         book_init(options.book_file, options.show_log);
+#endif
     if (options.show_log)
         std::cerr << "initialized" << std::endl;
 }

@@ -40,7 +40,9 @@ struct Options {
 #if USE_CHANGEABLE_HASH_LEVEL
     int hash_level;
 #endif
+#ifndef NO_BOOK
     std::string book_file;
+#endif
     std::string eval_file;
     std::string eval_move_ordering_mid_file;
     std::string eval_move_ordering_aux_file;
@@ -265,11 +267,16 @@ Options get_options(std::vector<Commandline_option> commandline_options, std::st
     // The options below take a string as it is: assigning a std::string does not throw std::invalid_argument / std::out_of_range,
     // so the try / catch blocks around these assignments (some with the message of the hash option) were removed.
     // The number of arguments is checked in get_commandline_options().
+#ifndef NO_BOOK
     res.book_file = binary_path + "resources/book.egbk3";
     if (find_commandline_option(commandline_options, ID_BOOK_FILE)) {
         std::vector<std::string> arg = get_commandline_option_arg(commandline_options, ID_BOOK_FILE);
         res.book_file = arg[0];
     }
+    res.nobook = find_commandline_option(commandline_options, ID_NOBOOK);
+#else
+    res.nobook = true;
+#endif
     #if defined(USE_NNUE_EVALUATION)
         res.eval_file = binary_path + "resources/eval_nnue.egevnnue";
     #else
@@ -320,7 +327,6 @@ Options get_options(std::vector<Commandline_option> commandline_options, std::st
         std::cerr << "[ERROR] -evalmo-shallow-tt requires -evalmo-shallow-depth" << std::endl;
         std::exit(1);
     }
-    res.nobook = find_commandline_option(commandline_options, ID_NOBOOK);
     res.random_seed_specified = false;
     res.random_seed = 0;
     if (find_commandline_option(commandline_options, ID_RANDOM_SEED)) {

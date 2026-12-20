@@ -633,6 +633,7 @@ void hint(Board_info *board, Options *options, State *state, std::string arg) {
                       << std::endl;
         }
     }
+#ifndef NO_BOOK
     if ((int)result.size() < n_show) {
         std::vector<Book_value> result_book_value = book.get_all_moves_with_value(&board->board);
         for (Book_value elem: result_book_value) {
@@ -645,6 +646,7 @@ void hint(Board_info *board, Options *options, State *state, std::string arg) {
             }
         }
     }
+#endif
     if ((int)result.size() < n_show) {
         int n_show_ai = n_show - (int)result.size();
         for (int i = 0; i < n_show_ai; ++i) {
