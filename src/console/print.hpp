@@ -130,7 +130,8 @@ void print_help() {
 }
 
 void print_level_info() {
-    const std::string probability_char = "_-=+^#";
+    constexpr char probability_char[] = "_-=+^#*@";
+    static_assert(sizeof(probability_char) == N_SELECTIVITY_LEVEL + 1);
     std::cout << "Level definition:" << std::endl;
     std::cout << COUT_TAB;
     std::cout << "Endgame probability" << std::endl;

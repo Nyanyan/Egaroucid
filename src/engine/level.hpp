@@ -35,19 +35,21 @@ constexpr int DEFAULT_LEVEL = 21;
 constexpr int N_LEVEL = 61; // [0, 60] (0 is not used)
 constexpr int NODEPTH = 100;
 
-constexpr int N_SELECTIVITY_LEVEL = 7;
+constexpr int N_SELECTIVITY_LEVEL = 8;
 constexpr int MPC_74_LEVEL = 0;
 constexpr int MPC_88_LEVEL = 1;
 constexpr int MPC_93_LEVEL = 2;
 constexpr int MPC_98_LEVEL = 3;
 constexpr int MPC_99_LEVEL = 4;
 constexpr int MPC_999_LEVEL = 5;
-constexpr int MPC_100_LEVEL = 6;
+constexpr int MPC_9999_LEVEL = 6;
+constexpr int MPC_100_LEVEL = 7;
+static_assert(MPC_100_LEVEL + 1 == N_SELECTIVITY_LEVEL);
 
 // Compatibility labels used by existing logs, UI, and time-management code.
 // These rounded labels are not used to calculate MPC margins.
 constexpr double SELECTIVITY_PERCENTAGE[N_SELECTIVITY_LEVEL] = {
-    74, 88, 93, 98, 99, 99.9, 100
+    74, 88, 93, 98, 99, 99.9, 99.99, 100
 }; // percent
 
 /*
@@ -72,6 +74,7 @@ constexpr double MPC_SELECTIVITY_Z_MID[N_SELECTIVITY_LEVEL] = {
     2.088,
     2.1845,
     2.7965,
+    3.8906,
     9.99
 };
 constexpr double MPC_SELECTIVITY_Z_END[N_SELECTIVITY_LEVEL] = {
@@ -81,6 +84,7 @@ constexpr double MPC_SELECTIVITY_Z_END[N_SELECTIVITY_LEVEL] = {
     2.32,
     2.57,
     3.29,
+    3.8906,
     9.99
 };
 
@@ -96,6 +100,7 @@ constexpr double MPC_SELECTIVITY_PERCENTAGE_MID[N_SELECTIVITY_LEVEL] = {
     96.32021653162846,
     97.10744727176362,
     99.48340589029564,
+    99.99000033438926,
     100.0
 };
 constexpr double MPC_SELECTIVITY_PERCENTAGE_END[N_SELECTIVITY_LEVEL] = {
@@ -105,6 +110,7 @@ constexpr double MPC_SELECTIVITY_PERCENTAGE_END[N_SELECTIVITY_LEVEL] = {
     97.96591226625605,
     98.98301485020178,
     99.89981261724286,
+    99.99000033438926,
     100.0
 };
 

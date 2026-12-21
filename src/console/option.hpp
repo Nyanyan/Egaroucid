@@ -213,7 +213,7 @@ Options get_options(std::vector<Commandline_option> commandline_options, std::st
             uint_fast8_t mpc_level;
             double probability;
             if (!parse_selectivity_probability(range_args[3], &mpc_level, &probability)) {
-                std::cerr << "[ERROR] -depthprobrange prob must be one of: 74, 88, 93, 98, 99, 99.9, 100" << std::endl;
+                std::cerr << "[ERROR] -depthprobrange prob must be one of: 74, 88, 93, 98, 99, 99.9, 99.99, 100" << std::endl;
                 std::exit(1);
             }
             for (const Depth_prob_range_setting &setting: res.depth_prob_ranges) {

@@ -628,7 +628,7 @@ static_assert(EGAROUCID_YBWC_SPIN_US >= 0);
 // 36-39 empties took 0.93 times the time at 98% and 99% and 0.905 times at 99.9%
 // (20 threads) with the same values as before (it was 2: up to 93%).
 #ifndef END_NWS_SEARCH_ORDERING_MAX_MPC_LEVEL
-#define END_NWS_SEARCH_ORDERING_MAX_MPC_LEVEL 5
+#define END_NWS_SEARCH_ORDERING_MAX_MPC_LEVEL 6 // through 99.99%, excluding exact
 #endif
 // Remaining depth from which the other levels, including the exact search,
 // use it.  Near the root of 32-34 empty exact searches it cut the time by

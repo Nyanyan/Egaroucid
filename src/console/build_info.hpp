@@ -209,7 +209,7 @@ inline std::string build_info_compiler() {
 }
 
 // Root endgame MPC cap of the 3-minute profile as empties ranges, e.g.
-// "1-35:100 36-40:99.9 ... 49-60:88".
+// "1-35:100 36-60:99.99".
 inline std::string build_info_endgame_mpc_cap() {
     std::string res;
     int start = 1;

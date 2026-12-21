@@ -1062,6 +1062,7 @@ inline int nnue_mpc_scale_error(int error, double mult) {
 #endif
 #ifdef EGAROUCID_NNUE_MPC_DEEP_HEADER
 #include EGAROUCID_NNUE_MPC_DEEP_HEADER
+static_assert(std::size(nnue_mpc_deep::Z) == N_SELECTIVITY_LEVEL);
 static_assert(0 <= EGAROUCID_NNUE_END_MPC_DEEP_MAX_DEPTH && EGAROUCID_NNUE_END_MPC_DEEP_MAX_DEPTH <= 64);
 #endif
 // Experiments for the midgame shallow-search group at remaining depth > 18:
@@ -1080,6 +1081,10 @@ static_assert(EGAROUCID_NNUE_END_MPC_NET_MAX_DEPTH >= 18, "EGAROUCID_NNUE_END_MP
 */
 enum Mpc_net_group { MPC_NET_MID_STATIC = 0, MPC_NET_MID_SHALLOW = 1, MPC_NET_END_STATIC = 2, MPC_NET_END_SHALLOW = 3 };
 
+static_assert(std::size(nnue_mpc_net::Z[MPC_NET_END_SHALLOW]) == N_SELECTIVITY_LEVEL);
+static_assert(std::size(nnue_mpc_net::Z_END_STATIC_CUT) == N_SELECTIVITY_LEVEL);
+static_assert(nnue_mpc_net::Z[MPC_NET_END_SHALLOW][MPC_9999_LEVEL] >
+              nnue_mpc_net::Z[MPC_NET_END_SHALLOW][MPC_999_LEVEL]);
 inline double mpc_net_zscale_from_env(int group) {
 #ifdef EGAROUCID_MPC_U_ENV
     if (const char *env = std::getenv("EGAROUCID_MPC_NET_ZSCALE")) {  // "mid_static,mid_shallow,end_static,end_shallow"

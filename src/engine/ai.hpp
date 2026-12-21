@@ -67,43 +67,19 @@ constexpr int IDSEARCH_ENDSEARCH_PRESEARCH_OFFSET_TIMELIMIT = 8;
 constexpr int PONDER_ENDSEARCH_PRESEARCH_OFFSET_TIMELIMIT = 4;
 
 // Root endgame selectivity limits for the 3-minute GGS profile only.
+// B1. Cap root iterations only. Descendants inherit the root level.
+constexpr int GGS3_EXACT_MAX_EMPTIES = 35;
 constexpr uint_fast8_t ai_endgame_max_mpc_level(int n_empties) {
-#if IS_GGS_TOURNAMENT && IS_GGS_3MIN && defined(EGAROUCID_GGS3_MPC_CAP_SHIFT_41_42) && EGAROUCID_GGS3_MPC_CAP_SHIFT_41_42
-    static_assert(EGAROUCID_GGS3_MPC_CAP_SHIFT_41_42 == 1, "41-42 MPC cap shift must be 0 or 1");
-    #if defined(EGAROUCID_GGS3_MPC_CAP_SHIFT) && EGAROUCID_GGS3_MPC_CAP_SHIFT
-        #error "Select only one GGS3 MPC cap shift"
-    #endif
-    if (n_empties >= 41 && n_empties <= 42) return MPC_999_LEVEL;
-#endif
-#if IS_GGS_3MIN
-#if defined(EGAROUCID_GGS3_MPC_CAP_41_46_999) && EGAROUCID_GGS3_MPC_CAP_41_46_999
-    #if (defined(EGAROUCID_GGS3_MPC_CAP_SHIFT) && EGAROUCID_GGS3_MPC_CAP_SHIFT) || \
-        (defined(EGAROUCID_GGS3_MPC_CAP_SHIFT_41_42) && EGAROUCID_GGS3_MPC_CAP_SHIFT_41_42) || \
-        EGAROUCID_GGS3_E45_STEP98
-        #error "Select only one GGS3 MPC cap policy"
-    #endif
-    static_assert(EGAROUCID_GGS3_MPC_CAP_41_46_999 == 1, "41-46 MPC cap override must be 0 or 1");
-    if (n_empties >= 41 && n_empties <= 46) return MPC_999_LEVEL;
-#endif
-#if defined(EGAROUCID_GGS3_MPC_CAP_SHIFT) && EGAROUCID_GGS3_MPC_CAP_SHIFT
-    static_assert(EGAROUCID_GGS3_MPC_CAP_SHIFT == 1, "MPC cap shift must be 0 or 1");
-    if (n_empties >= 41 && n_empties <= 42) return MPC_999_LEVEL;
-    if (n_empties >= 43 && n_empties <= 44) return MPC_99_LEVEL;
-    if (n_empties >= 45 && n_empties <= 46) return MPC_98_LEVEL;
-#endif
-    if (n_empties <= 35) return MPC_100_LEVEL;
-    if (n_empties <= 40) return MPC_999_LEVEL;
-    if (n_empties <= 42) return MPC_99_LEVEL;
-    if (n_empties <= 44) return MPC_98_LEVEL;
-    if (n_empties <= 48) return MPC_93_LEVEL;
-    return MPC_88_LEVEL;
-#else
-    return MPC_100_LEVEL;
-#endif
+    return n_empties <= GGS3_EXACT_MAX_EMPTIES ? MPC_100_LEVEL : MPC_9999_LEVEL;
+}
+
+constexpr uint_fast8_t ai_endgame_next_mpc_level(int n_empties, uint_fast8_t level) {
+    return n_empties <= GGS3_EXACT_MAX_EMPTIES && level == MPC_999_LEVEL ? MPC_100_LEVEL : level + 1;
 }
 
 constexpr bool ai_endgame_mpc_level_allowed(int n_empties, uint_fast8_t mpc_level) {
-    return mpc_level <= ai_endgame_max_mpc_level(n_empties);
+    return mpc_level <= ai_endgame_max_mpc_level(n_empties) &&
+        !(n_empties <= GGS3_EXACT_MAX_EMPTIES && mpc_level == MPC_9999_LEVEL);
 }
 
 // Start selective endgame search while enough of the move budget remains.
@@ -1270,6 +1246,7 @@ inline Lazy_smp_worker_result lazy_smp_worker(
                 std::cerr << "mid ";
             }
             std::cerr << "depth " << result->depth << "@" << SELECTIVITY_PERCENTAGE[worker_mpc_level] << "%"
+                      << " mpc_level=" << int(worker_mpc_level)
                       << " value " << result->value << " (raw " << id_result.first << ") policy " << idx_to_coord(id_result.second)
                       << " n_nodes " << result->nodes << " time " << result->time << " NPS " << result->nps
 #if EGAROUCID_ROOT_ASPIRATION
@@ -1601,11 +1578,8 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
         const bool e45_iteration = e45_step98.active && main_is_end_search &&
             main_depth == 45 && main_mpc_level == MPC_98_LEVEL;
 #endif
-#if EGAROUCID_GGS3_E45_STEP98_ENABLED
-        if (main_is_end_search && !ai_endgame_mpc_level_allowed(max_depth, main_mpc_level) && !e45_iteration) {
-#else
+        // Clock10s may not override B1, even on a large remaining budget.
         if (main_is_end_search && !ai_endgame_mpc_level_allowed(max_depth, main_mpc_level)) {
-#endif
             if (show_log) {
                 std::cerr << "3min endgame limit n_empties " << max_depth
                           << " blocked " << SELECTIVITY_PERCENTAGE[main_mpc_level] << "%"
@@ -2876,8 +2850,8 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
                 main_depth = max_depth;
                 main_mpc_level = AI_TL_ENDGAME_INITIAL_MPC_LEVEL;
             } else {
-                if (main_mpc_level < MPC_100_LEVEL) {
-                    ++main_mpc_level;
+                if (main_mpc_level < ai_endgame_max_mpc_level(max_depth)) {
+                    main_mpc_level = ai_endgame_next_mpc_level(max_depth, main_mpc_level);
                 } else {
                     // if (show_log) {
                     //     std::cerr << "completely searched" << std::endl;
@@ -3020,6 +2994,7 @@ inline Search_result tree_search_legal(Board board, int alpha, int beta, int dep
     bool is_end_search = (HW2 - board.n_discs() == depth);
 #if IS_GGS_3MIN
     if (is_end_search) {
+        if (depth <= GGS3_EXACT_MAX_EMPTIES && mpc_level == MPC_9999_LEVEL) mpc_level = MPC_100_LEVEL;
         mpc_level = std::min(mpc_level, ai_endgame_max_mpc_level(HW2 - board.n_discs()));
     }
 #endif
@@ -5634,6 +5609,10 @@ Search_result ai_time_limit(Board board, bool use_book, int book_acc_level, bool
 Analyze_result ai_analyze_depth(Board board, int depth, uint_fast8_t mpc_level, bool use_multi_thread, uint_fast8_t played_move) {
     depth = std::min(HW2 - board.n_discs(), depth);
     bool is_end_search = (HW2 - board.n_discs() == depth);
+    if (is_end_search) {
+        if (depth <= GGS3_EXACT_MAX_EMPTIES && mpc_level == MPC_9999_LEVEL) mpc_level = MPC_100_LEVEL;
+        mpc_level = std::min(mpc_level, ai_endgame_max_mpc_level(depth));
+    }
     bool searching = true;
     std::vector<Clog_result> clogs;
     uint64_t clog_nodes = 0;
@@ -6041,7 +6020,7 @@ std::vector<AI_Ponder_Iteration> ai_ponder_main_schedule(int n_empties) {
             if (mpc_level >= ai_endgame_max_mpc_level(n_empties)) {
                 break;
             }
-            ++mpc_level;
+            mpc_level = ai_endgame_next_mpc_level(n_empties, mpc_level);
             continue;
         }
         // Zero elapsed time and time limit disable only the dynamic-budget branch.
@@ -6167,7 +6146,7 @@ std::vector<Ponder_elem> ai_ponder(Board board, bool show_log, thread_id_t threa
         for (int i = 0; i < canput; ++i) {
             all_complete &= move_list[i].is_complete_search ||
                 (move_list[i].is_endgame_search &&
-                 !ai_endgame_mpc_level_allowed(max_depth, move_list[i].mpc_level + 1));
+                 !ai_endgame_mpc_level_allowed(max_depth, ai_endgame_next_mpc_level(max_depth, move_list[i].mpc_level)));
         }
         if (all_complete) {
             if (show_log) {
@@ -6191,7 +6170,7 @@ std::vector<Ponder_elem> ai_ponder(Board board, bool show_log, thread_id_t threa
                 ucb = INF;
             } else if (move_list[i].is_complete_search ||
                        (move_list[i].is_endgame_search &&
-                        !ai_endgame_mpc_level_allowed(max_depth, move_list[i].mpc_level + 1))) { // reached the allowed endgame limit
+                        !ai_endgame_mpc_level_allowed(max_depth, ai_endgame_next_mpc_level(max_depth, move_list[i].mpc_level)))) { // reached the allowed endgame limit
                 ucb = -INF;
             } else {
                 //double depth_weight = (double)std::min(10, move_list[i].depth) / (double)std::min(10, max_depth);
@@ -6295,7 +6274,7 @@ std::vector<Ponder_elem> ai_ponder(Board board, bool show_log, thread_id_t threa
             if (use_focus) {
                 const auto &move = move_list[selected_idx];
                 const bool complete = move.is_complete_search ||
-                    (move.is_endgame_search && !ai_endgame_mpc_level_allowed(max_depth, move.mpc_level + 1));
+                    (move.is_endgame_search && !ai_endgame_mpc_level_allowed(max_depth, ai_endgame_next_mpc_level(max_depth, move.mpc_level)));
                 focus.record(selected_idx, v, complete);
             }
 #endif
@@ -6386,7 +6365,7 @@ void ai_get_value_until(Board board, Ponder_elem *elem, uint64_t deadline, threa
         uint_fast8_t new_mpc_level = elem->mpc_level;
         if (new_depth > max_depth) {
             new_depth = max_depth;
-            ++new_mpc_level;
+            new_mpc_level = ai_endgame_next_mpc_level(max_depth, new_mpc_level);
         } else if (new_depth > max_depth - PONDER_ENDSEARCH_PRESEARCH_OFFSET_TIMELIMIT) {
             new_depth = max_depth;
         }
@@ -6718,7 +6697,7 @@ std::vector<Ponder_elem> ai_align_move_levels(Board board, bool show_log, std::v
         uint_fast8_t new_mpc_level = move_list[selected_idx].mpc_level;
         if (new_depth > max_depth) {
             new_depth = max_depth;
-            ++new_mpc_level;
+            new_mpc_level = ai_endgame_next_mpc_level(max_depth, new_mpc_level);
         } else if (new_depth > max_depth - PONDER_ENDSEARCH_PRESEARCH_OFFSET_TIMELIMIT) {
             new_depth = max_depth;
         }
