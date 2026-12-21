@@ -37,8 +37,8 @@
      inkscape:snap-text-baseline="true"
      inkscape:snap-page="true"
      inkscape:zoom="1"
-     inkscape:cx="150"
-     inkscape:cy="1160.5"
+     inkscape:cx="634"
+     inkscape:cy="1207.5"
      inkscape:window-width="3840"
      inkscape:window-height="2054"
      inkscape:window-x="2869"
@@ -1932,7 +1932,10 @@
     <path
        id="rect31-6-8-0-2-6-1-9"
        style="fill:#249972;fill-opacity:1;fill-rule:evenodd;stroke-width:0.0634586"
-       d="m 248.97157,347.55764 v 0.005 a 26.5,26 0 0 0 -25.99997,25.99531 v 19.96209 a 26.5,26 0 0 0 25.99997,25.94484 v 0.005 h 45.9114 v -5.2e-4 h -25.99996 a 26,26.5 0 0 0 25.99531,-25.99996 h 0.005 v -19.91196 h -0.005 a 26,26.5 0 0 0 -25.99531,-25.99997 z" />
+       d="m 248.97157,347.55764 v 0.005 a 26.5,26 0 0 0 -25.99997,25.99531 v 19.96209 a 26.5,26 0 0 0 25.99997,25.94484 v 0.005 h 45.9114 v -5.2e-4 h -25.99996 a 26,26.5 0 0 0 25.99531,-25.99996 h 0.005 v -19.91196 h -0.005 a 26,26.5 0 0 0 -25.99531,-25.99997 z"
+       inkscape:export-filename="icon_round.png"
+       inkscape:export-xdpi="361.68787"
+       inkscape:export-ydpi="361.68787" />
     <circle
        style="fill:#000000;fill-opacity:1;stroke-width:0.13234"
        id="path1004-5-1-1-8-5-0-9-8-4"
@@ -1977,9 +1980,9 @@
        height="65.00032"
        x="142.26624"
        y="351.54364"
-       inkscape:export-filename="C:\Users\yaman\Desktop\tmp\egaroucid_logo_256_2.png"
-       inkscape:export-xdpi="90.42205"
-       inkscape:export-ydpi="90.42205" />
+       inkscape:export-filename="icon_square.png"
+       inkscape:export-xdpi="400.14767"
+       inkscape:export-ydpi="400.14767" />
     <circle
        style="fill:#000000;fill-opacity:1;stroke-width:0.13234"
        id="path1004-5-1-1-8-5-0-9-8-8-9"
@@ -2010,7 +2013,10 @@
     <path
        id="rect31-6-8-0-2-6-1-9-3"
        style="fill:#249972;fill-opacity:0.12;fill-rule:evenodd;stroke-width:0.0634586"
-       d="m 88.264437,343.85443 v 0.005 a 26.5,26 0 0 0 -25.99997,25.99531 v 19.96209 a 26.5,26 0 0 0 25.99997,25.94484 v 0.005 h 45.911383 v -5.2e-4 h -25.99996 a 26,26.5 0 0 0 25.99531,-25.99996 h 0.005 v -19.91196 h -0.005 a 26,26.5 0 0 0 -25.99531,-25.99997 z" />
+       d="m 88.264437,343.85443 v 0.005 a 26.5,26 0 0 0 -25.99997,25.99531 v 19.96209 a 26.5,26 0 0 0 25.99997,25.94484 v 0.005 h 45.911383 v -5.2e-4 h -25.99996 a 26,26.5 0 0 0 25.99531,-25.99996 h 0.005 v -19.91196 h -0.005 a 26,26.5 0 0 0 -25.99531,-25.99997 z"
+       inkscape:export-filename="icon_transparent.png"
+       inkscape:export-xdpi="361.68805"
+       inkscape:export-ydpi="361.68805" />
     <circle
        style="fill:#000000;fill-opacity:1;stroke-width:0.13234"
        id="path1004-5-1-1-8-5-0-9-8-4-8"
@@ -2045,9 +2051,9 @@
        height="65.00032"
        x="65.720253"
        y="271.46326"
-       inkscape:export-filename="C:\Users\yaman\Desktop\tmp\egaroucid_logo_256_2.png"
-       inkscape:export-xdpi="90.42205"
-       inkscape:export-ydpi="90.42205" />
+       inkscape:export-filename="icon_square_transparent.png"
+       inkscape:export-xdpi="400.14771"
+       inkscape:export-ydpi="400.14771" />
     <circle
        style="fill:#000000;fill-opacity:1;stroke-width:0.13234"
        id="path1004-5-1-1-8-5-0-9-8-8-9-6"
