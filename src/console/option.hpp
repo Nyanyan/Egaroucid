@@ -11,8 +11,10 @@
 #pragma once
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <iostream>
+#include <filesystem>
 #include <limits>
 #include "./../engine/engine_all.hpp"
 #include "commandline_option.hpp"
@@ -40,26 +42,41 @@ struct Options {
 #endif
     std::string book_file;
     std::string eval_file;
+    std::string eval_move_ordering_mid_file;
+    std::string eval_move_ordering_aux_file;
+    bool eval_move_ordering_auto_off = false;
+    int eval_move_ordering_shallow_max_depth = 0;
+    bool eval_move_ordering_shallow_share_tt = false;
+    bool eval_move_ordering_shallow_end_only = false;
     bool nobook;
     int mode;
     bool gtp;
     bool quiet;
     int time_allocated_seconds; // -1 (TIME_NOT_ALLOCATED): not allocated
+    uint64_t fixed_move_time_msec; // 0: not allocated
     bool ponder;
     bool noboard;
     bool log_to_file;
     std::string log_file;
     bool noautopass;
     bool show_value;
+    bool fm_mpc_dim0;
     bool play_loss;
     double play_loss_ratio;
     int play_loss_max;
     bool use_depth_prob_ranges;
     std::vector<Depth_prob_range_setting> depth_prob_ranges;
+    bool contest_book;
+    std::string contest_book_dir;
+    bool random_seed_specified;
+    uint32_t random_seed;
+    bool self_play_ggf; // print self play games in GGF instead of transcripts
 #ifdef INCLUDE_FLIPSIGHT
     bool flipsight, flipsight_fixed_level, flipsight_no_stream, flipsight_no_ponder;
     std::string flipsight_token, flipsight_api;
     std::string flipsight_log_file, flipsight_log_dir;
+    bool flipsight_no_book, flipsight_no_new_book;
+    std::string flipsight_book_dir;
     int flipsight_threads;
 #endif
 #ifdef INCLUDE_GGS
@@ -115,6 +132,10 @@ inline bool get_depth_prob_range_setting(const Options *options, const Board &bo
 inline Search_result ai_with_settings(Board board, const Options *options, bool use_multi_thread, bool show_log) {
     Depth_prob_range_setting setting;
     if (get_depth_prob_range_setting(options, board, &setting)) {
+#if EGAROUCID_SKIP_SINGLE_AND_PASS
+        Search_result forced;
+        if (ai_forced_move(board, &forced)) return forced;
+#endif
         bool searching = true;
         Search_result res = tree_search_legal(board, -SCORE_MAX, SCORE_MAX, setting.depth, setting.mpc_level, show_log, board.get_legal(), use_multi_thread, TIME_LIMIT_INF, THREAD_ID_NONE, &searching);
         res.level = LEVEL_TYPE_CUSTOM;
@@ -196,7 +217,7 @@ Options get_options(std::vector<Commandline_option> commandline_options, std::st
             uint_fast8_t mpc_level;
             double probability;
             if (!parse_selectivity_probability(range_args[3], &mpc_level, &probability)) {
-                std::cerr << "[ERROR] -depthprobrange prob must be one of: 74, 88, 93, 98, 99, 99.9, 100" << std::endl;
+                std::cerr << "[ERROR] -depthprobrange prob must be one of: 74, 88, 93, 98, 99, 99.9, 99.99, 100" << std::endl;
                 std::exit(1);
             }
             for (const Depth_prob_range_setting &setting: res.depth_prob_ranges) {
@@ -249,12 +270,82 @@ Options get_options(std::vector<Commandline_option> commandline_options, std::st
         std::vector<std::string> arg = get_commandline_option_arg(commandline_options, ID_BOOK_FILE);
         res.book_file = arg[0];
     }
-    res.eval_file = binary_path + "resources/eval.egev2";
+    #if defined(USE_NNUE_EVALUATION)
+        res.eval_file = binary_path + "resources/eval_nnue.egevnnue";
+    #else
+        res.eval_file = binary_path + EGAROUCID_EVAL_DIR "eval.egev2";
+    #endif
     if (find_commandline_option(commandline_options, ID_EVAL_FILE)) {
         std::vector<std::string> arg = get_commandline_option_arg(commandline_options, ID_EVAL_FILE);
         res.eval_file = arg[0];
     }
+    res.eval_move_ordering_auto_off = find_commandline_option(commandline_options, ID_EVAL_MOVE_ORDERING_AUTO_OFF);
+    if (find_commandline_option(commandline_options, ID_EVAL_MOVE_ORDERING_MID_FILE)) {
+        const auto arg = get_commandline_option_arg(commandline_options, ID_EVAL_MOVE_ORDERING_MID_FILE);
+        if (arg.size() != 1 || arg[0].empty() || arg[0][0] == '-') {
+            std::cerr << "[ERROR] -evalmo requires an evaluation file" << std::endl;
+            std::exit(1);
+        }
+        res.eval_move_ordering_mid_file = arg[0];
+    }
+    if (find_commandline_option(commandline_options, ID_EVAL_MOVE_ORDERING_SHALLOW_DEPTH)) {
+        const auto arg = get_commandline_option_arg(commandline_options, ID_EVAL_MOVE_ORDERING_SHALLOW_DEPTH);
+        try {
+            size_t consumed = 0;
+            const int depth = arg.empty() ? -1 : std::stoi(arg[0], &consumed);
+            if (arg.size() != 1 || consumed != arg[0].size() || depth < 1 || depth > 5 || res.eval_move_ordering_mid_file.empty()) {
+                throw std::invalid_argument("depth must be 1..5 and -evalmo is required");
+            }
+            res.eval_move_ordering_shallow_max_depth = depth;
+        } catch (const std::exception &error) {
+            std::cerr << "[ERROR] invalid -evalmo-shallow-depth: " << error.what() << std::endl;
+            std::exit(1);
+        }
+    }
+    res.eval_move_ordering_shallow_share_tt = find_commandline_option(commandline_options, ID_EVAL_MOVE_ORDERING_SHALLOW_TT);
+    res.eval_move_ordering_shallow_end_only = find_commandline_option(commandline_options, ID_EVAL_MOVE_ORDERING_SHALLOW_END_ONLY);
+    if (find_commandline_option(commandline_options, ID_EVAL_MOVE_ORDERING_AUX_FILE)) {
+        const auto arg = get_commandline_option_arg(commandline_options, ID_EVAL_MOVE_ORDERING_AUX_FILE);
+        if (arg.size() != 1 || arg[0].empty() || arg[0][0] == '-' || res.eval_move_ordering_shallow_max_depth == 0) {
+            std::cerr << "[ERROR] -evalmo-aux requires an evaluation file and -evalmo-shallow-depth" << std::endl;
+            std::exit(1);
+        }
+        res.eval_move_ordering_aux_file = arg[0];
+    }
+    if (res.eval_move_ordering_shallow_end_only && res.eval_move_ordering_shallow_max_depth == 0) {
+        std::cerr << "[ERROR] -evalmo-shallow-end-only requires -evalmo-shallow-depth" << std::endl;
+        std::exit(1);
+    }
+    if (res.eval_move_ordering_shallow_share_tt && res.eval_move_ordering_shallow_max_depth == 0) {
+        std::cerr << "[ERROR] -evalmo-shallow-tt requires -evalmo-shallow-depth" << std::endl;
+        std::exit(1);
+    }
     res.nobook = find_commandline_option(commandline_options, ID_NOBOOK);
+    res.random_seed_specified = false;
+    res.random_seed = 0;
+    if (find_commandline_option(commandline_options, ID_RANDOM_SEED)) {
+        std::vector<std::string> arg = get_commandline_option_arg(commandline_options, ID_RANDOM_SEED);
+        try {
+            if (
+                arg.empty() || arg[0].empty() ||
+                std::any_of(arg[0].begin(), arg[0].end(), [](unsigned char c) {
+                    return c < '0' || c > '9';
+                })
+            ) {
+                throw std::invalid_argument("random seed must be decimal");
+            }
+            unsigned long long parsed = std::stoull(arg[0]);
+            if (parsed > std::numeric_limits<uint32_t>::max()) {
+                throw std::out_of_range("random seed exceeds uint32_t");
+            }
+            res.random_seed = static_cast<uint32_t>(parsed);
+            res.random_seed_specified = true;
+        } catch (const std::invalid_argument& e) {
+            std::cerr << "[ERROR] random seed argument invalid" << std::endl;
+        } catch (const std::out_of_range& e) {
+            std::cerr << "[ERROR] random seed argument out of range" << std::endl;
+        }
+    }
     res.mode = MODE_HUMAN_HUMAN;
     if (find_commandline_option(commandline_options, ID_MODE)) {
         std::vector<std::string> arg = get_commandline_option_arg(commandline_options, ID_MODE);
@@ -273,6 +364,7 @@ Options get_options(std::vector<Commandline_option> commandline_options, std::st
     res.gtp = find_commandline_option(commandline_options, ID_GTP);
     res.quiet = find_commandline_option(commandline_options, ID_QUIET);
     res.time_allocated_seconds = TIME_NOT_ALLOCATED;
+    res.fixed_move_time_msec = 0;
     if (find_commandline_option(commandline_options, ID_TIME_ALLOCATE)) {
         std::vector<std::string> arg = get_commandline_option_arg(commandline_options, ID_TIME_ALLOCATE);
         try {
@@ -285,6 +377,20 @@ Options get_options(std::vector<Commandline_option> commandline_options, std::st
             std::cerr << "[ERROR] invalid time allocation" << std::endl;
         } catch (const std::out_of_range& e) {
             std::cerr << "[ERROR] time allocation argument out of range" << std::endl;
+        }
+    }
+    if (find_commandline_option(commandline_options, ID_MOVE_TIME)) {
+        std::vector<std::string> arg = get_commandline_option_arg(commandline_options, ID_MOVE_TIME);
+        try {
+            res.fixed_move_time_msec = std::stoull(arg[0]);
+            if (res.fixed_move_time_msec < 1) {
+                res.fixed_move_time_msec = 0;
+                std::cerr << "[ERROR] fixed move time argument out of range" << std::endl;
+            }
+        } catch (const std::invalid_argument& e) {
+            std::cerr << "[ERROR] invalid fixed move time" << std::endl;
+        } catch (const std::out_of_range& e) {
+            std::cerr << "[ERROR] fixed move time argument out of range" << std::endl;
         }
     }
     res.ponder = find_commandline_option(commandline_options, ID_PONDER);
@@ -300,6 +406,7 @@ Options get_options(std::vector<Commandline_option> commandline_options, std::st
     }
     res.noautopass = find_commandline_option(commandline_options, ID_NOAUTOPASS);
     res.show_value = find_commandline_option(commandline_options, ID_SHOWVALUE);
+    res.fm_mpc_dim0 = true;
     res.play_loss = find_commandline_option(commandline_options, ID_PLAY_LOSS);
     if (res.play_loss) {
         std::vector<std::string> arg = get_commandline_option_arg(commandline_options, ID_PLAY_LOSS);
@@ -312,12 +419,38 @@ Options get_options(std::vector<Commandline_option> commandline_options, std::st
             std::cerr << "[ERROR] play loss argument out of range" << std::endl;
         }
     }
+    res.contest_book = find_commandline_option(commandline_options, ID_CONTEST_BOOK_DIR);
+    res.contest_book_dir = (std::filesystem::path(binary_path) / ".." / "src" / "tools" / "gen_contest_book" / "trained").lexically_normal().string();
+    if (res.contest_book) {
+        std::vector<std::string> arg = get_commandline_option_arg(commandline_options, ID_CONTEST_BOOK_DIR);
+        try {
+            res.contest_book_dir = arg[0];
+        } catch (const std::invalid_argument& e) {
+            std::cerr << "[ERROR] invalid contest book dir" << std::endl;
+        } catch (const std::out_of_range& e) {
+            std::cerr << "[ERROR] contest book dir out of range" << std::endl;
+        }
+    }
+    if (find_commandline_option(commandline_options, ID_NO_CONTEST_BOOK)) {
+        res.contest_book = false;
+    }
     if (!res.log_to_file) {
         if (find_commandline_option(commandline_options, ID_LOGDIR)) {
             res.log_to_file = true;
             std::vector<std::string> arg = get_commandline_option_arg(commandline_options, ID_LOGDIR);
             res.log_file = arg[0] + "/" + datetime + "_search.log";
         }
+    }
+    res.self_play_ggf = find_commandline_option(commandline_options, ID_SELF_PLAY_GGF);
+    if (
+        res.self_play_ggf &&
+        !find_commandline_option(commandline_options, ID_SELF_PLAY) &&
+        !find_commandline_option(commandline_options, ID_SELF_PLAY_LINE) &&
+        !find_commandline_option(commandline_options, ID_SELF_PLAY_BOARD) &&
+        !find_commandline_option(commandline_options, ID_SELF_PLAY_RANDOM_BOARD)
+    ) {
+        std::cerr << "[ERROR] [FATAL] -selfplayggf requires -selfplay, -selfplayline, -selfplayboard or -selfplayrandomboard" << std::endl;
+        std::exit(1);
     }
 #ifdef INCLUDE_GGS
     res.ggs = find_commandline_option(commandline_options, ID_GGS);
@@ -355,6 +488,11 @@ Options get_options(std::vector<Commandline_option> commandline_options, std::st
     res.flipsight_fixed_level = find_commandline_option(commandline_options, ID_LEVEL);
     res.flipsight_no_stream = find_commandline_option(commandline_options, ID_FLIPSIGHT_NO_STREAM);
     res.flipsight_no_ponder = find_commandline_option(commandline_options, ID_FLIPSIGHT_NO_PONDER);
+    res.flipsight_no_book = find_commandline_option(commandline_options, ID_FLIPSIGHT_NO_BOOK);
+    res.flipsight_no_new_book = find_commandline_option(commandline_options, ID_FLIPSIGHT_NO_NEW_BOOK);
+    res.flipsight_book_dir = binary_path + "resources/cbook";
+    if (find_commandline_option(commandline_options, ID_FLIPSIGHT_BOOKDIR))
+        res.flipsight_book_dir = get_commandline_option_arg(commandline_options, ID_FLIPSIGHT_BOOKDIR)[0];
     res.flipsight_log_dir = binary_path + "flipsight/log";
     if (find_commandline_option(commandline_options, ID_FLIPSIGHT_LOGDIR))
         res.flipsight_log_dir = get_commandline_option_arg(commandline_options, ID_FLIPSIGHT_LOGDIR)[0];

@@ -173,6 +173,9 @@ egaroucid_status egaroucid_global_init(const char *resource_dir) {
         const std::string mo_end_file = (layout.resource_dir / "eval_move_ordering_end.egev").generic_string();
         const std::string book_file = (layout.resource_dir / "book.egbk3").generic_string();
 
+#if USE_PATTERN_EVAL_AUTO
+        pattern_eval_cpu::initialize();
+#endif
         init_default_thread_pool();
         global_searching = true;
         init_core_modules_locked();

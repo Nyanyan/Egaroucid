@@ -5,6 +5,7 @@
 **/*.ilk
 **/*.exp
 **/*.lib
+**/*.profraw
 **/__pycache__
 **/legacy
 **/data
@@ -18,9 +19,13 @@
 model
 release
 train_data
+ignored
+reports
+.agents
 
 # build, VS Project
 build
+build_fm_check/
 build_Egaroucid_for_Console
 build_lib
 Intermediate
@@ -52,6 +57,7 @@ bin/document/*.egbk3.bak
 bin/data_44
 bin/data_46
 bin/tools/data
+bin/tmp
 
 # Egaroucid duplicated resources
 bin/LICENSE
@@ -60,17 +66,42 @@ bin/document/book.egbk3
 # bin directory
 bin/data
 bin/problem
+!bin/problem/
+bin/problem/*
+!bin/problem/eval_stick/
+bin/problem/eval_stick/*
+!bin/problem/eval_stick/eval_stick.jsonl
+!bin/problem/eval_stick/README.md
+!bin/problem/ggs_mpc_endgame_38_42_20260823.txt
+!bin/problem/ggs_mpc_endgame_38_42_20260823.jsonl
+!bin/problem/ggs_mpc_endgame_40_20260823.txt
+!bin/problem/ggs_mpc_endgame_40_20260823.jsonl
+!bin/problem/ggs_mpc_endgame_39_20260823.txt
+!bin/problem/ggs_mpc_endgame_39_20260823.jsonl
 bin/versions
 bin/transcript
 bin/ffotest_result
 bin/ggs/id
 bin/ggs/log
+bin/ggs/analyze
 bin/ggs/etc
 bin/flipsight/log/
 bin/egaroucid_vs_edax_time_log
+bin/tuning_logs
+
+# measurement launchers and their build byproducts
+bin/run_*.bat
+bin/resume_*.bat
+bin/*.s
 
 # bin directory (for Linux)
 bin/resources/engine
+
+# resource files not used by the current builds (experiments, old weights)
+bin/resources/unused/
+
+# Keep the large NNUE weights local.
+bin/resources/nnue_large.egnn
 
 # img
 img/demo
@@ -97,6 +128,7 @@ enc_temp_folder
 
 # test
 src/tools/evaluation/dl_test
+src/tools/evaluation/report/
 
 # .github
 # .github

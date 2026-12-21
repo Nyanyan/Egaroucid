@@ -44,7 +44,7 @@ constexpr int MO_OFFSET_L_PM = 38;
     int move_ordering_param_array[N_MOVE_ORDERING_PARAM] = {
         10, 6, 3, 35, 17, 485, 269, 94, 
         5, 3, 1, 17, 204, 7, 25, 
-        40, 12, 
+        40, 20,
         18, 17, 300
     };
 
@@ -60,10 +60,10 @@ constexpr int MO_OFFSET_L_PM = 38;
     int W_NWS_KILLER                = move_ordering_param_array[8];
     int W_NWS_HISTORY_MOVE          = move_ordering_param_array[9];
     int W_NWS_COUNTER_MOVE          = move_ordering_param_array[10];
-    int W_NWS_MOBILITY              = move_ordering_param_array[11];
-    int W_NWS_TT_BONUS              = move_ordering_param_array[12];
+    int W_NWS_MOBILITY              = move_ordering_param_array[11] * EGAROUCID_MO_NWS_MOBILITY_MUL / 100;
+    int W_NWS_TT_BONUS              = move_ordering_param_array[12] * EGAROUCID_MO_NWS_TT_BONUS_MUL / 100;
     int W_NWS_VALUE                 = move_ordering_param_array[13];
-    int W_NWS_VALUE_DEEP_ADDITIONAL = move_ordering_param_array[14];
+    int W_NWS_VALUE_DEEP_ADDITIONAL = move_ordering_param_array[14] * EGAROUCID_MO_NWS_DEEP_VALUE_MUL / 100;
 
     int W_END_NWS_MOBILITY          = move_ordering_param_array[15];
     int W_END_NWS_VALUE             = move_ordering_param_array[16];
@@ -89,14 +89,14 @@ constexpr int MO_OFFSET_L_PM = 38;
     constexpr int W_NWS_KILLER = 5;
     constexpr int W_NWS_HISTORY_MOVE = 3;
     constexpr int W_NWS_COUNTER_MOVE = 1;
-    constexpr int W_NWS_MOBILITY = 17;
-    constexpr int W_NWS_TT_BONUS = 204;
+    constexpr int W_NWS_MOBILITY = 17 * EGAROUCID_MO_NWS_MOBILITY_MUL / 100;
+    constexpr int W_NWS_TT_BONUS = 204 * EGAROUCID_MO_NWS_TT_BONUS_MUL / 100;
     constexpr int W_NWS_VALUE = 7;
-    constexpr int W_NWS_VALUE_DEEP_ADDITIONAL = 25;
+    constexpr int W_NWS_VALUE_DEEP_ADDITIONAL = 25 * EGAROUCID_MO_NWS_DEEP_VALUE_MUL / 100;
 
     // endgame null window search
     constexpr int W_END_NWS_MOBILITY = 40;
-    constexpr int W_END_NWS_VALUE = 12;
+    constexpr int W_END_NWS_VALUE = 20;
 
     // endgame simple null window search
     constexpr int W_END_NWS_SIMPLE_MOBILITY = 18;
@@ -104,18 +104,54 @@ constexpr int MO_OFFSET_L_PM = 38;
     constexpr int W_END_NWS_SIMPLE_TT_BONUS = 300;
 #endif
 
-constexpr int MOVE_ORDERING_VALUE_OFFSET_ALPHA = 12;
-constexpr int MOVE_ORDERING_VALUE_OFFSET_BETA = 8;
-constexpr int MOVE_ORDERING_NWS_VALUE_OFFSET_ALPHA = 16;
-constexpr int MOVE_ORDERING_NWS_VALUE_OFFSET_BETA = 6;
+// endgame null window search ordered with shallow searches
+constexpr int W_END_NWS_SEARCH_VALUE = 40;
+constexpr int END_NWS_SEARCH_ORDERING_ALPHA_OFFSET = 8 * SEARCH_SCORE_SCALE;
+
+constexpr int MOVE_ORDERING_VALUE_OFFSET_ALPHA = 12 * SEARCH_SCORE_SCALE;
+constexpr int MOVE_ORDERING_VALUE_OFFSET_BETA = 8 * SEARCH_SCORE_SCALE;
+constexpr int MOVE_ORDERING_NWS_VALUE_OFFSET_ALPHA = 16 * SEARCH_SCORE_SCALE;
+constexpr int MOVE_ORDERING_NWS_VALUE_OFFSET_BETA = 6 * SEARCH_SCORE_SCALE;
+constexpr int MOVE_ORDERING_ROOT_PLY_EXTENDED = 2;
+constexpr int MOVE_ORDERING_ROOT_BRANCH_LIMIT = 10;
+constexpr int MOVE_ORDERING_ROOT_MAX_N_DISCS = 28;
 
 constexpr int MOVE_ORDERING_MPC_LEVEL = MPC_74_LEVEL;
+constexpr int MOVE_ORDERING_TT_REUSE_MIN_DEPTH = 1;
+constexpr int MOVE_ORDERING_NWS_TT_REUSE_MIN_DEPTH = 2;
 
 int nega_alpha_eval1(Search *search, int alpha, int beta, bool skipped);
 int nega_scout(Search *search, int alpha, int beta, const int depth, const bool skipped, uint64_t legal, const bool is_end_search, bool *searching);
 inline bool transposition_table_get_value(Search *search, uint32_t hash, int *l, int *u);
-inline int mid_evaluate_diff(Search *search);
 inline int mid_evaluate_move_ordering_end(Search *search);
+
+inline bool use_root_move_ordering_extension(const Search *search, int branch_count, bool is_end_search) {
+    return !is_end_search &&
+        search->root_n_discs <= MOVE_ORDERING_ROOT_MAX_N_DISCS &&
+        search->get_ply() <= MOVE_ORDERING_ROOT_PLY_EXTENDED &&
+        branch_count <= MOVE_ORDERING_ROOT_BRANCH_LIMIT;
+}
+
+inline bool get_move_ordering_tt_value(Search *search, uint32_t hash, int depth, int alpha, int beta, int *value) {
+    int lower = -SEARCH_SCORE_INF;
+    int upper = SEARCH_SCORE_INF;
+    if (!transposition_table.get_bounds(search, hash, depth, &lower, &upper)) {
+        return false;
+    }
+    if (lower == upper) {
+        *value = lower;
+        return true;
+    }
+    if (upper <= alpha) {
+        *value = upper;
+        return true;
+    }
+    if (beta <= lower) {
+        *value = lower;
+        return true;
+    }
+    return false;
+}
 
 
 #if USE_SIMD
@@ -129,6 +165,61 @@ inline void move_ordering_init() {
 inline void move_ordering_init() {
 }
 #endif
+
+#include "mo_nnue.hpp"
+
+// Percent of the original ordering coefficient. Callers pass !is_end_search
+// for midgame. Table hits have a separate coefficient.
+inline int mo_static_value_weight(int w, bool midgame, int midgame_pattern_percent = EGAROUCID_MO_PATTERN_W_MUL) {
+#ifdef EGAROUCID_MO_METADATA
+    if (Mo_ordering_scope::use_r1) return w * EGAROUCID_MO_NNUE_W_MUL / 100;
+#endif
+    return w * (midgame ? midgame_pattern_percent : EGAROUCID_MO_END_PATTERN_W_MUL) / 100;
+}
+
+inline int mo_tt_value_weight(int weight) {
+    return weight * EGAROUCID_MO_TT_VALUE_W_MUL / 100;
+}
+
+inline int mo_shallow_nws_value_weight(bool midgame) {
+    return mo_static_value_weight(W_NWS_VALUE, midgame, EGAROUCID_MO_SHALLOW_NWS_PATTERN_W_MUL);
+}
+
+inline int move_ordering_mid_evaluate(
+    Search *search,
+    Flip_value *flip_value,
+    const bool cache_static_eval
+) {
+#ifdef EGAROUCID_MO_METADATA
+    if (Mo_ordering_scope::use_r1) {
+        const int value = mid_evaluate_nnue<SEARCH_SCORE_SCALE>(search);
+        flip_value->mo_value = value;
+        if (cache_static_eval) flip_value->static_eval = value;
+        return value;
+    }
+#endif
+    const int static_eval = mid_evaluate_for_ordering(search);
+#ifdef EGAROUCID_MO_METADATA
+    flip_value->mo_value = static_eval;
+#endif
+    if (search_uses_separate_ordering_evaluation(search)) {
+        // Only a search already using the separate leaf model can reuse its
+        // static hint. Main-search MPC gates retain the main evaluator.
+        flip_value->static_eval = cache_static_eval && search_uses_separate_shallow_evaluation(search)
+            ? move_ordering_leaf_hint(search, static_eval) : SEARCH_SCORE_UNDEFINED;
+    }
+#if USE_DIM0_ONLY_EVALUATION
+    else if (cache_static_eval) {
+#if defined(EGAROUCID_NNUE) && EGAROUCID_NNUE_SCOPE < 2
+        // this is the pattern value; children must compute the NNUE leaf value themselves
+        flip_value->static_eval = SEARCH_SCORE_UNDEFINED;
+#else
+        flip_value->static_eval = static_eval;
+#endif
+    }
+#endif
+    return static_eval;
+}
 
 /*
     @brief Get number of corner mobility
@@ -220,37 +311,69 @@ inline int get_potential_mobility(uint64_t discs, uint64_t empties) {
     @param searching            flag for terminating this search
     @return true if wipeout found else false
 */
-inline void move_evaluate(Search *search, Flip_value *flip_value, int alpha, int beta, int depth, bool *searching) {
+inline void move_evaluate(Search *search, Flip_value *flip_value, int alpha, int beta, int depth, bool use_dynamic_ordering, bool *searching) {
     flip_value->value = 0;
 #if USE_KILLER_MOVE_MO
-    flip_value->value += search->get_killer_bonus(flip_value->flip.pos) * W_KILLER;
-    int prev_pos = search->get_prev_move();
-    flip_value->value += search->get_history_bonus(prev_pos, flip_value->flip.pos) * W_HISTORY_MOVE;
-    flip_value->value += search->get_counter_move_bonus(prev_pos, flip_value->flip.pos) * W_COUNTER_MOVE;
+    if (use_dynamic_ordering) {
+        flip_value->value += search->get_killer_bonus(flip_value->flip.pos) * W_KILLER;
+        int prev_pos = search->get_prev_move();
+        flip_value->value += search->get_history_bonus(prev_pos, flip_value->flip.pos) * W_HISTORY_MOVE;
+        flip_value->value += search->get_counter_move_bonus(prev_pos, flip_value->flip.pos) * W_COUNTER_MOVE;
+    }
 #endif
     search->move(&flip_value->flip);
         flip_value->n_legal = search->board.get_legal();
         flip_value->value += (MO_OFFSET_L_PM - get_weighted_n_moves(flip_value->n_legal)) * W_MOBILITY;
-        flip_value->value += (MO_OFFSET_L_PM - get_potential_mobility(search->board.opponent, ~(search->board.player | search->board.opponent))) * W_POTENTIAL_MOBILITY;
+        if (depth >= 1) {
+            flip_value->value += (MO_OFFSET_L_PM - get_potential_mobility(search->board.opponent, ~(search->board.player | search->board.opponent))) * W_POTENTIAL_MOBILITY;
+        }
+        int child_value = SEARCH_SCORE_UNDEFINED;
+        const bool has_tt_value = depth >= MOVE_ORDERING_TT_REUSE_MIN_DEPTH && get_move_ordering_tt_value(search, search->board.hash(), depth, alpha, beta, &child_value);
+#ifdef EGAROUCID_MO_METADATA
+        flip_value->mo_tt_value = has_tt_value;
+        flip_value->mo_value = child_value;
+        flip_value->mo_weight = W_VALUE + depth * W_VALUE_DEEP_ADDITIONAL;
+#endif
         switch (depth) {
             case 0:
-                flip_value->value += (SCORE_MAX - mid_evaluate_diff(search)) * W_VALUE;
+                flip_value->value += (SEARCH_SCORE_MAX - move_ordering_mid_evaluate(search, flip_value, use_dynamic_ordering)) * mo_static_value_weight(W_VALUE, use_dynamic_ordering, EGAROUCID_MO_PV_PATTERN_W_MUL) / SEARCH_SCORE_SCALE;
                 break;
             case 1:
-                flip_value->value += (SCORE_MAX - nega_alpha_eval1(search, alpha, beta, false)) * (W_VALUE + W_VALUE_DEEP_ADDITIONAL);
+                if (has_tt_value) {
+                    flip_value->value += W_TT_BONUS;
+                    flip_value->value += (SEARCH_SCORE_MAX - child_value) * mo_tt_value_weight(W_VALUE + W_VALUE_DEEP_ADDITIONAL) / SEARCH_SCORE_SCALE;
+                } else {
+                    flip_value->value += (SEARCH_SCORE_MAX - move_ordering_mid_evaluate(search, flip_value, use_dynamic_ordering)) * mo_static_value_weight(W_VALUE + W_VALUE_DEEP_ADDITIONAL, use_dynamic_ordering, EGAROUCID_MO_PV_PATTERN_W_MUL) / SEARCH_SCORE_SCALE;
+                }
                 break;
             default:
-                //if (transposition_table.has_node_any_level(search, search->board.hash())) {
-                //    flip_value->value += W_TT_BONUS;
-                //}
-                uint_fast8_t mpc_level = search->mpc_level;
-                search->mpc_level = MOVE_ORDERING_MPC_LEVEL;
-                    flip_value->value += (SCORE_MAX - nega_scout(search, alpha, beta, depth, false, flip_value->n_legal, false, searching)) * (W_VALUE + depth * W_VALUE_DEEP_ADDITIONAL);
-                search->mpc_level = mpc_level;
+                if (has_tt_value) {
+                    flip_value->value += W_TT_BONUS;
+                    flip_value->value += (SEARCH_SCORE_MAX - child_value) * mo_tt_value_weight(W_VALUE + depth * W_VALUE_DEEP_ADDITIONAL) / SEARCH_SCORE_SCALE;
+                } else {
+                    flip_value->value += (SEARCH_SCORE_MAX - move_ordering_mid_evaluate(search, flip_value, use_dynamic_ordering)) * mo_static_value_weight(W_VALUE + depth * W_VALUE_DEEP_ADDITIONAL, use_dynamic_ordering, EGAROUCID_MO_PV_PATTERN_W_MUL) / SEARCH_SCORE_SCALE;
+                }
                 break;
         }
     search->undo(&flip_value->flip);
 }
+
+#if EGAROUCID_NWS_CHILD_TT_PREFETCH && USE_SIMD
+// depth in the two scorers is the reduced ordering depth. Only the parent
+// search depth predicts a child TT probe. A pass hashes a different board.
+inline constexpr bool nws_prefetch_candidate(int parent_depth, uint64_t legal) {
+    return parent_depth >= 3 && parent_depth <= 7 && legal != 0;
+}
+inline void nws_prefetch_child(const Board &child, int parent_depth, uint64_t legal) {
+    if (nws_prefetch_candidate(parent_depth, legal)) {
+#if USE_CLUSTERED_TT
+        transposition_table.prefetch_child(child.hash());
+#else
+        transposition_table.prefetch(child.hash());
+#endif
+    }
+}
+#endif
 
 /*
     @brief Evaluate a move in midgame for NWS
@@ -263,53 +386,195 @@ inline void move_evaluate(Search *search, Flip_value *flip_value, int alpha, int
     @param searching            flag for terminating this search
     @return true if wipeout found else false
 */
-inline void move_evaluate_nws(Search *search, Flip_value *flip_value, int alpha, int beta, int depth, bool *searching) {
+inline void move_evaluate_nws(Search *search, Flip_value *flip_value, int alpha, int beta, int depth, bool use_dynamic_ordering, const bool cache_static_eval, bool *searching, int parent_depth) {
     flip_value->value = 0;
 #if USE_KILLER_MOVE_MO && USE_KILLER_MOVE_NWS_MO
-    flip_value->value += search->get_killer_bonus(flip_value->flip.pos) * W_NWS_KILLER;
-    int prev_pos = search->get_prev_move();
-    flip_value->value += search->get_history_bonus(prev_pos, flip_value->flip.pos) * W_NWS_HISTORY_MOVE;
-    flip_value->value += search->get_counter_move_bonus(prev_pos, flip_value->flip.pos) * W_NWS_COUNTER_MOVE;
+    if (use_dynamic_ordering) {
+        flip_value->value += search->get_killer_bonus(flip_value->flip.pos) * W_NWS_KILLER;
+        int prev_pos = search->get_prev_move();
+        flip_value->value += search->get_history_bonus(prev_pos, flip_value->flip.pos) * W_NWS_HISTORY_MOVE;
+        flip_value->value += search->get_counter_move_bonus(prev_pos, flip_value->flip.pos) * W_NWS_COUNTER_MOVE;
+    }
 #endif
     search->move(&flip_value->flip);
         flip_value->n_legal = search->board.get_legal();
+#if EGAROUCID_NWS_CHILD_TT_PREFETCH && USE_SIMD
+        nws_prefetch_child(search->board, parent_depth, flip_value->n_legal);
+#endif
         flip_value->value += (MO_OFFSET_L_PM - get_weighted_n_moves(flip_value->n_legal)) * W_NWS_MOBILITY;
+        int child_value = SEARCH_SCORE_UNDEFINED;
+        const bool has_tt_value = depth >= MOVE_ORDERING_NWS_TT_REUSE_MIN_DEPTH && get_move_ordering_tt_value(search, search->board.hash(), depth, alpha, beta, &child_value);
+#ifdef EGAROUCID_MO_METADATA
+        flip_value->mo_tt_value = has_tt_value;
+        flip_value->mo_value = child_value;
+        flip_value->mo_weight = W_NWS_VALUE + depth * W_NWS_VALUE_DEEP_ADDITIONAL;
+#endif
         switch (depth) {
             case 0:
-                flip_value->value += (SCORE_MAX - mid_evaluate_diff(search)) * W_NWS_VALUE;
+                flip_value->value += (SEARCH_SCORE_MAX - move_ordering_mid_evaluate(search, flip_value, cache_static_eval)) * mo_shallow_nws_value_weight(use_dynamic_ordering) / SEARCH_SCORE_SCALE;
                 break;
             case 1:
-                flip_value->value += (SCORE_MAX - nega_alpha_eval1(search, alpha, beta, false)) * (W_NWS_VALUE + W_NWS_VALUE_DEEP_ADDITIONAL);
+                if (has_tt_value) {
+                    flip_value->value += W_NWS_TT_BONUS;
+                    flip_value->value += (SEARCH_SCORE_MAX - child_value) * mo_tt_value_weight(W_NWS_VALUE + W_NWS_VALUE_DEEP_ADDITIONAL) / SEARCH_SCORE_SCALE;
+                } else {
+                    flip_value->value += (SEARCH_SCORE_MAX - move_ordering_mid_evaluate(search, flip_value, cache_static_eval)) * mo_static_value_weight(W_NWS_VALUE + W_NWS_VALUE_DEEP_ADDITIONAL, use_dynamic_ordering) / SEARCH_SCORE_SCALE;
+                }
                 break;
             default:
-                //if (transposition_table.has_node_any_level(search, search->board.hash())) {
-                //    flip_value->value += W_NWS_TT_BONUS;
-                //}
-                uint_fast8_t mpc_level = search->mpc_level;
-                search->mpc_level = MOVE_ORDERING_MPC_LEVEL;
-                    flip_value->value += (SCORE_MAX - nega_scout(search, alpha, beta, depth, false, flip_value->n_legal, false, searching)) * (W_NWS_VALUE + depth * W_NWS_VALUE_DEEP_ADDITIONAL);
-                search->mpc_level = mpc_level;
+                if (has_tt_value) {
+                    flip_value->value += W_NWS_TT_BONUS;
+                    flip_value->value += (SEARCH_SCORE_MAX - child_value) * mo_tt_value_weight(W_NWS_VALUE + depth * W_NWS_VALUE_DEEP_ADDITIONAL) / SEARCH_SCORE_SCALE;
+                } else {
+                    flip_value->value += (SEARCH_SCORE_MAX - move_ordering_mid_evaluate(search, flip_value, cache_static_eval)) * mo_static_value_weight(W_NWS_VALUE + depth * W_NWS_VALUE_DEEP_ADDITIONAL, use_dynamic_ordering) / SEARCH_SCORE_SCALE;
+                }
                 break;
         }
     search->undo(&flip_value->flip);
 }
 
-// /*
-//     @brief Evaluate a move in endgame NWS
+#if USE_SIMD
+/*
+    SIMD-only sibling-base variant of move_evaluate_nws().  The scoring and TT
+    logic intentionally remain byte-for-byte equivalent to the ordinary path;
+    only feature materialization differs.
+*/
+inline void move_evaluate_nws_from_sibling_base(
+    Search *search,
+    Flip_value *flip_value,
+    int alpha,
+    int beta,
+    int depth,
+    bool use_dynamic_ordering,
+    const bool cache_static_eval,
+    bool *searching,
+    const Eval_features *sibling_base,
+    int parent_depth
+) {
+    flip_value->value = 0;
+#if USE_KILLER_MOVE_MO && USE_KILLER_MOVE_NWS_MO
+    if (use_dynamic_ordering) {
+        flip_value->value += search->get_killer_bonus(flip_value->flip.pos) * W_NWS_KILLER;
+        int prev_pos = search->get_prev_move();
+        flip_value->value += search->get_history_bonus(prev_pos, flip_value->flip.pos) * W_NWS_HISTORY_MOVE;
+        flip_value->value += search->get_counter_move_bonus(prev_pos, flip_value->flip.pos) * W_NWS_COUNTER_MOVE;
+    }
+#endif
+    search->move_with_sibling_eval(&flip_value->flip, sibling_base);
+        flip_value->n_legal = search->board.get_legal();
+#if EGAROUCID_NWS_CHILD_TT_PREFETCH && USE_SIMD
+        nws_prefetch_child(search->board, parent_depth, flip_value->n_legal);
+#endif
+        flip_value->value += (MO_OFFSET_L_PM - get_weighted_n_moves(flip_value->n_legal)) * W_NWS_MOBILITY;
+        int child_value = SEARCH_SCORE_UNDEFINED;
+        const bool has_tt_value = depth >= MOVE_ORDERING_NWS_TT_REUSE_MIN_DEPTH && get_move_ordering_tt_value(search, search->board.hash(), depth, alpha, beta, &child_value);
+#ifdef EGAROUCID_MO_METADATA
+        flip_value->mo_tt_value = has_tt_value;
+        flip_value->mo_value = child_value;
+        flip_value->mo_weight = W_NWS_VALUE + depth * W_NWS_VALUE_DEEP_ADDITIONAL;
+#endif
+        switch (depth) {
+            case 0:
+                flip_value->value += (SEARCH_SCORE_MAX - move_ordering_mid_evaluate(search, flip_value, cache_static_eval)) * mo_shallow_nws_value_weight(use_dynamic_ordering) / SEARCH_SCORE_SCALE;
+                break;
+            case 1:
+                if (has_tt_value) {
+                    flip_value->value += W_NWS_TT_BONUS;
+                    flip_value->value += (SEARCH_SCORE_MAX - child_value) * mo_tt_value_weight(W_NWS_VALUE + W_NWS_VALUE_DEEP_ADDITIONAL) / SEARCH_SCORE_SCALE;
+                } else {
+                    flip_value->value += (SEARCH_SCORE_MAX - move_ordering_mid_evaluate(search, flip_value, cache_static_eval)) * mo_static_value_weight(W_NWS_VALUE + W_NWS_VALUE_DEEP_ADDITIONAL, use_dynamic_ordering) / SEARCH_SCORE_SCALE;
+                }
+                break;
+            default:
+                if (has_tt_value) {
+                    flip_value->value += W_NWS_TT_BONUS;
+                    flip_value->value += (SEARCH_SCORE_MAX - child_value) * mo_tt_value_weight(W_NWS_VALUE + depth * W_NWS_VALUE_DEEP_ADDITIONAL) / SEARCH_SCORE_SCALE;
+                } else {
+                    flip_value->value += (SEARCH_SCORE_MAX - move_ordering_mid_evaluate(search, flip_value, cache_static_eval)) * mo_static_value_weight(W_NWS_VALUE + depth * W_NWS_VALUE_DEEP_ADDITIONAL, use_dynamic_ordering) / SEARCH_SCORE_SCALE;
+                }
+                break;
+        }
+    search->undo(&flip_value->flip);
+}
 
-//     @param search               search information
-//     @param flip_value           flip with value
-//     @return true if wipeout found else false
-// */
-// inline void move_evaluate_end_nws(Search *search, Flip_value *flip_value) {
-//     flip_value->value = 0;
-//     // flip_value->value += search->get_killer_bonus(flip_value->flip.pos);
-//     search->move_endsearch(&flip_value->flip);
-//         flip_value->n_legal = search->board.get_legal();
-//         flip_value->value += (MO_OFFSET_L_PM - get_n_moves_cornerX2(flip_value->n_legal)) * W_END_NWS_MOBILITY;
-//         flip_value->value += (MO_OFFSET_L_PM - mid_evaluate_move_ordering_end(search)) * W_END_NWS_VALUE;
-//     search->undo_endsearch(&flip_value->flip);
-// }
+inline bool is_nws_sibling_eval_candidate(
+    const Flip_value &move,
+    const uint_fast8_t tt_moves[]
+) {
+    return move.flip.flip &&
+        move.flip.pos != tt_moves[0] &&
+        move.flip.pos != tt_moves[1];
+}
+
+#ifndef EGAROUCID_NWS_SIBLING_EVAL_MIN_MOVES
+#define EGAROUCID_NWS_SIBLING_EVAL_MIN_MOVES 4
+#endif
+static_assert(
+    2 <= EGAROUCID_NWS_SIBLING_EVAL_MIN_MOVES &&
+        EGAROUCID_NWS_SIBLING_EVAL_MIN_MOVES <= MAX_N_BRANCHES
+);
+constexpr int N_NWS_SIBLING_EVAL_MIN_MOVES =
+    EGAROUCID_NWS_SIBLING_EVAL_MIN_MOVES;
+#endif
+
+/*
+    @brief Evaluate a move in endgame NWS
+
+    @param search               search information
+    @param flip_value           flip with value
+*/
+inline void move_evaluate_end_nws(Search *search, Flip_value *flip_value) {
+    flip_value->value = 0;
+    search->move_endsearch(&flip_value->flip);
+        flip_value->n_legal = search->board.get_legal();
+        flip_value->value += (MO_OFFSET_L_PM - get_n_moves_cornerX2(flip_value->n_legal)) * W_END_NWS_MOBILITY;
+        const int end_value = mid_evaluate_move_ordering_end(search);
+        flip_value->value += (MO_OFFSET_L_PM - end_value) * W_END_NWS_VALUE;
+#ifdef EGAROUCID_MO_METADATA
+        flip_value->mo_value = end_value * SEARCH_SCORE_SCALE;
+        flip_value->mo_weight = W_END_NWS_VALUE;
+#endif
+    search->undo_endsearch(&flip_value->flip);
+}
+
+#if USE_SIMD
+inline void move_evaluate_end_nws_from_sibling_base(
+    Search *search,
+    Flip_value *flip_value,
+    const __m256i *sibling_base
+) {
+    flip_value->value = 0;
+    search->move_endsearch_with_sibling_eval(&flip_value->flip, sibling_base);
+        flip_value->n_legal = search->board.get_legal();
+        flip_value->value += (MO_OFFSET_L_PM - get_n_moves_cornerX2(flip_value->n_legal)) * W_END_NWS_MOBILITY;
+        const int end_value = mid_evaluate_move_ordering_end(search);
+        flip_value->value += (MO_OFFSET_L_PM - end_value) * W_END_NWS_VALUE;
+#ifdef EGAROUCID_MO_METADATA
+        flip_value->mo_value = end_value * SEARCH_SCORE_SCALE;
+        flip_value->mo_weight = W_END_NWS_VALUE;
+#endif
+    search->undo_endsearch(&flip_value->flip);
+}
+
+inline bool is_end_nws_sibling_eval_candidate(
+    const Flip_value &move,
+    const uint_fast8_t tt_moves[]
+) {
+    return move.flip.flip &&
+        move.flip.pos != tt_moves[0] &&
+        move.flip.pos != tt_moves[1];
+}
+
+#ifndef EGAROUCID_END_NWS_SIBLING_EVAL_MIN_MOVES
+#define EGAROUCID_END_NWS_SIBLING_EVAL_MIN_MOVES 4
+#endif
+static_assert(
+    2 <= EGAROUCID_END_NWS_SIBLING_EVAL_MIN_MOVES &&
+        EGAROUCID_END_NWS_SIBLING_EVAL_MIN_MOVES <= MAX_N_BRANCHES
+);
+constexpr int N_END_NWS_SIBLING_EVAL_MIN_MOVES =
+    EGAROUCID_END_NWS_SIBLING_EVAL_MIN_MOVES;
+#endif
 
 // /*
 //     @brief Evaluate a move in endgame NWS (simple)
@@ -381,7 +646,7 @@ inline void swap_next_best_move(Flip_value move_list[], const int strt, const in
 /*
 inline bool move_list_tt_check(Search *search, std::vector<Flip_value> &move_list, uint_fast8_t moves[], int depth, int alpha, int beta, int tt_bonus, int *best_move, int *best_score) {
     bool disable_move;
-    *best_score = -SCORE_INF;
+    *best_score = -SEARCH_SCORE_INF;
     for (Flip_value &flip_value: move_list) {
 #if USE_MID_ETC
         if (flip_value.flip.flip) {
@@ -434,13 +699,29 @@ inline bool move_list_tt_check(Search *search, std::vector<Flip_value> &move_lis
     @param beta                 beta value
     @param searching            flag for terminating this search
 */
-inline bool move_list_evaluate(Search *search, std::vector<Flip_value> &move_list, uint_fast8_t moves[], int depth, int alpha, int beta, bool *searching) {
+inline bool move_list_evaluate(Search *search, std::vector<Flip_value> &move_list, uint_fast8_t moves[], int depth, int alpha, int beta, bool is_end_search, bool *searching
+#ifdef EGAROUCID_MO_NNUE_PV_ONLY
+    , bool mo_pv_node = true
+#endif
+) {
+#ifdef EGAROUCID_MO_METADATA
+    Mo_ordering_scope mo_scope(true, is_end_search, depth, moves
+#ifdef EGAROUCID_MO_NNUE_PV_ONLY
+        , mo_pv_node
+#elif defined(EGAROUCID_MO_NNUE_PV_ALL)
+        , false  // This overload orders moves for clog search and human-like play.
+#endif
+    );
+#endif
     if (move_list.size() == 1) {
         return false;
     }
-    int eval_alpha = -std::min(SCORE_MAX, beta + MOVE_ORDERING_VALUE_OFFSET_BETA);
-    int eval_beta = -std::max(-SCORE_MAX, alpha - MOVE_ORDERING_VALUE_OFFSET_ALPHA);
-    int eval_depth = depth >> 3;
+    int eval_alpha = -std::min(SEARCH_SCORE_MAX, beta + MOVE_ORDERING_VALUE_OFFSET_BETA);
+    int eval_beta = -std::max(-SEARCH_SCORE_MAX, alpha - MOVE_ORDERING_VALUE_OFFSET_ALPHA);
+    int eval_depth = is_end_search ? (depth >> 4) : (depth >> 3);
+    if (use_root_move_ordering_extension(search, static_cast<int>(move_list.size()), is_end_search)) {
+        eval_depth = std::max(eval_depth, depth >> 2);
+    }
     if (depth >= 25 && search->mpc_level < MPC_100_LEVEL) {
         eval_depth = ((depth / 3) & 0b11111110) + (depth & 1); // depth / 3 + parity
     }
@@ -453,12 +734,15 @@ inline bool move_list_evaluate(Search *search, std::vector<Flip_value> &move_lis
             } else if (flip_value.flip.pos == moves[1]) {
                 flip_value.value = W_2ND_MOVE;
             } else {
-                move_evaluate(search, &flip_value, eval_alpha, eval_beta, eval_depth, searching);
+                move_evaluate(search, &flip_value, eval_alpha, eval_beta, eval_depth, !is_end_search, searching);
             }
 #if USE_MID_ETC
         }
 #endif
     }
+#ifdef EGAROUCID_MO_METADATA
+    mo_apply_close(search, move_list.data(), static_cast<int>(move_list.size()), moves, depth, is_end_search, true);
+#endif
     return false;
 }
 
@@ -473,13 +757,27 @@ inline bool move_list_evaluate(Search *search, std::vector<Flip_value> &move_lis
     @param beta                 beta value
     @param searching            flag for terminating this search
 */
-inline bool move_list_evaluate(Search *search, Flip_value move_list[], int canput, uint_fast8_t moves[], int depth, int alpha, int beta, bool *searching) {
+inline bool move_list_evaluate(Search *search, Flip_value move_list[], int canput, uint_fast8_t moves[], int depth, int alpha, int beta, bool is_end_search, bool *searching
+#ifdef EGAROUCID_MO_TRACK_PV_NODE
+    , bool mo_pv_node = true
+#endif
+) {
+#ifdef EGAROUCID_MO_METADATA
+    Mo_ordering_scope mo_scope(true, is_end_search, depth, moves
+#ifdef EGAROUCID_MO_TRACK_PV_NODE
+        , mo_pv_node
+#endif
+    );
+#endif
     if (canput == 1) {
         return false;
     }
-    int eval_alpha = -std::min(SCORE_MAX, beta + MOVE_ORDERING_VALUE_OFFSET_BETA);
-    int eval_beta = -std::max(-SCORE_MAX, alpha - MOVE_ORDERING_VALUE_OFFSET_ALPHA);
-    int eval_depth = depth >> 3;
+    int eval_alpha = -std::min(SEARCH_SCORE_MAX, beta + MOVE_ORDERING_VALUE_OFFSET_BETA);
+    int eval_beta = -std::max(-SEARCH_SCORE_MAX, alpha - MOVE_ORDERING_VALUE_OFFSET_ALPHA);
+    int eval_depth = is_end_search ? (depth >> 4) : (depth >> 3);
+    if (use_root_move_ordering_extension(search, canput, is_end_search)) {
+        eval_depth = std::max(eval_depth, depth >> 2);
+    }
     if (depth >= 25 && search->mpc_level < MPC_100_LEVEL) {
         eval_depth = ((depth / 3) & 0b11111110) + (depth & 1); // depth / 3 + parity
     }
@@ -492,12 +790,15 @@ inline bool move_list_evaluate(Search *search, Flip_value move_list[], int canpu
             } else if (move_list[i].flip.pos == moves[1]) {
                 move_list[i].value = W_2ND_MOVE;
             } else {
-                move_evaluate(search, &move_list[i], eval_alpha, eval_beta, eval_depth, searching);
+                move_evaluate(search, &move_list[i], eval_alpha, eval_beta, eval_depth, !is_end_search, searching);
             }
 #if USE_MID_ETC
         }
 #endif
     }
+#ifdef EGAROUCID_MO_METADATA
+    mo_apply_close(search, move_list, canput, moves, depth, is_end_search, true);
+#endif
     return false;
 }
 
@@ -511,13 +812,60 @@ inline bool move_list_evaluate(Search *search, Flip_value move_list[], int canpu
     @param alpha                alpha value (beta = alpha + 1)
     @param searching            flag for terminating this search
 */
-inline bool move_list_evaluate_nws(Search *search, std::vector<Flip_value> &move_list, uint_fast8_t moves[], int depth, int alpha, bool *searching) {
+inline bool move_list_evaluate_nws(Search *search, std::vector<Flip_value> &move_list, uint_fast8_t moves[], int depth, int alpha, bool is_end_search, bool *searching) {
+#ifdef EGAROUCID_MO_METADATA
+    Mo_ordering_scope mo_scope(false, is_end_search, depth, moves);
+#endif
     if (move_list.size() <= 1) {
         return false;
     }
-    const int eval_alpha = -std::min(SCORE_MAX, alpha + MOVE_ORDERING_NWS_VALUE_OFFSET_BETA);
-    const int eval_beta = -std::max(-SCORE_MAX, alpha - MOVE_ORDERING_NWS_VALUE_OFFSET_ALPHA);
-    int eval_depth = depth >> 4;
+    const int eval_alpha = -std::min(SEARCH_SCORE_MAX, alpha + MOVE_ORDERING_NWS_VALUE_OFFSET_BETA);
+    const int eval_beta = -std::max(-SEARCH_SCORE_MAX, alpha - MOVE_ORDERING_NWS_VALUE_OFFSET_ALPHA);
+    int eval_depth = is_end_search ? (depth >> 4) : (depth >> 3);
+    if (use_root_move_ordering_extension(search, static_cast<int>(move_list.size()), is_end_search)) {
+        eval_depth = std::max(eval_depth, depth >> 2);
+    }
+#if USE_SIMD
+    int n_sibling_eval_candidates = 0;
+    if (move_list.size() >= N_NWS_SIBLING_EVAL_MIN_MOVES) {
+        for (const Flip_value &flip_value : move_list) {
+            n_sibling_eval_candidates += is_nws_sibling_eval_candidate(flip_value, moves);
+            if (n_sibling_eval_candidates == N_NWS_SIBLING_EVAL_MIN_MOVES) {
+                break;
+            }
+        }
+    }
+    if (n_sibling_eval_candidates >= N_NWS_SIBLING_EVAL_MIN_MOVES) {
+        Eval_features sibling_base;
+        eval_prepare_move_sibling_base(&search->eval, &search->board, &sibling_base);
+        for (Flip_value &flip_value : move_list) {
+            if (flip_value.flip.flip) {
+                if (flip_value.flip.pos == moves[0]) {
+                    flip_value.value = W_1ST_MOVE;
+                } else if (flip_value.flip.pos == moves[1]) {
+                    flip_value.value = W_2ND_MOVE;
+                } else {
+                    move_evaluate_nws_from_sibling_base(
+                        search,
+                        &flip_value,
+                        eval_alpha,
+                        eval_beta,
+                        eval_depth,
+                        !is_end_search,
+                        !is_end_search,
+                        searching,
+                        &sibling_base,
+                        depth
+                    );
+                }
+            }
+        }
+#ifdef EGAROUCID_MO_METADATA
+        mo_apply_close(search, move_list.data(), static_cast<int>(move_list.size()), moves, depth, is_end_search, false);
+#endif
+        return false;
+    }
+#endif
     for (Flip_value &flip_value: move_list) {
         if (flip_value.flip.flip) {
             if (flip_value.flip.pos == moves[0]) {
@@ -525,10 +873,13 @@ inline bool move_list_evaluate_nws(Search *search, std::vector<Flip_value> &move
             } else if (flip_value.flip.pos == moves[1]) {
                 flip_value.value = W_2ND_MOVE;
             } else{
-                move_evaluate_nws(search, &flip_value, eval_alpha, eval_beta, eval_depth, searching);
+                move_evaluate_nws(search, &flip_value, eval_alpha, eval_beta, eval_depth, !is_end_search, !is_end_search, searching, depth);
             }
         }
     }
+#ifdef EGAROUCID_MO_METADATA
+    mo_apply_close(search, move_list.data(), static_cast<int>(move_list.size()), moves, depth, is_end_search, false);
+#endif
     return false;
 }
 
@@ -542,13 +893,60 @@ inline bool move_list_evaluate_nws(Search *search, std::vector<Flip_value> &move
     @param alpha                alpha value (beta = alpha + 1)
     @param searching            flag for terminating this search
 */
-inline bool move_list_evaluate_nws(Search *search, Flip_value move_list[], int canput, uint_fast8_t moves[], int depth, int alpha, bool *searching) {
+inline bool move_list_evaluate_nws(Search *search, Flip_value move_list[], int canput, uint_fast8_t moves[], int depth, int alpha, bool is_end_search, bool *searching) {
+#ifdef EGAROUCID_MO_METADATA
+    Mo_ordering_scope mo_scope(false, is_end_search, depth, moves);
+#endif
     if (canput <= 1) {
         return false;
     }
-    const int eval_alpha = -std::min(SCORE_MAX, alpha + MOVE_ORDERING_NWS_VALUE_OFFSET_BETA);
-    const int eval_beta = -std::max(-SCORE_MAX, alpha - MOVE_ORDERING_NWS_VALUE_OFFSET_ALPHA);
-    int eval_depth = depth >> 4;
+    const int eval_alpha = -std::min(SEARCH_SCORE_MAX, alpha + MOVE_ORDERING_NWS_VALUE_OFFSET_BETA);
+    const int eval_beta = -std::max(-SEARCH_SCORE_MAX, alpha - MOVE_ORDERING_NWS_VALUE_OFFSET_ALPHA);
+    int eval_depth = is_end_search ? (depth >> 4) : (depth >> 3);
+    if (use_root_move_ordering_extension(search, canput, is_end_search)) {
+        eval_depth = std::max(eval_depth, depth >> 2);
+    }
+#if USE_SIMD
+    int n_sibling_eval_candidates = 0;
+    if (canput >= N_NWS_SIBLING_EVAL_MIN_MOVES) {
+        for (int i = 0; i < canput; ++i) {
+            n_sibling_eval_candidates += is_nws_sibling_eval_candidate(move_list[i], moves);
+            if (n_sibling_eval_candidates == N_NWS_SIBLING_EVAL_MIN_MOVES) {
+                break;
+            }
+        }
+    }
+    if (n_sibling_eval_candidates >= N_NWS_SIBLING_EVAL_MIN_MOVES) {
+        Eval_features sibling_base;
+        eval_prepare_move_sibling_base(&search->eval, &search->board, &sibling_base);
+        for (int i = 0; i < canput; ++i) {
+            if (move_list[i].flip.flip) {
+                if (move_list[i].flip.pos == moves[0]) {
+                    move_list[i].value = W_1ST_MOVE;
+                } else if (move_list[i].flip.pos == moves[1]) {
+                    move_list[i].value = W_2ND_MOVE;
+                } else {
+                    move_evaluate_nws_from_sibling_base(
+                        search,
+                        &move_list[i],
+                        eval_alpha,
+                        eval_beta,
+                        eval_depth,
+                        !is_end_search,
+                        !is_end_search,
+                        searching,
+                        &sibling_base,
+                        depth
+                    );
+                }
+            }
+        }
+#ifdef EGAROUCID_MO_METADATA
+        mo_apply_close(search, move_list, canput, moves, depth, is_end_search, false);
+#endif
+        return false;
+    }
+#endif
     for (int i = 0; i < canput; ++i) {
         if (move_list[i].flip.flip) {
             if (move_list[i].flip.pos == moves[0]) {
@@ -556,33 +954,116 @@ inline bool move_list_evaluate_nws(Search *search, Flip_value move_list[], int c
             } else if (move_list[i].flip.pos == moves[1]) {
                 move_list[i].value = W_2ND_MOVE;
             } else{
-                move_evaluate_nws(search, &move_list[i], eval_alpha, eval_beta, eval_depth, searching);
+                move_evaluate_nws(search, &move_list[i], eval_alpha, eval_beta, eval_depth, !is_end_search, !is_end_search, searching, depth);
+            }
+        }
+    }
+#ifdef EGAROUCID_MO_METADATA
+    mo_apply_close(search, move_list, canput, moves, depth, is_end_search, false);
+#endif
+    return false;
+}
+
+/*
+    @brief Evaluate all legal moves for endgame NWS
+
+    @param search               search information
+    @param move_list            list of moves
+    @param moves                list of moves in transposition table
+*/
+inline bool move_list_evaluate_end_nws(Search *search, std::vector<Flip_value> &move_list, uint_fast8_t moves[], bool *searching) {
+    if (move_list.size() <= 1) {
+        return false;
+    }
+#if USE_SIMD
+    int n_sibling_eval_candidates = 0;
+    for (const Flip_value &flip_value : move_list) {
+        n_sibling_eval_candidates += is_end_nws_sibling_eval_candidate(flip_value, moves);
+        if (n_sibling_eval_candidates == N_END_NWS_SIBLING_EVAL_MIN_MOVES) {
+            break;
+        }
+    }
+    if (n_sibling_eval_candidates >= N_END_NWS_SIBLING_EVAL_MIN_MOVES) {
+        __m256i sibling_base;
+        eval_prepare_move_endsearch_sibling_base(&search->eval, &search->board, &sibling_base);
+        for (Flip_value &flip_value : move_list) {
+            if (flip_value.flip.flip) {
+                if (flip_value.flip.pos == moves[0]) {
+                    flip_value.value = W_1ST_MOVE;
+                } else if (flip_value.flip.pos == moves[1]) {
+                    flip_value.value = W_2ND_MOVE;
+                } else {
+                    move_evaluate_end_nws_from_sibling_base(search, &flip_value, &sibling_base);
+                }
+            }
+        }
+        return false;
+    }
+#endif
+    for (Flip_value &flip_value: move_list) {
+        if (flip_value.flip.flip) {
+            if (flip_value.flip.pos == moves[0]) {
+                flip_value.value = W_1ST_MOVE;
+            } else if (flip_value.flip.pos == moves[1]) {
+                flip_value.value = W_2ND_MOVE;
+            } else {
+                move_evaluate_end_nws(search, &flip_value);
             }
         }
     }
     return false;
 }
 
-// /*
-//     @brief Evaluate all legal moves for endgame NWS
+/*
+    @brief Evaluate all legal moves for endgame NWS
 
-//     @param search               search information
-//     @param move_list            list of moves
-// */
-// inline void move_list_evaluate_end_nws(Search *search, std::vector<Flip_value> &move_list, uint_fast8_t moves[], bool *searching) {
-//     if (move_list.size() <= 1) {
-//         return;
-//     }
-//     for (Flip_value &flip_value: move_list) {
-//         if (flip_value.flip.pos == moves[0]) {
-//             flip_value.value = W_1ST_MOVE;
-//         } else if (flip_value.flip.pos == moves[1]) {
-//             flip_value.value = W_2ND_MOVE;
-//         } else{
-//             move_evaluate_end_nws(search, &flip_value);
-//         }
-//     }
-// }
+    @param search               search information
+    @param move_list            list of moves
+    @param canput               number of legal moves
+    @param moves                list of moves in transposition table
+*/
+inline bool move_list_evaluate_end_nws(Search *search, Flip_value move_list[], int canput, uint_fast8_t moves[], bool *searching) {
+    if (canput <= 1) {
+        return false;
+    }
+#if USE_SIMD
+    int n_sibling_eval_candidates = 0;
+    for (int i = 0; i < canput; ++i) {
+        n_sibling_eval_candidates += is_end_nws_sibling_eval_candidate(move_list[i], moves);
+        if (n_sibling_eval_candidates == N_END_NWS_SIBLING_EVAL_MIN_MOVES) {
+            break;
+        }
+    }
+    if (n_sibling_eval_candidates >= N_END_NWS_SIBLING_EVAL_MIN_MOVES) {
+        __m256i sibling_base;
+        eval_prepare_move_endsearch_sibling_base(&search->eval, &search->board, &sibling_base);
+        for (int i = 0; i < canput; ++i) {
+            if (move_list[i].flip.flip) {
+                if (move_list[i].flip.pos == moves[0]) {
+                    move_list[i].value = W_1ST_MOVE;
+                } else if (move_list[i].flip.pos == moves[1]) {
+                    move_list[i].value = W_2ND_MOVE;
+                } else {
+                    move_evaluate_end_nws_from_sibling_base(search, &move_list[i], &sibling_base);
+                }
+            }
+        }
+        return false;
+    }
+#endif
+    for (int i = 0; i < canput; ++i) {
+        if (move_list[i].flip.flip) {
+            if (move_list[i].flip.pos == moves[0]) {
+                move_list[i].value = W_1ST_MOVE;
+            } else if (move_list[i].flip.pos == moves[1]) {
+                move_list[i].value = W_2ND_MOVE;
+            } else {
+                move_evaluate_end_nws(search, &move_list[i]);
+            }
+        }
+    }
+    return false;
+}
 
 // /*
 //     @brief Evaluate all legal moves for endgame NWS (simple)

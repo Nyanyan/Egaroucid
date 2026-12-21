@@ -6,6 +6,10 @@ option(BUILD_ENGINE_LIB "Build Egaroucid engine library" OFF)
 option(BUILD_CONSOLE "Build Egaroucid console executable" ON)
 option(BUILD_GUI "Build Egaroucid GUI executable (requires Siv3D)" OFF)
 option(BUILD_SHARED_LIBS "Build shared not static engine library" OFF)
+option(IS_GGS_3MIN "Build the 3-minute GGS tournament profile" OFF)
+if(IS_GGS_3MIN AND (BUILD_GUI OR NOT BUILD_CONSOLE))
+    message(FATAL_ERROR "IS_GGS_3MIN requires the Console build and excludes the GUI")
+endif()
 option(CROSS_COMPILE "Do not use host compiler optimizations" OFF)
 option(INCLUDE_FLIPSIGHT "Enable the FlipSight bot API client in the console" OFF)
 option(BUILD_FLIPSIGHT_TESTS "Build offline FlipSight protocol, lifecycle, and engine checks" OFF)
@@ -41,6 +45,13 @@ endif()
 option(HAS_AMD_PROCESSOR "turn on AMD Optimization" OFF)
 if(HAS_AMD_PROCESSOR)
     add_compile_definitions(HAS_AMD_PROCESSOR)
+    if(NOT HAS_NO_AVX2 AND NOT HAS_ARM_PROCESSOR AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        include(CheckCXXCompilerFlag)
+        check_cxx_compiler_flag("-mno-gather" EGAROUCID_SUPPORTS_MNO_GATHER)
+        if(EGAROUCID_SUPPORTS_MNO_GATHER)
+            add_compile_options(-mno-gather)
+        endif()
+    endif()
 endif()
 
 # 32bit option
@@ -119,6 +130,12 @@ endif()
 
 if(BUILD_CONSOLE)
     add_executable(Egaroucid_for_Console.out ./src/Egaroucid_for_Console.cpp)
+    if(IS_GGS_3MIN)
+        target_compile_definitions(Egaroucid_for_Console.out PRIVATE INCLUDE_GGS IS_GGS_TOURNAMENT IS_GGS_3MIN)
+        if(WIN32)
+            target_link_libraries(Egaroucid_for_Console.out PRIVATE ws2_32)
+        endif()
+    endif()
     # Keep the executable beside resources/, including with multi-config generators.
     set_target_properties(Egaroucid_for_Console.out PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "${EXECUTABLE_OUTPUT_PATH}"
@@ -157,7 +174,7 @@ if(BUILD_ENGINE_LIB)
         set_target_properties(egaroucid PROPERTIES
                 VERSION ${PROJECT_VERSION}
                 SOVERSION ${PROJECT_VERSION_MAJOR}
-        )        
+        )
     endif()
 
     add_executable(egaroucid_cpp_example EXCLUDE_FROM_ALL ./examples/cpp/simple.cpp)
@@ -172,7 +189,7 @@ endif()
 
 if(BUILD_FLIPSIGHT_TESTS)
     enable_testing()
-    set(flipsight_tests protocol client engine playthrough session)
+    set(flipsight_tests protocol client engine playthrough session resilience)
     if(WIN32)
         list(APPEND flipsight_tests http)
     endif()

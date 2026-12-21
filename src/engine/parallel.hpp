@@ -24,6 +24,9 @@
 struct Parallel_task {
     int value;
     uint64_t n_nodes;
+#if EGAROUCID_YBWC_ALL_SPLIT_STATS
+    uint64_t nested_wasted_nodes; // assigned by producer; keep trivial construction
+#endif
     uint_fast8_t cell;
     int move_idx;
 };

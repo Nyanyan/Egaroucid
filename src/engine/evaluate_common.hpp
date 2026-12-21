@@ -9,7 +9,11 @@
 */
 
 #pragma once
+#include <cstring>
 #include "board.hpp"
+#ifdef EGAROUCID_NNUE
+#include "nnue/nnue_eval.hpp"
+#endif
 
 /*
     @brief evaluation pattern definition
@@ -181,7 +185,21 @@ struct Coord_to_feature {
     Coord_feature features[MAX_CELL_PATTERNS];
 };
 
-#if USE_SIMD
+#if defined(USE_NNUE_EVALUATION)
+#ifndef EVAL_NNUE_MAX_FT_DIM
+#define EVAL_NNUE_MAX_FT_DIM 128
+#endif
+#ifndef EVAL_NNUE_MAX_PATTERN_FEATURES
+#define EVAL_NNUE_MAX_PATTERN_FEATURES 65
+#endif
+
+struct alignas(32) Eval_search {
+    int16_t accumulator[HW2 - 4][2][EVAL_NNUE_MAX_FT_DIM];
+    uint16_t pattern_features[HW2 - 4][2][EVAL_NNUE_MAX_PATTERN_FEATURES];
+    uint8_t nnue_phase[HW2 - 4];
+    uint_fast8_t feature_idx;
+};
+#elif USE_SIMD
 union Eval_features {
     __m256i f256[N_EVAL_VECTORS];
     __m128i f128[N_EVAL_VECTORS * 2];
@@ -189,6 +207,19 @@ union Eval_features {
 
 struct Eval_search {
     Eval_features features[HW2 - 4];
+#ifdef EGAROUCID_NNUE_OWN_LANES  // with the NNUE patterns the features are the lanes
+    // NNUE instance indices in fixed colors and occupancy, kept with the same feature_idx. They are
+    // computed only when a network evaluation needs them; each move just records itself.
+    // stored as nnue::Lanes, the type they are read and written as (an Eval_features accessed through a
+    // Lanes pointer broke strict aliasing: PGO builds searched different trees)
+    nnue::Lanes nnue_lanes[HW2 - 4];
+    nnue::Lanes nnue_occ[HW2 - 4];
+    uint64_t nnue_flip[HW2 - 4];        // move into slot t: flipped discs, square, mover is not the root side
+    uint8_t nnue_pos[HW2 - 4];
+    uint8_t nnue_mover_other[HW2 - 4];
+    uint8_t nnue_valid[HW2 - 4];        // lanes of slot t are computed
+    uint8_t nnue_pass_parity;           // passes since the features were built, mod 2
+#endif
     uint_fast8_t feature_idx;
 };
 #else
@@ -198,6 +229,82 @@ struct Eval_search {
     uint_fast8_t feature_idx;
 };
 #endif
+
+/*
+    @brief copy the evaluation state of a search that starts a parallel split
+
+    Only the slots 0 .. feature_idx are live: a move writes slot feature_idx + 1 before anything reads it,
+    and the NNUE lanes of a slot are rebuilt from the last computed slot at or below it. The slots above
+    are not copied (most of a 24 KB Search with the NNUE lanes at a typical split ply).
+
+    @param dst                  destination
+    @param src                  source
+*/
+inline void copy_eval_search_live(Eval_search *dst, const Eval_search &src) {
+    const size_t n = (size_t)src.feature_idx + 1;
+#if defined(USE_NNUE_EVALUATION)
+    std::memcpy(dst->accumulator, src.accumulator, n * sizeof(src.accumulator[0]));
+    std::memcpy(dst->pattern_features, src.pattern_features, n * sizeof(src.pattern_features[0]));
+    std::memcpy(dst->nnue_phase, src.nnue_phase, n * sizeof(src.nnue_phase[0]));
+#elif USE_SIMD
+    std::memcpy(dst->features, src.features, n * sizeof(src.features[0]));
+#ifdef EGAROUCID_NNUE_OWN_LANES
+    std::memcpy(dst->nnue_lanes, src.nnue_lanes, n * sizeof(src.nnue_lanes[0]));
+    std::memcpy(dst->nnue_occ, src.nnue_occ, n * sizeof(src.nnue_occ[0]));
+    std::memcpy(dst->nnue_flip, src.nnue_flip, n * sizeof(src.nnue_flip[0]));
+    std::memcpy(dst->nnue_pos, src.nnue_pos, n * sizeof(src.nnue_pos[0]));
+    std::memcpy(dst->nnue_mover_other, src.nnue_mover_other, n * sizeof(src.nnue_mover_other[0]));
+    std::memcpy(dst->nnue_valid, src.nnue_valid, n * sizeof(src.nnue_valid[0]));
+    dst->nnue_pass_parity = src.nnue_pass_parity;
+#endif
+#else
+    std::memcpy(dst->features, src.features, n * sizeof(src.features[0]));
+    std::memcpy(dst->reversed, src.reversed, n * sizeof(src.reversed[0]));
+#endif
+    dst->feature_idx = src.feature_idx;
+#if defined(EGAROUCID_VALIDATE_SPLIT_COPY)
+    // poison the slots that were not copied: a search that read them would go wrong or crash
+#if defined(USE_NNUE_EVALUATION)
+    std::memset(&dst->accumulator[n], 0xCD, (HW2 - 4 - n) * sizeof(dst->accumulator[0]));
+    std::memset(&dst->pattern_features[n], 0xCD, (HW2 - 4 - n) * sizeof(dst->pattern_features[0]));
+#elif USE_SIMD
+    std::memset(&dst->features[n], 0xCD, (HW2 - 4 - n) * sizeof(dst->features[0]));
+#ifdef EGAROUCID_NNUE_OWN_LANES
+    std::memset(&dst->nnue_lanes[n], 0xCD, (HW2 - 4 - n) * sizeof(dst->nnue_lanes[0]));
+    std::memset(&dst->nnue_occ[n], 0xCD, (HW2 - 4 - n) * sizeof(dst->nnue_occ[0]));
+    std::memset(&dst->nnue_flip[n], 0xCD, (HW2 - 4 - n) * sizeof(dst->nnue_flip[0]));
+    std::memset(&dst->nnue_valid[n], 1, (HW2 - 4 - n) * sizeof(dst->nnue_valid[0]));  // claims stale lanes are computed
+#endif
+#else
+    std::memset(&dst->features[n], 0xCD, (HW2 - 4 - n) * sizeof(dst->features[0]));
+#endif
+#endif
+}
+
+// A detached helper cannot undo below its starting slot. Keep the current
+// pattern features and the last materialized NNUE lanes plus pending moves.
+// Do not materialize lanes in src: it is an immutable seed shared by helpers.
+inline void copy_eval_search_compact(Eval_search *dst, const Eval_search &src) {
+#if USE_SIMD && defined(EGAROUCID_NNUE_OWN_LANES) && !defined(USE_NNUE_EVALUATION)
+    const size_t i = src.feature_idx;
+    dst->features[i] = src.features[i];
+    size_t anchor = i;
+    while (anchor && !src.nnue_valid[anchor]) --anchor;
+    dst->nnue_lanes[anchor] = src.nnue_lanes[anchor];
+    dst->nnue_occ[anchor] = src.nnue_occ[anchor];
+    std::memset(dst->nnue_valid, 0, i + 1);
+    dst->nnue_valid[anchor] = 1;
+    for (size_t j = anchor + 1; j <= i; ++j) {
+        dst->nnue_flip[j] = src.nnue_flip[j];
+        dst->nnue_pos[j] = src.nnue_pos[j];
+        dst->nnue_mover_other[j] = src.nnue_mover_other[j];
+    }
+    dst->nnue_pass_parity = src.nnue_pass_parity;
+    dst->feature_idx = src.feature_idx;
+#else
+    copy_eval_search_live(dst, src);
+#endif
+}
 
 /*
     @brief constants of 3 ^ N

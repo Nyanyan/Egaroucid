@@ -101,6 +101,27 @@ inline bool is_1empty(uint32_t place, uint64_t b) {
 }
 
 #if USE_SIMD
+struct Last3Order {
+    uint32_t p0, p1, p2;
+};
+
+template<int Played>
+inline Last3Order last4_child_order(int isolated, uint32_t a, uint32_t b, uint32_t c) {
+#if EGAROUCID_END_LAST4_ISOLATED_SKIP && USE_END_PO
+    // last3 tests c, then b, against the FOUR-empty board. The parent's
+    // isolated squares form a prefix of length 0, 1, 2 or 4 (never 3).
+    if (isolated == 4) {
+        return {c, b, a};
+    }
+    if (Played >= 2 && isolated == 2) {
+        return {b, a, c};
+    }
+#endif
+    return {a, b, c};
+}
+#endif
+
+#if USE_SIMD
 // vector otpimized version imported from Edax AVX, (C) 1998 - 2018 Richard Delorme, 2014 - 23 Toshihiko Okuhara
 
 #if defined(_MSC_VER) || defined(__clang__)

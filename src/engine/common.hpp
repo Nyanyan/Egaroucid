@@ -15,9 +15,12 @@
 #include <fstream>
 #include <time.h>
 #include <chrono>
+#include <atomic>
 #include <random>
 #include <string>
+#include <type_traits>
 #include "setting.hpp"
+#include "search_score.hpp"
 
 // board size definition
 constexpr int HW = 8;
@@ -26,6 +29,14 @@ constexpr int HW_P1 = 9;
 constexpr int HW2 = 64;
 constexpr int HW2_M1 = 63;
 constexpr int HW2_P1 = 65;
+
+// the four 16-bit groups of a bitboard (reading a uint64_t through a uint16_t pointer breaks strict aliasing:
+// the compiler may then move the read before a store to the bitboard)
+struct Bit_groups16 {
+    uint64_t x;
+    explicit Bit_groups16(uint64_t x) : x(x) {}
+    uint16_t operator[](int i) const { return static_cast<uint16_t>(x >> (i * 16)); }
+};
 
 // color definition
 constexpr int BLACK = 0;
@@ -193,8 +204,68 @@ constexpr uint64_t bit_d9down[HW2] = {
 
 
 
+#ifndef EGAROUCID_GGS3_ROOT_WINNER_RECHECK
+    #define EGAROUCID_GGS3_ROOT_WINNER_RECHECK 0
+#endif
+#ifndef EGAROUCID_GGS3_ROOT_WINNER_RECHECK_MSEC
+    #define EGAROUCID_GGS3_ROOT_WINNER_RECHECK_MSEC 750
+#endif
+#ifndef EGAROUCID_GGS3_MID_88_FIRST
+    #define EGAROUCID_GGS3_MID_88_FIRST 0
+#endif
+#ifndef EGAROUCID_GGS3_SCREEN_NODE_BUDGET
+    #define EGAROUCID_GGS3_SCREEN_NODE_BUDGET 0
+#endif
+
+#define EGAROUCID_GGS3_ROOT_WINNER_RECHECK_ENABLED \
+    (IS_GGS_TOURNAMENT && IS_GGS_3MIN && EGAROUCID_GGS3_ROOT_WINNER_RECHECK)
+#define EGAROUCID_GGS3_MID_88_FIRST_ENABLED \
+    (IS_GGS_TOURNAMENT && IS_GGS_3MIN && EGAROUCID_GGS3_MID_88_FIRST)
+#define EGAROUCID_GGS3_SCREEN_NODE_BUDGET_ENABLED \
+    (IS_GGS_TOURNAMENT && IS_GGS_3MIN && EGAROUCID_GGS3_SCREEN_NODE_BUDGET)
+
+#if IS_GGS_TOURNAMENT && IS_GGS_3MIN && \
+    (EGAROUCID_GGS3_ROOT_WINNER_RECHECK_ENABLED || \
+     (defined(EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP) && EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP == 1) || \
+     (defined(EGAROUCID_GGS3_E45_STEP98) && EGAROUCID_GGS3_E45_STEP98 == 1))
+    #define EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED 1
+#else
+    #define EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED 0
+#endif
+
+// Search cancellation is shared by the controlling thread and worker threads.
+// Keep the very hot polling path relaxed: cancellation only needs eventual
+// visibility and does not publish any accompanying search data.
+inline bool search_cancellation_load(const bool *flag) {
+    return std::atomic_ref<bool>(*const_cast<bool*>(flag)).load(std::memory_order_relaxed);
+}
+
+inline void search_cancellation_store(bool *flag, bool value) {
+    std::atomic_ref<bool>(*flag).store(value, std::memory_order_relaxed);
+}
+
+// A search can be cancelled either by its caller or by any enclosing YBWC
+// split.  Keep the chain as immutable stack nodes so passing it to a worker is
+// only a two-pointer copy and does not allocate.
+struct Search_cancellation_context {
+    bool *current;
+    const Search_cancellation_context *parent;
+};
+
+static_assert(std::is_trivially_copyable_v<Search_cancellation_context>);
+static_assert(sizeof(Search_cancellation_context) == 2 * sizeof(void *));
+
+inline bool is_searching(const Search_cancellation_context &context) noexcept {
+    for (const Search_cancellation_context *node = &context; node != nullptr; node = node->parent) {
+        if (!search_cancellation_load(node->current)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 // set false to stop all search immediately
-bool global_searching = true;
+std::atomic_bool global_searching = true;
 
 /*
     @brief timing function
@@ -399,6 +470,35 @@ std::string idx_to_coord(int idx) {
     int x = HW_M1 - idx % HW;
     const std::string x_coord = "abcdefgh";
     return x_coord[x] + std::to_string(y + 1);
+}
+
+/*
+    @brief Format a value with 2 decimal places
+
+    Logs use this instead of streaming std::fixed and std::setprecision into
+    std::cerr, which would change how every later log line prints numbers.
+
+    @param value                value to format
+    @return value with 2 decimal places as string
+*/
+std::string to_fixed2_str(double value) {
+    std::ostringstream ss;
+    ss << std::fixed << std::setprecision(2) << value;
+    return ss.str();
+}
+
+/*
+    @brief Format an MPC probability
+
+    std::to_string would print 99.9 as "99.900000".
+
+    @param probability          MPC probability [%]
+    @return probability as string such as "74", "99.9" or "100"
+*/
+std::string probability_to_str(double probability) {
+    std::ostringstream ss;
+    ss << probability;
+    return ss.str();
 }
 
 /*

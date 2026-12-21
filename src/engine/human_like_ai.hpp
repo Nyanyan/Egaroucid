@@ -64,12 +64,12 @@ int nega_alpha_human_like(Search *search, int alpha, int beta, int depth, bool s
     std::vector<Flip_value> move_list(canput);
     int idx = 0;
     for (uint_fast8_t cell = first_bit(&legal); legal; cell = next_bit(&legal)) {
-        calc_flip(&move_list[idx].flip, &search->board, cell);
+        calc_flip_value(&move_list[idx], &search->board, cell);
         noise_flip(&move_list[idx].flip, depth);
         ++idx;
     }
     uint_fast8_t moves[N_TRANSPOSITION_MOVES] = {MOVE_UNDEFINED, MOVE_UNDEFINED};
-    move_list_evaluate(search, move_list, moves, depth, alpha, beta, searching);
+    move_list_evaluate(search, move_list, moves, depth, search_score_from_disc(alpha), search_score_from_disc(beta), false, searching);  // ordering takes search values (#581)
     if (beta <= alpha) {
         return alpha;
     }
@@ -109,12 +109,12 @@ Search_result nega_alpha_human_like_root(Search *search, int alpha, int beta, in
     std::vector<Flip_value> move_list(canput);
     int idx = 0;
     for (uint_fast8_t cell = first_bit(&legal); legal; cell = next_bit(&legal)) {
-        calc_flip(&move_list[idx].flip, &search->board, cell);
+        calc_flip_value(&move_list[idx], &search->board, cell);
         //noise_flip(&move_list[idx].flip, depth);
         ++idx;
     }
     uint_fast8_t moves[N_TRANSPOSITION_MOVES] = {MOVE_UNDEFINED, MOVE_UNDEFINED};
-    move_list_evaluate(search, move_list, moves, depth, alpha, beta, searching);
+    move_list_evaluate(search, move_list, moves, depth, search_score_from_disc(alpha), search_score_from_disc(beta), false, searching);  // ordering takes search values (#581)
     int g;
     res.value = -SCORE_INF;
     res.policy = MOVE_NOMOVE;

@@ -238,7 +238,14 @@ inline void full_stability(uint64_t discs, uint64_t *h, uint64_t *v, uint64_t *d
     @param opponent             bitboard representing opponent
     @return found player's stable discs as a bitboard
 */
+#if EGAROUCID_END_ESC
+struct alignas(32) Esc_lines {
+    uint64_t h, v, d7, d9;
+};
+inline uint64_t calc_stability(uint64_t player, uint64_t opponent, const Esc_lines *lines = nullptr) {
+#else
 inline uint64_t calc_stability(uint64_t player, uint64_t opponent) {
+#endif
     uint64_t player_stability = 0, n_stability;
     const uint64_t player_mask = player & 0x007E7E7E7E7E7E00ULL;
     n_stability = stability_edge_arr[player & 0xFFU][opponent & 0xFFU][0];
@@ -246,7 +253,17 @@ inline uint64_t calc_stability(uint64_t player, uint64_t opponent) {
     n_stability |= stability_edge_arr[join_v_line(player, 0)][join_v_line(opponent, 0)][1];
     n_stability |= stability_edge_arr[join_v_line(player, 7)][join_v_line(opponent, 7)][1] << 7;
     uint64_t full_h, full_v, full_d7, full_d9;
-    full_stability(player | opponent, &full_h, &full_v, &full_d7, &full_d9);
+#if EGAROUCID_END_ESC
+    if (lines) {
+        full_h = lines->h;
+        full_v = lines->v;
+        full_d7 = lines->d7;
+        full_d9 = lines->d9;
+    } else
+#endif
+    {
+        full_stability(player | opponent, &full_h, &full_v, &full_d7, &full_d9);
+    }
     n_stability |= full_h & full_v & full_d7 & full_d9;
     n_stability &= player;
 #if USE_SIMD

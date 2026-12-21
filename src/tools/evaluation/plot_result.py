@@ -38,6 +38,17 @@ MAE_IDX = 16
 VAL_MSE_IDX = 18
 VAL_MAE_IDX = 20
 
+# 7.5 eval
+# PHASE_IDX = 1
+# N_TRAIN_DATA_IDX = 6
+# N_VAL_DATA_IDX = 8
+# SCORE_AVG_IDX = -1
+# N_LOOP_IDX = 10
+# MSE_IDX = 12
+# MAE_IDX = 14
+# VAL_MSE_IDX = 16
+# VAL_MAE_IDX = 18
+
 TEST_PHASE_IDX = 1
 TEST_MSE_IDX = 5
 TEST_MAE_IDX = 7
@@ -105,7 +116,8 @@ for i in range(len(tests_phase_arr)):
 plt.xlabel('phase')
 plt.ylabel('MAE')
 plt.xlim(-1, 60)
-plt.ylim(-0.5, 7)
+# plt.ylim(-0.5, 7)
+plt.ylim(-0.5, 9)
 plt.grid(True)
 plt.legend()
 #plt.show()
@@ -121,7 +133,8 @@ for i in range(len(tests_phase_arr)):
 plt.xlabel('phase')
 plt.ylabel('MSE')
 plt.xlim(-1, 60)
-plt.ylim(-5, 90)
+# plt.ylim(-5, 90)
+plt.ylim(-5, 120)
 plt.grid(True)
 plt.legend()
 #plt.show()

@@ -9,21 +9,15 @@ hour = '0'
 minute = str(sys.argv[2]) #'7'
 second = '0'
 alpha = str(sys.argv[3]) #'300.0'
-n_patience = '100'
-reduce_lr_patience = '10'
-reduce_lr_ratio = '0.7'
+n_patience = '100' # '300'
+reduce_lr_patience = '30' #'10' # '30'
+reduce_lr_ratio = '0.8'
+
+phase_int = int(phase)
 
 model_dir = './../../../model/nomodel/'
 
-def reduce_traindata_nums(nums):
-    res = []
-    for num in nums:
-        mn = board_n_moves[str(num)][0]
-        mx = board_n_moves[str(num)][1]
-        phase_int = int(phase)
-        if (mn <= phase_int <= mx and phase_int <= mn + 40) or (num in use_all_depth_data):
-            res.append(num)
-    return res
+
 
 
 '''
@@ -89,6 +83,32 @@ for elem in train_data_nums_all:
 #     train_data_nums = [37, 80] # use only book with phase <= 11
 
 #'''
+# def reduce_traindata_nums(nums):
+#     res = []
+#     for num in nums:
+#         mn = board_n_moves[str(num)][0]
+#         mx = board_n_moves[str(num)][1]
+#         phase_int = int(phase)
+#         if (mn <= phase_int <= mx and phase_int <= mn + 40) or (num in use_all_depth_data): # ランダム打ちから40手までのデータに制限
+#             res.append(num)
+#     return res
+
+def reduce_traindata_nums(nums):
+    res = []
+    for num in nums:
+        mn = board_n_moves[str(num)][0]
+        mx = board_n_moves[str(num)][1]
+        phase_int = int(phase)
+        # if (mn + 10 <= phase_int <= mx) or (num in use_all_depth_data) or (phase_int <= 12 + 10): # ランダム打ちからN手以上打ったデータのみ使う (phase 12+N以前は確保できるデータ数が少ないので全部使う)
+        #     res.append(num)
+        n_after_rand = 0
+        if phase_int >= 14:
+            n_after_rand = min(16, phase_int - 13)
+        # print('n_after_rand', n_after_rand)
+        if (mn + n_after_rand <= phase_int <= mx) or (num in use_all_depth_data): # ランダム打ちからN手以上打ったデータのみ使う
+            res.append(num)
+    return res
+
 # 7.5
 train_data_nums = [
     # 18, 19, 20, 21, 24, 25, 28, 29, 30, 31] # old data (without records27)
@@ -124,6 +144,8 @@ train_data_nums = [
     216, 217, 218, 219, 220, # random39-35
     # 222, # random0
     223, 224, 225, 226, 227, 228, 229, 230, 231, 232, 233, 234, # random12-23 level 15
+    311, # first11_all lv.23
+    313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, # GGS-formatted data
 ]
 if int(phase) >= 12:
     train_data_nums.extend([18, 19, 20, 21, 24, 25, 28, 29, 30, 31]) # old data (without records27)
@@ -142,8 +164,10 @@ train_root_dir = os.environ['EGAROUCID_DATA'] + '/train_data/bin_data/20241125_1
 # executable = 'eval_optimizer_cuda_12_2_0_20241125_1_7_5_20260315.exe'
 # executable = 'eval_optimizer_cuda_12_2_0_20241125_1_7_5_20260317.exe' # no clipping while learning
 # executable = 'eval_optimizer_cuda_12_2_0_20241125_1_7_5_20260318.exe' # no clipping while learning, use param max
-executable = 'eval_optimizer_cuda_12_2_0_20241125_1_7_5_20260320.exe' # no clipping while learning, use param max, no warmup
+# executable = 'eval_optimizer_cuda_12_2_0_20241125_1_7_5_20260320.exe' # no clipping while learning, use param max, no warmup
 # executable = 'eval_optimizer_cuda_12_2_0_20241125_1_7_5_20260321.exe' # with clipping while learning, use param max, no warmup
+# executable = 'eval_optimizer_cuda_12_2_0_0_20241125_1_7_5_20260508_N_APPEAR_MIN_VAL.exe'
+executable = 'eval_optimizer_cuda_12_2_0_20241125_1_7_5_20260513_all_off.exe'
 
 #'''
 

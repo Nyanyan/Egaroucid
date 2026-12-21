@@ -78,7 +78,11 @@ void print_version() {
 void print_commandline_options_list() {
     std::cout << "Commandline options:" << std::endl;
     for (int i = 0; i < N_COMMANDLINE_OPTIONS; ++i) {
-        if (commandline_option_data[i].id != ID_NONE) {
+        if (
+            commandline_option_data[i].id != ID_NONE &&
+            commandline_option_data[i].id != ID_CONTEST_BOOK_DIR &&
+            commandline_option_data[i].id != ID_NO_CONTEST_BOOK
+        ) {
             std::string s;
             for (int j = 0; j < (int)commandline_option_data[i].names.size(); ++j) {
                 if (j != 0)
@@ -112,6 +116,10 @@ void print_commands_list() {
             std::cout << std::endl;
         }
     }
+#ifdef INCLUDE_FLIPSIGHT
+    std::cout << COUT_TAB << std::left << std::setw(COMMAND_HELP_TAB_SIZE) << "fsdisconnect"
+        << "(FlipSight) Finish current matches, disconnect, and exit after any book work." << std::endl;
+#endif
     std::cout << std::endl;
 }
 
@@ -122,7 +130,8 @@ void print_help() {
 }
 
 void print_level_info() {
-    const std::string probability_char = "_-=+^#";
+    constexpr char probability_char[] = "_-=+^#*@";
+    static_assert(sizeof(probability_char) == N_SELECTIVITY_LEVEL + 1);
     std::cout << "Level definition:" << std::endl;
     std::cout << COUT_TAB;
     std::cout << "Endgame probability" << std::endl;
@@ -253,7 +262,7 @@ inline void print_search_result_body(Search_result result, const Options *option
         std::string level_str = get_search_level_str(result, options);
         std::string depth_str = "-";
         if (result.depth != SEARCH_BOOK) {
-            depth_str = std::to_string(result.depth) + "@" + std::to_string(result.probability) + "%";
+            depth_str = std::to_string(result.depth) + "@" + probability_to_str(result.probability) + "%";
         }
         std::cout << "|";
         std::cout << std::right << std::setw(SEARCH_RESULT_TAB_SIZE) << level_str;
@@ -306,7 +315,7 @@ inline void print_search_result_debug(Search_result result, const Options *optio
         std::string level_str = get_search_level_str(result, options);
         std::string depth_str = "-";
         if (result.depth != SEARCH_BOOK) {
-            depth_str = std::to_string(result.depth) + "@" + std::to_string(result.probability) + "%";
+            depth_str = std::to_string(result.depth) + "@" + probability_to_str(result.probability) + "%";
         }
         std::cerr << "level " << level_str << " depth " << depth_str << " " << idx_to_coord(result.policy) << " " << result.value;
     }
@@ -347,7 +356,7 @@ inline void print_analyze_body(Analyze_result result, int ply, int player, std::
     if (result.played_depth == SEARCH_BOOK)
         std::cout << std::right << std::setw(ANALYZE_TAB_SIZE) << "Book";
     else{
-        s = std::to_string(result.played_depth) + "@" + std::to_string(result.played_probability) + "%";
+        s = std::to_string(result.played_depth) + "@" + probability_to_str(result.played_probability) + "%";
         std::cout << std::right << std::setw(ANALYZE_TAB_SIZE) << s;
     }
     std::cout << "|";
@@ -363,7 +372,7 @@ inline void print_analyze_body(Analyze_result result, int ply, int player, std::
         if (result.alt_depth == SEARCH_BOOK)
             std::cout << std::right << std::setw(ANALYZE_TAB_SIZE) << "Book";
         else{
-            s = std::to_string(result.alt_depth) + "@" + std::to_string(result.alt_probability) + "%";
+            s = std::to_string(result.alt_depth) + "@" + probability_to_str(result.alt_probability) + "%";
             std::cout << std::right << std::setw(ANALYZE_TAB_SIZE) << s;
         }
         std::cout << "|";
@@ -518,6 +527,15 @@ void execute_special_commandline_tasks(std::vector<Commandline_option> commandli
         std::exit(0);
     } else if (find_commandline_option(commandline_options, ID_SOLVE_RANDOM)) {
         solve_random(get_commandline_option_arg(commandline_options, ID_SOLVE_RANDOM), options, state);
+        std::exit(0);
+    } else if (find_commandline_option(commandline_options, ID_CONTEST_RECORD)) {
+        contest_record_commandline(get_commandline_option_arg(commandline_options, ID_CONTEST_RECORD), options);
+        std::exit(0);
+    } else if (find_commandline_option(commandline_options, ID_CONTEST_RECORD_ADVERSARIAL)) {
+        contest_record_adversarial_commandline(
+            get_commandline_option_arg(commandline_options, ID_CONTEST_RECORD_ADVERSARIAL),
+            options
+        );
         std::exit(0);
     } else if (find_commandline_option(commandline_options, ID_SELF_PLAY_RANDOM_BOARD)) {
         self_play_random_board(get_commandline_option_arg(commandline_options, ID_SELF_PLAY_RANDOM_BOARD), options, state);

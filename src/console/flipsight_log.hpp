@@ -30,14 +30,16 @@ class SessionLog {
     std::thread worker;
     std::ostream& output;
     std::ostream& errors;
-    struct Evaluation { int value = 0, depth = 0, probability = 0; Millis revision = 0; bool final = false; };
+    struct Evaluation { int value = 0, depth = 0; double probability = 0; Millis revision = 0; bool final = false; };
     struct MatchSummary { int boards = 2; std::map<int, Evaluation> values; };
     std::map<Millis, MatchSummary> matches;
 
     static std::string signed_value(int value) { return (value >= 0 ? "+" : "") + std::to_string(value); }
-    std::string evaluation(Millis id, std::optional<int> final_total = {}) {
+    static std::string probability_text(double value) { std::ostringstream text; text << value; return text.str(); }
+    // "<match id>: leg0=... leg1=...; match_eval=..." (values: discs from the bot's side); with_id false drops the id.
+    std::string evaluation(Millis id, std::optional<int> final_total = {}, bool with_id = true) {
         auto& match = matches[id];
-        std::string text = "Evaluation match " + std::to_string(id) + ":";
+        std::string text = with_id ? std::to_string(id) + ":" : std::string();
         int total = 0;
         bool complete = true;
         for (int i = 0; i < match.boards; ++i) {
@@ -47,11 +49,11 @@ class SessionLog {
             const auto& value = found->second;
             total += value.value;
             text += signed_value(value.value) + "@r" + std::to_string(value.revision) + "[depth=" +
-                (value.final ? "final" : value.depth < 0 ? "book" : std::to_string(value.depth) + "@" + std::to_string(value.probability) + "%") +
+                (value.final ? "final" : value.depth < 0 ? "book" : std::to_string(value.depth) + "@" + probability_text(value.probability) + "%") +
                 "](" + (value.final ? "final" : "search") + ")";
         }
         return text + "; match_eval=" + (final_total ? signed_value(*final_total) : complete ? signed_value(total) : "?") +
-            (final_total ? "(final)" : "(latest)") + " [bot disc difference].";
+            (final_total ? "(final)" : "(latest)") + ".";
     }
     std::string console_message(const Record& record) {
         const auto& f = record.fields;
@@ -65,24 +67,62 @@ class SessionLog {
             ", level=" + std::to_string(f.value("level", -1)) + ", hash=" + std::to_string(f.value("hash_level", 0)) +
             ", ponder=" + (f.value("ponder", false) ? "on" : "off") + ". Connecting to FlipSight.";
         if (event == "connected") return "Connected: bot " + f.at("bot_id").dump() + ".";
+        auto opponent_suffix = [&]() -> std::string {
+            auto name = f.value("opponent_name", std::string());
+            auto eng = f.value("opponent_engine", std::string());
+            std::string oid = f.contains("opponent_bot_id") && !f.at("opponent_bot_id").is_null() ? f.at("opponent_bot_id").dump() : "";
+            if (!name.empty()) return oid.empty() ? (" vs " + name) : (" vs " + name + " (bot " + oid + ")");
+            if (!eng.empty()) return oid.empty() ? (" vs " + eng) : (" vs " + eng + " (bot " + oid + ")");
+            if (!oid.empty()) return " vs bot " + oid;
+            return "";
+        };
         if (event == "match_started") {
             matches[id] = {}; matches[id].boards = f.value("boards", 2);
-            return "Match started: match " + std::to_string(id) + ".";
+            return "Match started: match " + std::to_string(id) + opponent_suffix() + ".";
         }
         if (event == "search_finished" || event == "leg_finished") {
             auto& value = matches[id].values[f.value("leg", 0)];
             if (value.final && event != "leg_finished") return {};
-            value = {f.value("value", 0), f.value("depth", 0), f.value("probability", 0),
+            value = {f.value("value", 0), f.value("depth", 0), f.value("probability", 0.0),
                 f.value("revision", Millis(0)), event == "leg_finished"};
             return evaluation(id);
         }
-        if (event == "match_finished") return "Match finished: match " + std::to_string(id) + ". " +
-            evaluation(id, f.contains("final_value") ? std::optional<int>(f.at("final_value").get<int>()) : std::nullopt);
+        if (event == "match_finished") return "Match finished: match " + std::to_string(id) + opponent_suffix() + "." +
+            evaluation(id, f.contains("final_value") ? std::optional<int>(f.at("final_value").get<int>()) : std::nullopt, false);
         if (event == "move_acknowledged") return "Played " + identity() + " move " + std::to_string(f.value("move", -1)) +
             "; " + std::to_string(f.value("remaining_ms", Millis(0))) + " ms left.";
         if (event == "threads_grown") return "Allocated search threads: " + std::to_string(f.value("threads", 0)) + ".";
-        if (event == "stream_retry") return "Event stream interrupted; reconnecting in " + std::to_string(f.value("retry_ms", Millis(0))) + " ms to refresh state.";
+        if (event == "stream_retry") return "Event stream interrupted" +
+            (f.contains("reason") ? " (server closing: " + f.at("reason").get<std::string>() + ")" : std::string()) +
+            "; reconnecting in " + std::to_string(f.value("retry_ms", Millis(0))) + " ms to refresh state.";
+        if (event == "stream_replaced") return "Another connector opened an event stream with this bot's token, so the "
+            "server closed this one. Run each bot token in one place only. Reconnecting in " +
+            std::to_string(f.value("retry_ms", Millis(0)) / 1000) + " s (" + std::to_string(f.value("recent_closes", 0)) +
+            " such closes in the last " + std::to_string(f.value("window_minutes", 0)) + " minutes).";
+        if (event == "stream_closing") return "Server closed the event stream (" + f.value("reason", std::string()) +
+            "); reconnecting in " + std::to_string(f.value("retry_ms", Millis(0))) + " ms to refresh state.";
         if (event == "stream_connected") return "Event stream connected.";
+        if (event == "disconnect_requested") return "Disconnect requested. New challenges will no longer be accepted.";
+        if (event == "disconnect_waiting_for_match") return "Waiting for active FlipSight matches to finish.";
+        if (event == "disconnect_book_pending") return "Finishing pending FlipSight book work (" +
+            std::to_string(f.value("matches", 0)) + " match(es)).";
+        if (event == "disconnected") return "Disconnected from FlipSight.";
+        if (event == "book_generation_started") return "Generating FlipSight book for match " + std::to_string(id) +
+            " (" + std::to_string(f.value("threads", 1)) + " threads).";
+        if (event == "book_generation_finished") return "Updated FlipSight book for match " + std::to_string(id) +
+            " at " + f.at("path").get<std::string>() + ".";
+        if (event == "book_generation_question") return "Saved losing FlipSight book candidate for match " + std::to_string(id) +
+            " after testing " + std::to_string(f.at("candidates").get<int>()) + " candidate(s) in " +
+            std::to_string(f.at("elapsed_ms").get<Millis>()) + " ms. " + f.at("path").get<std::string>();
+        if (event == "book_generation_skipped") {
+            auto message = "Skipped FlipSight book generation for match " + std::to_string(id) +
+                " (" + f.at("reason").get<std::string>() + ").";
+            if (f.contains("elapsed_ms")) message += " " + std::to_string(f.at("elapsed_ms").get<Millis>()) +
+                " ms, " + std::to_string(f.at("searches").get<int>()) + " searches, " +
+                std::to_string(f.at("completed_comparisons").get<int>()) + "/" +
+                std::to_string(f.at("comparisons").get<int>()) + " completed comparisons.";
+            return message;
+        }
         if (event == "command_retry") return "API request interrupted (HTTP " + std::to_string(f.value("http_status", 0)) +
             "); retrying in " + std::to_string(f.value("retry_ms", Millis(0))) + " ms.";
         if (event == "stopped") return "Stopped (exit " + std::to_string(f.value("exit_code", 0)) + ").";

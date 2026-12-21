@@ -1527,8 +1527,8 @@ class Book {
                     Book_elem book_elem, child_elem;
                     Board child_to_remove;
                     if (
-                        book.get(board, &book_elem) && book_elem.exported && 
-                        find_leaf_demoted_edax_child_without_additional_calculation(board, book_elem, &child_to_remove) && 
+                        book.get(board, &book_elem) && book_elem.exported &&
+                        find_leaf_demoted_edax_child_without_additional_calculation(board, book_elem, &child_to_remove) &&
                         book.get(representative_board(child_to_remove), &child_elem) && child_elem.exported // the pass would remove this board
                     ) {
                         needed.store(true, std::memory_order_relaxed);
