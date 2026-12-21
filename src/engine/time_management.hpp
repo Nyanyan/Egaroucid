@@ -84,6 +84,42 @@
     #define EGAROUCID_GGS3_VERIFY_RESCUE_ENABLED 0
 #endif
 
+#if EGAROUCID_GGS3_CLOCK10S_V3_ENABLED
+#if EGAROUCID_BOOK_EXIT_SURPLUS_CAP
+constexpr uint64_t GGS3_BOOK_EXIT_PROBE_CAP_MSEC = 15000;
+constexpr uint64_t GGS3_BOOK_EXIT_EXTRA_RESERVE_MSEC = 1000;
+#endif
+// The GGS caller supplies its quantized MAIN clock after communication safety.
+// Keep allocation separate from the whole-move deadline. All probes, retries,
+// aspiration re-searches and added milliseconds share this one anchored bound.
+inline uint64_t time_management_ggs3_clock10s_v3_hard_cap(int empties, uint64_t safe_clock, bool contest_book = false) {
+    const double r = static_cast<double>(safe_clock);
+    // The caller has already rounded down to seconds and deducted the network
+    // margin. Leave another 0.9 s for follow-up solves at the first exact turn.
+    double reserve = (empties == 34 || empties == 35) ? 9650.0 : 8750.0;
+#if EGAROUCID_BOOK_EXIT_SURPLUS_CAP
+    // Keep one more clock tick for follow-up solves in contest games. This
+    // raises the reserve once, without deducting a second on every move.
+    if (contest_book && empties <= 35) reserve += GGS3_BOOK_EXIT_EXTRA_RESERVE_MSEC;
+#endif
+    const double fraction = empties >= 43 ? 0.50 : empties >= 36 ? 0.70 : 1.0;
+    const double surplus = fraction * std::max(0.0, r - reserve);
+    // Taper below the target. Even a short clock keeps a small legal-move budget.
+    const double short_move = std::min(0.08 * r, std::max(0.025 * r, 0.16 * (r - 7000.0)));
+    return std::max<uint64_t>(1ULL, static_cast<uint64_t>(std::max(short_move, surplus)));
+}
+
+inline uint64_t time_management_ggs3_clock10s_v3_allocation(int empties, uint64_t clock,
+        uint64_t ordinary, uint64_t hard_cap) {
+    const double scale = empties >= 49 ? 1.35 : empties >= 37 ? 1.60 : empties >= 33 ? 1.20 : 1.0;
+    uint64_t allocation = static_cast<uint64_t>(static_cast<double>(ordinary) * scale);
+    if (empties >= 21 && empties <= 32) {
+        allocation = std::max(allocation, std::min<uint64_t>(1000ULL, clock / 12ULL));
+    }
+    return std::min(allocation, hard_cap);
+}
+#endif
+
 // Whole-move budget; the caller supplies its initial clock after safety deductions.
 #if IS_GGS_TOURNAMENT && IS_GGS_3MIN && defined(EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP) && EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP
     #define EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED 1
@@ -128,9 +164,15 @@
             active = applies(n_empties, initial_remaining_msec);
             if (active) {
                 // Integer arithmetic implements floor(percent * R0 / 100).
-                const uint64_t percentage_cap = initial_remaining_msec / 100ULL *
+                uint64_t percentage_cap = initial_remaining_msec / 100ULL *
                     EGAROUCID_GGS3_LOW_CLOCK_MOVE_USE_PERCENT +
                     initial_remaining_msec % 100ULL * EGAROUCID_GGS3_LOW_CLOCK_MOVE_USE_PERCENT / 100ULL;
+#if EGAROUCID_GGS3_CLOCK10S_V3_ENABLED
+                // Only the amount above the reserve can exceed the 40% rule.
+                if (n_empties <= 35 && initial_remaining_msec > 9650ULL) {
+                    percentage_cap = std::max<uint64_t>(percentage_cap, initial_remaining_msec - 9650ULL);
+                }
+#endif
                 // The existing plan uses zero to mean no whole-move bound.
                 cap_msec = old_move_cap_msec > 0ULL ?
                     std::min(old_move_cap_msec, percentage_cap) : percentage_cap;
@@ -138,6 +180,16 @@
                 steady_deadline = steady_start + std::chrono::milliseconds(cap_msec);
             }
         }
+
+#if EGAROUCID_GGS3_CLOCK10S_V3_ENABLED
+        void bind_move_cap(uint64_t cap, uint64_t start, Time_point steady_start) {
+            if (active) cap = std::min(cap, cap_msec);
+            active = true;
+            cap_msec = cap;
+            deadline_msec = start + cap;
+            steady_deadline = steady_start + std::chrono::milliseconds(cap);
+        }
+#endif
 
         // Capture the phase deadline before launching its task. The whole-move
         // deadline stays fixed even if the controlling thread is descheduled.
@@ -457,6 +509,21 @@ inline double time_management_ggs_plan_weight(int n_empties, int initial_n_empti
         return TIME_MANAGEMENT_GGS_PLAN_SHIFTED_36_TO_35_WEIGHT;
     }
 #endif
+#if EGAROUCID_GGS3_CLOCK10S_V3_ENABLED
+    // Nominal ms per own turn, including the opening supplement. Both
+    // parities sum to 167 s from the first turn through 29/30 empties.
+    if (n_empties >= 49 && n_empties <= 50) return 50000.0;
+    if (n_empties >= 47 && n_empties <= 48) return 37000.0;
+    if (n_empties >= 45 && n_empties <= 46) return 27000.0;
+    if (n_empties >= 43 && n_empties <= 44) return 16500.0;
+    if (n_empties >= 41 && n_empties <= 42) return 12500.0;
+    if (n_empties >= 39 && n_empties <= 40) return 9500.0;
+    if (n_empties >= 37 && n_empties <= 38) return 6500.0;
+    if (n_empties >= 29 && n_empties <= 36) {
+        constexpr double tail[] = {250, 400, 550, 1100, 1400, 5000, 5800, 1500};
+        return tail[n_empties - 29];
+    }
+#endif
     switch (time_management_ggs_phase(n_empties)) {
         case Time_management_ggs_phase::opening:
             return initial_n_empties > 0 && n_empties >= initial_n_empties - 1 ?
@@ -481,6 +548,12 @@ inline double time_management_ggs_plan_weight(int n_empties, int initial_n_empti
 struct Time_management_ggs_plan {
     Time_management_ggs_phase phase;
     uint64_t share_msec; // 0 when the clock is below the planned reserves
+#if EGAROUCID_GGS3_CLOCK10S_V3_ENABLED
+    int clock10s_v3_empties = 0;
+    uint64_t clock10s_v3_clock = 0;
+    uint64_t clock10s_v3_cap = 0;
+    uint64_t surplus_probe_msec = 0;
+#endif
 
     Time_management_ggs_plan()
         : phase(Time_management_ggs_phase::late), share_msec(0ULL) {}
@@ -490,9 +563,16 @@ struct Time_management_ggs_plan {
 // per-move GGS overhead of the planned moves. Own moves are assumed to come
 // every two empties; a pass only shifts the plan until the next move.
 inline Time_management_ggs_plan time_management_ggs_make_plan(int n_empties, uint64_t remaining_time_msec,
-        int initial_n_empties = TIME_MANAGEMENT_INITIAL_N_EMPTIES) {
+        int initial_n_empties = TIME_MANAGEMENT_INITIAL_N_EMPTIES, bool contest_book = false) {
     Time_management_ggs_plan plan;
     plan.phase = time_management_ggs_phase(n_empties);
+#if EGAROUCID_GGS3_CLOCK10S_V3_ENABLED
+    plan.clock10s_v3_empties = n_empties;
+    plan.clock10s_v3_clock = remaining_time_msec;
+    // Use the same cap for the allocation and the anchored deadline, even
+    // in the late phase where there are no more nominal move weights.
+    plan.clock10s_v3_cap = time_management_ggs3_clock10s_v3_hard_cap(n_empties, remaining_time_msec, contest_book);
+#endif
     if (!TIME_MANAGEMENT_GGS_PLAN_ENABLED || plan.phase == Time_management_ggs_phase::late) {
         return plan;
     }
@@ -502,6 +582,42 @@ inline Time_management_ggs_plan time_management_ggs_make_plan(int n_empties, uin
         total_weight += time_management_ggs_plan_weight(e, initial_n_empties);
         ++n_planned_moves;
     }
+#if EGAROUCID_GGS3_CLOCK10S_V3_ENABLED
+    if (n_empties <= 50 && total_weight > 0.0) {
+        const double available = std::max(0.0, double(remaining_time_msec) - 8750.0 -
+            TIME_MANAGEMENT_GGS_PLAN_MOVE_OVERHEAD_MSEC * n_planned_moves);
+        const double nominal = time_management_ggs_plan_weight(n_empties, initial_n_empties);
+        const double carry = std::max(0.0, available - total_weight);
+        const uint64_t cap = plan.clock10s_v3_cap;
+        // Scale back when behind schedule. From the first exact turn onward
+        // the anchored reserve controls the budget, including pair proofs.
+        plan.share_msec = n_empties <= 35 ? cap : std::min<uint64_t>(cap,
+            std::max<uint64_t>(std::min<uint64_t>(cap, 250ULL), uint64_t(nominal * std::min(1.0, available / total_weight) + carry)));
+#if EGAROUCID_BOOK_EXIT_SURPLUS_CAP
+        // A late book exit leaves several turns of unused time. Recompute the
+        // excess from the live clock each turn, including after a pass or an
+        // early finish. Keep ordinary carry up to one probe budget unchanged.
+        if (contest_book && n_empties >= 36 && n_empties <= 46 && carry > GGS3_BOOK_EXIT_PROBE_CAP_MSEC) {
+            // Include the first exact turn (34 or 35). Smooth 36 too, so
+            // the deferred time cannot all spill into one selective search.
+            const int turns = (n_empties - 34) / 2 + 1;
+            const uint64_t extra = std::max(GGS3_BOOK_EXIT_PROBE_CAP_MSEC, uint64_t(carry) / turns);
+            plan.share_msec = std::min(plan.share_msec, uint64_t(nominal) + extra);
+        }
+#endif
+        if (n_empties >= 37 && n_empties <= 46 && plan.share_msec >= nominal + 1000.0) {
+            plan.surplus_probe_msec = plan.share_msec - uint64_t(nominal);
+#if EGAROUCID_BOOK_EXIT_SURPLUS_CAP
+            // Both stages share a single deadline. Keep the rest of this
+            // turn's allocation available for the main search.
+            if (contest_book) {
+                plan.surplus_probe_msec = std::min(plan.surplus_probe_msec, GGS3_BOOK_EXIT_PROBE_CAP_MSEC);
+            }
+#endif
+        }
+        return plan;
+    }
+#endif
     const double distributable =
         (double)remaining_time_msec -
         TIME_MANAGEMENT_GGS_PLAN_LATE_RESERVE_MSEC -
@@ -529,8 +645,19 @@ inline const char *time_management_ggs_phase_name(Time_management_ggs_phase phas
 // phases search for the whole share.
 inline uint64_t time_management_ggs_apply_plan(const Time_management_ggs_plan &plan, uint64_t time_limit, bool show_log) {
     if (plan.share_msec == 0ULL || plan.phase == Time_management_ggs_phase::late) {
+#if EGAROUCID_GGS3_CLOCK10S_V3_ENABLED
+        return time_management_ggs3_clock10s_v3_allocation(plan.clock10s_v3_empties, plan.clock10s_v3_clock, time_limit, plan.clock10s_v3_cap);
+#else
         return time_limit;
+#endif
     }
+#if EGAROUCID_GGS3_CLOCK10S_V3_ENABLED
+    if (plan.clock10s_v3_empties <= 50) {
+        if (show_log) std::cerr << "ggs plan " << time_management_ggs_phase_name(plan.phase)
+            << " share " << plan.share_msec << " surplus_probe " << plan.surplus_probe_msec << std::endl;
+        return plan.share_msec;
+    }
+#endif
     const uint64_t planned = plan.phase == Time_management_ggs_phase::opening ?
         std::min(time_limit, plan.share_msec) :
         std::max(time_limit, plan.share_msec);
@@ -539,7 +666,11 @@ inline uint64_t time_management_ggs_apply_plan(const Time_management_ggs_plan &p
                   << " share " << plan.share_msec
                   << " tl " << time_limit << " -> " << planned << std::endl;
     }
+#if EGAROUCID_GGS3_CLOCK10S_V3_ENABLED
+    return time_management_ggs3_clock10s_v3_allocation(plan.clock10s_v3_empties, plan.clock10s_v3_clock, planned, plan.clock10s_v3_cap);
+#else
     return planned;
+#endif
 }
 
 // Upper bound of the whole move (probe and boosts included) that keeps the
@@ -585,7 +716,7 @@ inline uint64_t time_management_ggs_ramped_endgame_force_time(
 // initial_n_empties: empty squares of the game's start position; the first own moves (at this count and one less)
 // get the first-move shares in IS_GGS_TOURNAMENT builds. 50 = GGS s8r14; FlipSight passes each leg's start.
 uint64_t calc_time_limit_ply(const Board board, uint64_t remaining_time_msec, bool show_log,
-        int initial_n_empties = TIME_MANAGEMENT_INITIAL_N_EMPTIES) {
+        int initial_n_empties = TIME_MANAGEMENT_INITIAL_N_EMPTIES, bool contest_book = false) {
 #if EGAROUCID_SKIP_SINGLE_AND_PASS
     if (pop_count_ull(board.get_legal()) <= 1) return 0;
 #endif
@@ -613,7 +744,7 @@ uint64_t calc_time_limit_ply(const Board board, uint64_t remaining_time_msec, bo
 
 #if IS_GGS_TOURNAMENT
     const double ggs_time_scale = time_management_ggs_shortage_scale(remaining_time_msec, remaining_moves);
-    const Time_management_ggs_plan ggs_plan = time_management_ggs_make_plan(n_empties, remaining_time_msec, initial_n_empties);
+    const Time_management_ggs_plan ggs_plan = time_management_ggs_make_plan(n_empties, remaining_time_msec, initial_n_empties, contest_book);
 #else
     (void)initial_n_empties;
 #endif

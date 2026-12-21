@@ -260,6 +260,9 @@ inline void print_build_info(std::ostream &os) {
 #if EGAROUCID_LOOKAHEAD_PASS_FIX_ENABLED
     os << "build experiment EGAROUCID_LOOKAHEAD_PASS_FIX=1" << std::endl;
 #endif
+#if EGAROUCID_GGS3_CLOCK10S_V3_ENABLED
+    os << "build experiment EGAROUCID_GGS3_CLOCK10S_V3=1" << std::endl;
+#endif
 #if EGAROUCID_PV_MO_ACC95
     os << "build experiment EGAROUCID_PV_MO_ACC95=" << EGAROUCID_PV_MO_ACC95 << std::endl;
     os << "build experiment EGAROUCID_PV_MO_ACC95_PRESET=" << EGAROUCID_PV_MO_ACC95_PRESET << std::endl;
@@ -289,11 +292,14 @@ inline void print_build_info(std::ostream &os) {
     BUILD_INFO_PRINT_MACRO(os, EGAROUCID_TT_COST_REPLACEMENT);
     BUILD_INFO_PRINT_MACRO(os, EGAROUCID_ROOT_ASPIRATION);
     BUILD_INFO_PRINT_MACRO(os, EGAROUCID_SKIP_SINGLE_AND_PASS);
+    BUILD_INFO_PRINT_MACRO(os, EGAROUCID_BOOK_EXIT_SURPLUS_CAP);
     BUILD_INFO_PRINT_MACRO(os, EGAROUCID_END_ESC);
     BUILD_INFO_PRINT_MACRO(os, EGAROUCID_END_ESC_SKIP_CHILD_SC);
 #if EGAROUCID_END_ESC_V2
     BUILD_INFO_PRINT_MACRO(os, EGAROUCID_END_ESC_V2);
 #endif
+    BUILD_INFO_PRINT_MACRO(os, EGAROUCID_EXACT100_ASPIRATION);
+    BUILD_INFO_PRINT_MACRO(os, EGAROUCID_EXACT100_STEP);
     BUILD_INFO_PRINT_MACRO(os, EGAROUCID_EARLY_ENDGAME_SCHEDULE);
     BUILD_INFO_PRINT_MACRO(os, EGAROUCID_PONDER_MAIN_SCHEDULE);
     BUILD_INFO_PRINT_MACRO(os, EGAROUCID_PONDER_FOCUS);
@@ -352,6 +358,15 @@ inline void print_build_info(std::ostream &os) {
     os << std::endl;
 
 #if IS_GGS_TOURNAMENT
+#if EGAROUCID_GGS3_CLOCK10S_V3_ENABLED
+    os << "build ggs plan B-v2 weights_ms";
+    for (int e = 50; e >= 29; --e) os << " " << e << "=" << time_management_ggs_plan_weight(e);
+    os << " safe_reserve_ms=8750 first_exact_reserve_ms=9650";
+#if EGAROUCID_BOOK_EXIT_SURPLUS_CAP
+    os << " contest_probe_cap_ms=" << GGS3_BOOK_EXIT_PROBE_CAP_MSEC
+       << " contest_exact_extra_reserve_ms=" << GGS3_BOOK_EXIT_EXTRA_RESERVE_MSEC;
+#endif
+#else
     os << "build ggs plan";
     BUILD_INFO_PRINT_MACRO(os, TIME_MANAGEMENT_GGS_PLAN_ENABLED);
     BUILD_INFO_PRINT_MACRO(os, TIME_MANAGEMENT_GGS_PLAN_FIRST_MOVE_WEIGHT);
@@ -362,6 +377,7 @@ inline void print_build_info(std::ostream &os) {
     BUILD_INFO_PRINT_MACRO(os, TIME_MANAGEMENT_GGS_PLAN_32_TO_31_WEIGHT);
     BUILD_INFO_PRINT_MACRO(os, TIME_MANAGEMENT_GGS_PLAN_30_TO_29_WEIGHT);
     BUILD_INFO_PRINT_MACRO(os, TIME_MANAGEMENT_GGS_PLAN_LATE_RESERVE_MSEC);
+#endif
     BUILD_INFO_PRINT_MACRO(os, TIME_MANAGEMENT_GGS_PLAN_MOVE_OVERHEAD_MSEC);
     os << std::endl;
 #endif

@@ -1998,7 +1998,8 @@ Search_result ggs_search(
                 remaining_time_msec,
                 thread_id,
                 searching,
-                ai_match_context.has_pair_result ? &ai_match_context : nullptr
+                ai_match_context.has_pair_result ? &ai_match_context : nullptr,
+                options->contest_book
             );
             const uint64_t legal = ggs_board.board.get_legal();
             if (options->contest_book && ggs_should_override_with_contest_book_move(ggs_board.board, contest_book_policy, contest_book_weight, search_result)) {

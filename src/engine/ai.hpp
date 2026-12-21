@@ -344,6 +344,12 @@ struct AI_TL_Iteration_Diagnostics {
     int attempted_depth;
     double attempted_probability;
 #if IS_GGS_TOURNAMENT
+    // B4. Remember a timeout for this pair only, not a completed fail-low.
+    int timed_out_pair_target = SCORE_UNDEFINED;
+    bool skip_pair_retry() const {
+        return enable_pair_outcome_nws && (timed_out_pair_target == 1 - pair_value ||
+            timed_out_pair_target == -pair_value);
+    }
     bool early_pair_exact_attempted;
     uint64_t early_pair_exact_budget;
     int early_pair_exact_proved_outcome;
@@ -464,6 +470,7 @@ inline bool ai_tl_ggs_pair_outcome_nws_gate(const Board &board, const AI_Time_Li
 }
 
 struct AI_TL_GGS_Pair_Outcome_Proof {
+    bool timed_out = false;
     bool complete;
     bool proved;
     int target;
@@ -1078,6 +1085,13 @@ inline void lazy_smp_advance_depth(int *main_depth, int *main_mpc_level, int dep
                     (*main_mpc_level >= MPC_93_LEVEL && target_mpc_level > MPC_93_LEVEL && depth <= 29) ||
                     (*main_mpc_level >= MPC_98_LEVEL && target_mpc_level > MPC_98_LEVEL)
                 ) {
+#if EGAROUCID_EXACT100_ASPIRATION
+                    // Fixed-level ID normally jumps from 74..98% straight to
+                    // exact. Charge the extra 99.9% iteration to this search.
+                    if (target_mpc_level == MPC_100_LEVEL && *main_mpc_level < MPC_999_LEVEL)
+                        *main_mpc_level = MPC_999_LEVEL;
+                    else
+#endif
                     *main_mpc_level = target_mpc_level;
                 } else {
                     ++(*main_mpc_level);
@@ -1095,6 +1109,20 @@ inline void lazy_smp_advance_depth(int *main_depth, int *main_mpc_level, int dep
     }
 }
 
+#if EGAROUCID_EXACT100_ASPIRATION
+struct Root_prediction {
+    int value = SCORE_UNDEFINED;
+    bool high_confidence_end = false;
+    void record(int raw, int move, bool end, int mpc) {
+        value = raw;
+        high_confidence_end = end && (mpc == MPC_999_LEVEL || mpc == MPC_9999_LEVEL) &&
+            is_valid_policy(move) && raw >= -SCORE_MAX && raw <= SCORE_MAX;
+    }
+};
+#else
+using Root_prediction = int;
+#endif
+
 // EGAROUCID_ROOT_ASPIRATION = d (setting.hpp): search the root in [predicted - d, predicted + d] (inside
 // [alpha, beta]). first_nega_scout_legal is fail-soft: a fail low returning r means "root value <= r", a
 // fail high returning r means "root value >= r". After a fail low the root is searched again in
@@ -1104,7 +1132,44 @@ inline void lazy_smp_advance_depth(int *main_depth, int *main_mpc_level, int dep
 // With EGAROUCID_SCORE_SCALE 2 or 4 the bounds are rounded to discs, so meeting bounds prove only the rounded
 // value (a worse move with the same rounded value could be returned); there the original window is searched.
 // predicted = SCORE_UNDEFINED searches the original window. *researches counts the extra root searches.
-inline std::pair<int, int> first_nega_scout_legal_aspiration(Search *search, int alpha, int beta, int predicted, const int depth, const bool is_end_search, const std::vector<Clog_result> clogs, uint64_t legal, uint64_t strt, bool *searching, int *researches) {
+inline std::pair<int, int> first_nega_scout_legal_aspiration(Search *search, int alpha, int beta, Root_prediction prediction, const int depth, const bool is_end_search, const std::vector<Clog_result> clogs, uint64_t legal, uint64_t strt, bool *searching, int *researches) {
+#if EGAROUCID_EXACT100_ASPIRATION
+    const int predicted = prediction.value;
+    if (is_end_search && search->mpc_level == MPC_100_LEVEL && prediction.high_confidence_end &&
+        alpha == -SCORE_MAX && beta == SCORE_MAX && SEARCH_SCORE_SCALE == 1) {
+        // Terminal scores are even. Round an odd estimate towards zero.
+        const int center = (predicted / 2) * 2;
+        int radius = EGAROUCID_EXACT100_ASPIRATION;
+        int a = std::max(alpha, center - radius);
+        int b = std::min(beta, center + radius);
+        for (;;) {
+            const auto r = first_nega_scout_legal(search, a, b, depth, true, clogs, legal, strt, searching);
+#if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
+            if (!search_cancellation_load(searching)) return r;
+#else
+            if (!*searching) return r;
+#endif
+            if (!global_searching || r.first == SCORE_UNDEFINED ||
+                ((r.first > a || a == alpha) && (r.first < b || b == beta))) return r;
+            // Keep the last bound strictly INSIDE the next window. A fail-low
+            // does not establish an optimal move, even if the score is tight.
+            ++*researches;
+#if EGAROUCID_EXACT100_STEP
+            if (radius < 8) {
+                radius = std::max(4, 2 * radius);
+                if (r.first <= a) a = std::max(alpha, std::min(center - radius, r.first - 1));
+                else b = std::min(beta, std::max(center + radius, r.first + 1));
+                continue;
+            }
+#endif
+            // Retry with the original window, using the same TT and deadline.
+            a = alpha;
+            b = beta;
+        }
+    }
+#else
+    const int predicted = prediction;
+#endif
 #if EGAROUCID_ROOT_ASPIRATION
     if (predicted != SCORE_UNDEFINED && alpha < beta) {
         int a = std::max(alpha, predicted - EGAROUCID_ROOT_ASPIRATION);
@@ -1197,7 +1262,11 @@ inline Lazy_smp_worker_result lazy_smp_worker(
         main_mpc_level = MPC_74_LEVEL;
     }
     const int depth_bias = lazy_smp_depth_bias(worker_idx);
+#if EGAROUCID_EXACT100_ASPIRATION
+    Root_prediction aspiration_predicted;
+#else
     int aspiration_predicted = SCORE_UNDEFINED; // raw value of the previous completed iteration
+#endif
 
 #if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
     while (main_depth <= depth && main_mpc_level <= mpc_level && global_searching && search_cancellation_load(searching)) {
@@ -1239,7 +1308,11 @@ inline Lazy_smp_worker_result lazy_smp_worker(
 #else
         if (*searching) {
 #endif
+#if EGAROUCID_EXACT100_ASPIRATION
+            aspiration_predicted.record(id_result.first, id_result.second, worker_is_end_search, worker_mpc_level);
+#else
             aspiration_predicted = id_result.first;
+#endif
             if (result->value != SCORE_UNDEFINED && !worker_is_end_search) {
                 double n_value = (0.9 * result->value + 1.1 * id_result.first) / 2.0;
                 result->value = round(n_value);
@@ -1523,7 +1596,11 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
     if (show_log) {
         std::cerr << "thread pool size " << thread_pool.size() << " n_idle " << thread_pool.get_n_idle() << std::endl;
     }
+#if EGAROUCID_EXACT100_ASPIRATION
+    Root_prediction aspiration_predicted;
+#else
     int aspiration_predicted = SCORE_UNDEFINED; // raw value of the previous completed main iteration
+#endif
     int aspiration_researches = 0;
     bool policy_changed_before = true;
 #if EGAROUCID_GGS3_ROOT_WINNER_RECHECK_ENABLED
@@ -1604,6 +1681,13 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
             main_depth = max_depth;
         }
         bool main_is_complete_search = main_is_end_search && main_mpc_level == MPC_100_LEVEL;
+#if IS_GGS_TOURNAMENT
+        if (main_is_complete_search && diagnostics && diagnostics->skip_pair_retry()) {
+            if (show_log) std::cerr << "ggs3-pair-no-retry target=" << diagnostics->timed_out_pair_target
+                << " remaining_ms=" << get_this_search_time_limit(active_time_limit, tim() - strt) << std::endl;
+            break;
+        }
+#endif
 #if EGAROUCID_GGS3_E45_STEP98_ENABLED
         const bool e45_iteration = e45_step98.active && main_is_end_search &&
             main_depth == 45 && main_mpc_level == MPC_98_LEVEL;
@@ -1649,7 +1733,7 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
 #if IS_GGS_TOURNAMENT
         const AI_TL_GGS_Early_Pair_Exact_Decision early_pair_exact_decision =
             ai_tl_ggs_early_pair_exact_decision(
-                early_pair_exact_attempted,
+                early_pair_exact_attempted || (diagnostics && diagnostics->skip_pair_retry()),
                 main_is_end_search,
                 main_is_complete_search,
                 diagnostics,
@@ -1703,6 +1787,7 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
                           << " n_nodes " << win_proof.nodes
                           << " time " << win_proof.elapsed << " ms" << std::endl;
             }
+            if (win_proof.timed_out) diagnostics->timed_out_pair_target = pair_win_target;
             if (win_proof.complete && win_proof.proved) {
                 diagnostics->early_pair_exact_proved_outcome = AI_TL_GGS_EARLY_PAIR_PROVED_WIN;
                 result->policy = win_proof.policy;
@@ -1745,6 +1830,7 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
                               << " n_nodes " << draw_proof.nodes
                               << " time " << draw_proof.elapsed << " ms" << std::endl;
                 }
+                if (draw_proof.timed_out) diagnostics->timed_out_pair_target = pair_draw_target;
                 if (draw_proof.complete && draw_proof.proved) {
                     diagnostics->early_pair_exact_proved_outcome = AI_TL_GGS_EARLY_PAIR_PROVED_DRAW;
                     result->policy = draw_proof.policy;
@@ -1966,7 +2052,11 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
                     id_result.first != SCORE_UNDEFINED && is_valid_policy(id_result.second);
             }
 #endif
+#if EGAROUCID_EXACT100_ASPIRATION
+            aspiration_predicted.record(id_result.first, id_result.second, main_is_end_search, main_mpc_level);
+#else
             aspiration_predicted = id_result.first;
+#endif
         } else {
 #if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
             search_cancellation_store(&main_searching, false);
@@ -5208,6 +5298,7 @@ inline AI_TL_GGS_Pair_Outcome_Proof ai_tl_ggs_pair_target_nws(
             (void)discarded;
         } catch (const std::exception &e) {
         }
+        proof.timed_out = true;
     }
     proof.nodes = search.n_nodes;
     proof.elapsed = tim() - start;
@@ -5218,7 +5309,8 @@ inline AI_TL_GGS_Pair_Outcome_Proof ai_tl_ggs_pair_target_nws(
 }
 #endif
 
-Search_result ai_time_limit(Board board, bool use_book, int book_acc_level, bool use_multi_thread, bool show_log, uint64_t remaining_time_msec, thread_id_t thread_id, bool *searching, const AI_Time_Limit_Match_Context *match_context = nullptr) {
+Search_result ai_time_limit(Board board, bool use_book, int book_acc_level, bool use_multi_thread, bool show_log, uint64_t remaining_time_msec, thread_id_t thread_id, bool *searching,
+        const AI_Time_Limit_Match_Context *match_context = nullptr, bool contest_book = false) {
 #if EGAROUCID_SKIP_SINGLE_AND_PASS
     Search_result forced;
     if (ai_forced_move(board, &forced)) return forced;
@@ -5232,18 +5324,30 @@ Search_result ai_time_limit(Board board, bool use_book, int book_acc_level, bool
     const uint64_t low_clock_start = tim();
 #endif
     const int initial_n_empties = match_context != nullptr ? match_context->initial_n_empties : TIME_MANAGEMENT_INITIAL_N_EMPTIES;
-    uint64_t time_limit = calc_time_limit_ply(board, remaining_time_msec, show_log, initial_n_empties);
+    uint64_t time_limit = calc_time_limit_ply(board, remaining_time_msec, show_log, initial_n_empties, contest_book);
 #if IS_GGS_TOURNAMENT
     const uint64_t allocated_time_limit = time_limit;
-    const Time_management_ggs_plan ggs_plan = time_management_ggs_make_plan(HW2 - board.n_discs(), remaining_time_msec, initial_n_empties);
+    const Time_management_ggs_plan ggs_plan = time_management_ggs_make_plan(
+        HW2 - board.n_discs(), remaining_time_msec, initial_n_empties, contest_book);
     // Whole-move bound (probe and boosts included) protecting later phases.
 #if IS_GGS_3MIN && defined(EGAROUCID_GGS3_MID_EXTRA_MSEC) && EGAROUCID_GGS3_MID_EXTRA_MSEC > 0
     // Snapshot the caller's safe clock before any probe consumes time.
-    const uint64_t mid_extra_msec = time_management_ggs3_mid_extra_msec(HW2 - board.n_discs(), remaining_time_msec);
+    // B-v2 opening weights already include the former midgame supplement.
+    const uint64_t mid_extra_msec =
+#if EGAROUCID_GGS3_CLOCK10S_V3_ENABLED
+        ggs_plan.share_msec && ggs_plan.clock10s_v3_empties <= 50 ? 0ULL :
+#endif
+        time_management_ggs3_mid_extra_msec(HW2 - board.n_discs(), remaining_time_msec);
     const uint64_t base_move_cap = time_management_ggs_plan_move_cap(ggs_plan, allocated_time_limit);
-    const uint64_t ggs_plan_move_cap = base_move_cap > 0ULL ? base_move_cap + mid_extra_msec : 0ULL;
+    const uint64_t ordinary_move_cap = base_move_cap > 0ULL ? base_move_cap + mid_extra_msec : 0ULL;
 #else
-    const uint64_t ggs_plan_move_cap = time_management_ggs_plan_move_cap(ggs_plan, allocated_time_limit);
+    const uint64_t ordinary_move_cap = time_management_ggs_plan_move_cap(ggs_plan, allocated_time_limit);
+#endif
+#if EGAROUCID_GGS3_CLOCK10S_V3_ENABLED
+    const uint64_t dynamic_move_cap = ggs_plan.clock10s_v3_cap;
+    const uint64_t ggs_plan_move_cap = ordinary_move_cap ? std::min(ordinary_move_cap, dynamic_move_cap) : dynamic_move_cap;
+#else
+    const uint64_t ggs_plan_move_cap = ordinary_move_cap;
 #endif
     AI_TL_Iteration_Diagnostics iteration_diagnostics;
 #if EGAROUCID_GGS3_E45_STEP98_ENABLED
@@ -5262,6 +5366,9 @@ Search_result ai_time_limit(Board board, bool use_book, int book_acc_level, bool
 #if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
     iteration_diagnostics.low_clock = Time_management_ggs3_low_clock(
         HW2 - board.n_discs(), remaining_time_msec, ggs_plan_move_cap, low_clock_start, low_clock_steady_start);
+#if EGAROUCID_GGS3_CLOCK10S_V3_ENABLED
+    iteration_diagnostics.low_clock.bind_move_cap(ggs_plan_move_cap, low_clock_start, low_clock_steady_start);
+#endif
     if (iteration_diagnostics.low_clock.active) {
         time_limit = ai_tl_ggs3_low_clock_limit(time_limit, &iteration_diagnostics);
         if (show_log) {
@@ -5414,6 +5521,15 @@ Search_result ai_time_limit(Board board, bool use_book, int book_acc_level, bool
         ambiguity_probe_time = 0ULL;
     }
 #if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
+#if EGAROUCID_GGS3_CLOCK10S_V3_ENABLED
+    // A capped PV can already be in the shared TT. Compare other legal moves
+    // with the existing two-stage probe only out of the unspent surplus.
+    // Child searches have at least 36 empties and cannot start exact search.
+    if (ggs_plan.surplus_probe_msec && pop_count_ull(board.get_legal()) >= 2) {
+        ambiguity_probe_time = ggs_plan.surplus_probe_msec;
+        if (show_log) std::cerr << "ggs3-surplus-probe ms=" << ambiguity_probe_time << std::endl;
+    }
+#endif
     ambiguity_probe_time = ai_tl_ggs3_low_clock_limit(ambiguity_probe_time, &iteration_diagnostics);
 #endif
     if (ambiguity_probe_time > 0ULL) {
