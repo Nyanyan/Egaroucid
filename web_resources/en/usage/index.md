@@ -4,7 +4,9 @@
 
 This is the official documentation for the Othello AI Egaroucid. It briefly introduces how to use each feature. The content of this page is aligned with the latest version, but updates may not always be up to date.
 
-Last updated: 2026/10/30 Egaroucid 7.8.4
+Last updated: 2026/12/21 Egaroucid 8.0.0
+
+The paths in this guide assume you installed Egaroucid. If you use the portable version, replace the Egaroucid folder in Documents with the <code>document</code> folder next to the executable.
 
 INSERT_TABLE_OF_CONTENTS_HERE
 
@@ -46,7 +48,7 @@ This is the Othello board. You can display legal moves (where you can play), eva
 
 This area displays information related to the board and the AI.
 
-It shows the move number, whose turn it is, the current number of discs, the <a href="#Display_Display in Information Area > Opening">opening name</a>, the <a href="#Settings_Level">AI's level</a>, and the <a href="#Display_Display in Information Area > Best Line">best line of play the AI is considering</a>, and the elapsed time since the start of the game.
+It shows the move number, whose turn it is, the disc counts, the <a href="#Display_Display in Information Area > Opening">opening name</a>, the <a href="#Settings_Level">AI level</a>, the <a href="#Display_Display in Information Area > Best Line">line of play the AI expects</a>, the timers for Black and White, and the game status.
 
 When the AI is set not to make moves for either Black or White, the turn display shows that it is in analysis mode.
 
@@ -71,7 +73,7 @@ The graph is normally set to show the game's situation, but it can also be set t
 
 
 <ul>
-    <li><a href="#Display_Graph">You can hide the graph when you don't want to see it, such as during a game.</a></li>
+    <li><a href="#Display_Show/Hide Graph">You can hide the graph during a game.</a></li>
     <li><a href="#Game_Analyze">By analyzing the game, you can calculate the values of all positions at once.</a></li>
     <li><a href="#Display_Display on Legal Moves > Disc Difference Evaluation">It is automatically updated when you advance the board with hints displayed.</a></li>
     <li><a href="#Operate_Forward/Backward">You can drag the white vertical line to go back and forth between positions.</a></li>
@@ -107,7 +109,7 @@ These are the functions that can be accessed from here in the menu.
 
 Resets the board to the initial state. Since the AI is set not to make moves, humans can proceed to play as is. It is intended to be used when arranging stones or for games between humans.
 
-This function is assigned the shortcut key N.
+Press Ctrl+N to start a new game between two human players.
 
 <ul>
     <li><a href="#Settings_AI Move Settings">You can also have the AI make moves from the middle of the game.</a></li>
@@ -166,7 +168,7 @@ It recalculates the evaluation value for each move and draws it on the graph. It
 
 You can view information about the game (player name, memo). You cannot edit it on this screen, so if you want to edit it, please press the edit button.
 
-For games loaded with the <a href="#Input/Output_Input > Load Game">Load Game</a> function, you can view the player names and memos saved with that game.
+When you open a game from the <a href="#Input/Output_Game Library">Game Library</a>, you can view the player names and memo saved with it.
 
 If the player name or memo is long, you can scroll with the scroll bar or mouse wheel.
 
@@ -194,10 +196,10 @@ You can choose whether or not to use the book for AI moves and hint calculations
 A book is a pre-calculated evaluation value for a position.
 
 <ul>
-    <li><a href="#Book_Book Operation > Extend Book">You can automatically extend the book.</a></li>
+    <li><a href="#Book_Book Operation > Book Learning">You can automatically extend the book.</a></li>
     <li><a href="#Book_Book Operation > Edit with Right Click">You can manually correct the book.</a></li>
     <li><a href="#Book_File Operation > Reference Book">You can specify the book file.</a></li>
-    <li><a href="#Book_File Operation > Merge">You can merge books.</a></li>
+    <li><a href="#Book_File Operation > Merge Book">You can merge books.</a></li>
 </ul>
 
 
@@ -220,26 +222,26 @@ The settings can be saved as profiles. You can switch settings for each purpose,
 
 You can set the AI's level.
 
-The AI's level is defined by three aspects:
+The AI level controls three aspects of the search.
 
 <ul>
-    <li>Mid-game search depth</li>
-    <li>Endgame search completion timing</li>
-    <li>Probability of search accuracy</li>
+    <li>How far ahead the AI looks in the midgame</li>
+    <li>When it starts searching to the end of the game</li>
+    <li>The confidence threshold for pruning</li>
 </ul>
 
-Increasing the level will result in deeper mid-game searches, earlier endgame search completion, and a higher probability of search accuracy.
+At higher levels the AI searches deeper in the midgame, starts searching to the end sooner, and generally evaluates positions more accurately.
 
 The level set here is used for all of <a href="#Settings_AI Move Settings">AI moves</a>, <a href="#Display_Display on Legal Moves > Disc Difference Evaluation">hint display</a>, <a href="#Game_Analyze">game analysis</a>, and Book learning.
 
-I wrote "Probability of search accuracy" to refer to the probability used in a technique called Multi-ProbCut. Multi-ProbCut omits the search for obvious bad moves. If the probability is low, it omits boldly, and if the probability is high, it omits a little. Note that if it is 100%, the search is not omitted.
+The graph labels the pruning threshold as "Probability". This setting controls how much of the search tree the AI skips using Multi-ProbCut. A lower percentage means more aggressive pruning. At 100%, Multi-ProbCut skips no branches.
 
-The parameters for each level are displayed in the <a href="#How to Read the Screen_Graph">graph area</a>. The figure below is a graph for level 27. From this, you can see that:
+The <a href="#How to Read the Screen_Graph">graph area</a> shows the search settings for each level. The example below shows level 27.
 
 <ul>
-    <li>Until the 23rd move, a mid-game search is performed, and a 27-move search is performed with 75% accuracy.</li>
-    <li>From the 24th move, it searches to the end of the game.</li>
-    <li>The search starts with 88% accuracy, and as it approaches the end of the game, it performs a 100% perfect search at the 32nd move.</li>
+    <li>Through move 23, the AI looks 27 moves ahead with the probability set to 74%.</li>
+    <li>Starting at move 24, it searches to the end of the game.</li>
+    <li>The endgame search starts at 88%. On move 32 it reaches 100%, giving an exact result.</li>
 </ul>
 
 This is easy to understand because it is drawn on top of the graph, showing what kind of search the points on the graph are the result of.
@@ -255,7 +257,7 @@ Here, you can set the settings for parallel computing.
 
 If your CPU is $X$ cores and $Y$ threads, I think setting it to a value close to $Y$ will make it faster.
 
-It is automatically set to $Y$ by default.
+By default, Egaroucid uses one thread per logical CPU, up to 32 threads. You can set the number of threads manually from 1 to 48.
 
 
 
@@ -263,7 +265,7 @@ It is automatically set to $Y$ by default.
 
 Egaroucid saves some search results during search. You can decide the size of that storage area. Making it larger will increase memory consumption and increase the possibility of faster searches when performing deep searches.
 
-This storage area consumes the memory shown in the table below. If the available physical memory of the computer you are using is less than the memory consumption, the maximum level you can set will be less than 30.
+The table shows how much memory the hash table uses at each level. If there is too little free physical memory for level 30, Egaroucid lowers the maximum level you can select.
 
 <div class="table_wrapper">
 <table>
@@ -273,27 +275,27 @@ This storage area consumes the memory shown in the table below. If the available
 </tr>
 <tr>
 <td>25</td>
-<td>0.75</td>
+<td>1</td>
 </tr>
 <tr>
 <td>26</td>
-<td>1.5</td>
+<td>2</td>
 </tr>
 <tr>
 <td>27</td>
-<td>3.0</td>
+<td>4</td>
 </tr>
 <tr>
 <td>28</td>
-<td>6.0</td>
+<td>8</td>
 </tr>
 <tr>
 <td>29</td>
-<td>12</td>
+<td>16</td>
 </tr>
 <tr>
 <td>30</td>
-<td>24</td>
+<td>32</td>
 </tr>
 </table>
 </div>
@@ -415,7 +417,7 @@ You cannot register a shortcut key that has already been registered for another 
     <img class="pic2" src="img/shortcut_key_settings_3.png">
 </div>
 
-The Ctrl, Shift, and Alt keys support simultaneous pressing. In other words, you can assign shortcut keys such as Ctrl+A and Ctrl+Shift+A. Note that the Ctrl, Shift, and Alt keys cannot be registered as shortcut keys by themselves. Also, the Enter key and Esc key cannot be registered as shortcut keys.
+You can combine Ctrl, Shift, and Alt with other keys, as in Ctrl+A or Ctrl+Shift+A. You cannot assign these modifiers on their own, or use Enter or Esc as shortcuts. On macOS, you can also use Command in a key combination.
 
 For functions with shortcut keys set, the shortcut key is displayed in parentheses in the menu bar. For example, in the image below, the equal key is assigned as a shortcut to the shortcut key setting function, so (=) is displayed in the menu.
 
@@ -423,13 +425,13 @@ For functions with shortcut keys set, the shortcut key is displayed in parenthes
     <img class="pic2" src="img/shortcut_key_settings_4.png">
 </div>
 
-From version 7.8.2, saved AI profiles can also be assigned to shortcut keys. If you often use a particular AI profile, you can load it directly with a key operation.
+Since version 7.8.2, you can assign a shortcut to a saved AI profile and load it directly from the keyboard. You can also assign shortcuts to saved display profiles.
 
 <div class="centering_box">
     <img class="pic2" src="img/ai_profile_shortcut_key.png">
 </div>
 
-Pressing the initial settings button allows you to batch change to the default shortcut key settings. The initial settings are as follows.
+The default keyboard shortcuts are listed below.
 
 <ul>
     <li>Game Start Button Space</li>
@@ -449,8 +451,8 @@ Pressing the initial settings button allows you to batch change to the default s
         <ul>
             <li><a href="#Display_Display on Legal Moves > Disc Difference Evaluation">Display on Legal Moves > Disc Difference Evaluation</a> V (evaluation Value)</li>
             <li><a href="#Display_Display on Legal Moves > Umigame Number">Display on Legal Moves > Umigame Number</a> U (Umigame's number)</li>
-            <li><a href="#Display_Graph">Evaluation Value Graph</a> D (estimated Disc difference)</li>
-            <li><a href="#Display_Graph">Cumulative Disc Loss Graph</a> S (Sum of loss)</li>
+            <li><a href="#Display_Display in Graph Area > Graph > Evaluation Value Graph">Evaluation Value Graph</a> D (estimated Disc difference)</li>
+            <li><a href="#Display_Display in Graph Area > Graph > Cumulative Disc Loss Graph">Cumulative Disc Loss Graph</a> S (Sum of loss)</li>
             <li><a href="#Display_Laser Pointer">Laser Pointer</a> P (laser Pointer)</li>
         </ul>
     </li>
@@ -464,22 +466,26 @@ Pressing the initial settings button allows you to batch change to the default s
             <li><a href="#Operate_Return to Randomly Generated Position">Return to Randomly Generated Position</a> Shift+Home</li>
             <li><a href="#Operate_Undo">Undo</a> BackSpace</li>
             <li><a href="#Operate_Save This Branch">Save This Branch</a> Ctrl+L (Line)</li>
-            <li><a href="#Operate_Generate Random Position">Generate Random Position</a> R (Random)</li>
+            <li><a href="#Operate_Generate Random Position">Generate Random Board</a> Ctrl+R (Random)</li>
+            <li><a href="#Operate_AI Operation > Stop/Resume Calculating">Stop Calculating</a> Q</li>
         </ul>
     </li>
     <li>Input/Output
         <ul>
-            <li><a href="#Input > Input from Clipboard without Specifying Format">Input > Input from Clipboard without Specifying Format</a> Ctrl+V</li>
-            <li><a href="#Input/Output_Input > Input Game Record">Input > Input Game Record</a> Ctrl+T (Transcript)</li>
+            <li><a href="#Input/Output_Input > Input from Clipboard without Specifying Format">Input > Input any Format from Clipboard</a> Ctrl+V</li>
             <li><a href="#Input/Output_Input > Edit Board">Input > Edit Board</a> Ctrl+E (Edit board)</li>
-            <li><a href="#Input/Output_Output > Copy Game Record up to Current Position">Output > Copy Game Record</a> Ctrl+C (Copy)</li>
-            <li><a href="#Input/Output_Output > Screenshot">Output > Screenshot</a> Ctrl+S (Save / Screenshot)</li>
+            <li><a href="#Input/Output_Output > Copy Game Record up to Current Position">Output > Copy Transcript</a> Ctrl+C (Copy)</li>
+            <li><a href="#Input/Output_Output > Copy Board as String">Output > Copy Board as String</a> Ctrl+Shift+C</li>
+            <li><a href="#Input/Output_Output > Screenshot">Output > Screen Shot</a> Ctrl+S (Save / Screenshot)</li>
+            <li><a href="#Input/Output_Output > Edit Board Image">Output > Edit Board Image</a> Ctrl+Shift+S</li>
         </ul>
     </li>
 </ul>
 
 
-In addition, as a basic operation, for all functions, buttons with nuances such as "Import," "Output," "Start," and "OK" can be operated with the Enter key. Buttons with nuances such as "Back" and "Exit this screen" can be operated with the Esc key.
+If an update introduces a new default shortcut that you already assigned to another function, Egaroucid keeps your assignment.
+
+On many screens, Enter activates a button such as "Import", "Start", or "OK". Esc takes you back to the previous screen.
 
 
 
@@ -487,7 +493,7 @@ In addition, as a basic operation, for all functions, buttons with nuances such 
 
 Six buttons have been placed in the space at the upper right of the screen. You can freely assign functions to these buttons. This is useful when there are functions you want to use without opening the menu, or when you want to quickly use functions whose shortcut keys are difficult to remember.
 
-AI profiles can also be assigned, so you can quickly switch AI settings for practice, analysis, and other purposes from the buttons in the upper right of the screen.
+You can assign AI profiles and display profiles to these buttons to switch quickly between settings for practice, analysis, and other tasks.
 
 <div class="centering_box">
     <img class="pic2" src="img/custom_buttons.png">
@@ -502,7 +508,7 @@ AI profiles can also be assigned, so you can quickly switch AI settings for prac
 
 From version 7.8.1, it is now possible to assign shortcuts to mouse buttons as well as the keyboard. By using the side buttons of the mouse, you can perform operations such as moving forward/backward or having the AI play one move at hand.
 
-From version 7.8.2, AI profiles can also be assigned to mouse additional buttons.
+Since version 7.8.2, you can assign AI profiles to extra mouse buttons. You can also assign display profiles.
 
 <div class="centering_box">
     <img class="pic2" src="img/ai_profile_mouse_button.png">
@@ -563,7 +569,7 @@ You can turn on/off the display of the level of the AI that is calculating the h
 
 You can see the evaluation value during the AI's thinking even on the AI's turn. Turning this item on may increase the calculation time.
 
-#### Book Accuracy
+#### <span id="book-accuracy">Book Accuracy</span>
 
 Displays the Book accuracy in 6 levels from A to F. It also displays the AI level at which the Book value was registered and the number of Book lines, which are internal information of the Book. For Book accuracy, A is the most reliable, and F is the most incomplete. For the registration level of the Book value, a larger value is more reliable. The larger the number of Book lines, the more reliable the Book value tends to be.
 
@@ -691,7 +697,7 @@ Colored hints:
 
 #### Simple Hint Display
 
-By turning off the display of the level and Book accuracy, and further turning off the [display of the Umigame number](#Display_Display on Legal Moves > Umigame Number), you will enter "simple mode" where the evaluation value is displayed large in the center of the board. In this mode, a check mark is placed in the upper right corner of the square only when the value becomes a perfect read.
+To switch to simple mode, turn off Level, Book Accuracy, and the <a href="#Display_Display on Legal Moves > Umigame Number">Umigame number</a>. Each evaluation then appears in large type in the center of its square. A check mark in the upper right corner means the AI has calculated the exact result.
 
 <div class="centering_box">
     <img class="pic2" src="img/hint_simple_mode.png">
@@ -753,7 +759,7 @@ You can display the last move made with a small red circle.
 
 ### Display on Discs > Flipped Discs (Previous)
 
-You can display the discs flipped by the previous move. This is useful when you want to look back at which discs were flipped or when displaying the board for commentary.
+This option highlights the discs flipped by the previous move. It also marks the last move with a red circle even when "Last Move" is off. This makes it easier to review a move or explain it to others.
 
 <div class="centering_box">
     <img class="pic2" src="img/flipped_discs_previous.png">
@@ -769,13 +775,15 @@ Clearly displays the discs that will be flipped when a move is made on a hovered
 
 ### Display on Discs > Stable Discs
 
-Displays the stable discs on the board with yellow circles. Note that this cannot calculate all stable discs.
+A stable disc is a disc that cannot flip again, no matter how either player continues. Turn on "Display > On Disc > Stable" to mark stable discs with yellow dots.
 
 <div class="centering_box">
     <img class="pic2" src="img/stable_discs.png">
 </div>
 
-The implementation of this function reuses the part where stable discs are calculated for search within the AI.
+Egaroucid starts with the same method it uses to identify stable discs during search. It may miss a stable disc, but every disc it marks is guaranteed to be stable. Since version 8.0.0, Egaroucid also checks continuations up to seven moves ahead to identify more stable discs.
+
+With 11 or fewer empty squares, Egaroucid checks continuations to the end of the game. If this additional search finishes within 150 milliseconds, it identifies every stable disc. If time runs out, it marks only the discs it has already proved stable.
 
 
 
@@ -804,11 +812,13 @@ You can display the name of the opening that led to the current position in the 
 
 ### Display in Information Area > Timer
 
-You can display the time used by Black and White after the start of the game.
+Black and White each have a timer. With no time limit, each timer shows the time used. With a time limit, it shows the time remaining.
 
 From version 7.8.2, you can manually start, pause, and reset the timer. On a human turn, the timer does not run until you press the start button. On an AI turn, if the timer has not yet been started even once, it starts automatically.
 
-You can set the time limit from "Display > Display in Information Area > Timer (minutes)." If you choose "N/A" at the left edge, there is no time limit. You can choose from 1 to 60 minutes in 1-minute increments. When a player reaches the time limit, that player's time display blinks.
+Choose "Display > On Info Area > Timer (min.)" to set a limit of 1 to 60 minutes in one-minute increments. Choose "N/A" at the far left for unlimited time. A player's timer flashes when time runs out.
+
+The timers and their controls are hidden while <a href="#Display_AI's Focus">AI's Focus</a> is on.
 
 <div class="centering_box">
     <img class="pic2" src="img/timer.png">
@@ -889,6 +899,23 @@ Displays the disc loss for each player over the last 20 moves of the endgame. Yo
 
 
 
+### 10-move prediction
+
+Turn on "Display > 10-move prediction" to see how the board might look in ten moves if both sides play well. A black circle means the square will probably hold a black disc. A white circle predicts a white disc. For example, a white circle on a black disc means that disc is likely to be white in ten moves.
+
+<div class="centering_box">
+    <img class="pic2" src="img/endgame_prediction.png">
+</div>
+
+In this example, the white discs on d6 and g3 have black circles. Both are likely to be black in ten moves. The black circles along the right edge suggest that Black's wing will probably remain intact. Circles can also appear on empty squares.
+
+Egaroucid examines up to 10,000 different sequences of ten moves, excluding passes. A circle appears when the same color occupies a square in at least 70% of the sequences examined. If a game ends before the tenth move, Egaroucid uses the final position. The circles may change as the search progresses.
+
+The prediction uses the equivalent of level 1 play. It considers moves that lose at most four discs each, with a total loss of at most eight discs for both players combined over the ten moves.
+
+You can save this setting in a <a href="#Display_Display Profile">display profile</a> or assign it to a keyboard shortcut, a shortcut button, or an extra mouse button.
+
+
 ### AI's Focus
 
 A function that visualizes which disc is how advantageous for which player. When this function is turned on, some squares will be colored. Orange represents a disc that is advantageous for Black, and blue represents a disc that is advantageous for White. The darker the color, the greater the degree of advantage. Furthermore, when you hover the mouse over a legal move, the good places for that turn among the discs that will be flipped and not flipped by that move are enclosed in a blue square, and the bad places are enclosed in a red square. At that time, a solid square represents a disc that is actually flipped, and a dotted square represents a disc that is not actually flipped.
@@ -941,7 +968,7 @@ You can have the AI play one move from the current position. G is assigned as a 
 
 You can go back and forth between positions. If you can't go back/forward any further, nothing will happen.
 
-In addition, as shortcut keys, you can simply press the right arrow key or the D key to advance the position. You can also press the left arrow key or the A key to go back. Furthermore, the Home key returns to the first position, and the End key advances to the final board position.
+Press the right arrow to go forward one move or the left arrow to go back one move. Home takes you to the first position and End to the last.
 
 Furthermore, you can also go back and forth between positions by dragging the white vertical line displayed on the <a href="#How to Read the Screen_Graph">graph</a> to the left and right.
 
@@ -949,7 +976,7 @@ Furthermore, you can also go back and forth between positions by dragging the wh
 
 ### Return to Randomly Generated Position
 
-If you generate a random position with the <a href="#Operate_Generate Random Position">Generate Random Position</a> function and continue the game from there, you can return to the position immediately after random generation. The default shortcut key is Shift+Home.
+Press Shift+Home to return to the position you started from after using <a href="#Operate_Generate Random Position">Generate Random Board</a>. The same shortcut takes you back to the XOT starting position if you used <a href="#Operate_Generate XOT Position">Generate XOT Position</a>.
 
 
 
@@ -965,7 +992,7 @@ In addition, BackSpace is assigned as a shortcut key.
 
 When you are arranging stones in the human vs. human game setting, if you go back to a position once and play a different move than last time, the evaluation value will be displayed on the graph with a black line (figure below). At this time, the black line is the branch side, and the white line is the main line.
 
-This function is assigned the shortcut key L.
+The default shortcut is Ctrl+L.
 
 <div class="centering_box">
     <img class="pic2" src="img/fork.png">
@@ -982,7 +1009,7 @@ The moves on the branch side will be automatically erased if you go back to a po
 
 Automatically generates a random mid-game position. I implemented it for the purpose of studying Othello, such as generating a position without hints and judging the situation of that position.
 
-Pressing the generate button will automatically generate a mid-game position. By changing the number of generation moves, you can select what move number of the position to generate. You can also set the score range of the generated position. In the image below, it is set to generate a position in the range of +21 to +38 for White, that is, -38 to -21 for Black, after 18 moves have been played. However, since the board is generated so that it is roughly within the score range in the mid-game search, it cannot be guaranteed that the generated board will be strictly within the score range.
+Choose "Operate > Generate Random Board". Set "Moves" to the number of moves to play and "Score Range" to the range you want, then click "Generate". The example below asks for a position after 18 moves with a score of −38 to −21 for Black, equivalent to +21 to +38 for White. Egaroucid checks the score at the selected AI level, so the exact score may fall outside this range.
 
 From version 7.8.1, it is now possible to narrow the width of the score range down to a minimum of 2 discs.
 
@@ -996,29 +1023,27 @@ Ctrl+R is assigned as the default shortcut key for random position generation.
 
 #### How to Choose Moves
 
-In this function, for each move, a move with a disc loss of 6 or less is chosen with a probability of 68%, and a move with a disc loss of 12 or less is chosen with a probability of 95%, so that unexpected positions are unlikely to appear.
+To make repeated large losses in the opening less likely, Egaroucid randomly sets a limit on how many discs a move may lose.
 
-The specific way of choosing a move is as follows.
+For all but the last two moves, Egaroucid chooses a move as follows.
 
-First, for each move up to the specified number of moves - 2, a move is chosen by the following calculation.
+Let $\mathrm{randdst}_{0,6}()$ be a random number drawn from a normal distribution with mean 0 and standard deviation 6. Round it to the nearest integer and take its absolute value to get the allowed loss $E$.
 
-Let $\mathrm{randdst_{0,6}()}$ be a function that randomly outputs a number according to a normal distribution with a mean of 0 and a standard deviation of 6.
+$E=\left|\mathrm{round}\left(\mathrm{randdst}_{0,6}()\right)\right|$
 
-$E=\mathrm{round\left(\mathrm{randdst_{0,6}()}\right)}$
+For example, a draw of $-3.7$ allows any move within four discs of the best move.
 
-to determine the allowable error $E$ as an integer.
-
-For a given position, let the set of evaluation values be $A=\{(v,m)\}$. Here, $v$ is the evaluation value (from the turn player's point of view), and $m$ is the move.
+For the current position, let $A=\{(v,m)\}$ be the set of moves $m$ and their evaluations $v$ from the perspective of the player to move. Let $v_{\mathrm{max}}$ be the best evaluation.
 
 $B=\left\{(v,m)\in A\middle|v\geq v_{\mathrm{max}}-E\right\}$
 
-Create $B$ defined by and select moves with a disc loss of $E$ or less. Note that $v_{\mathrm{max}}$ is the evaluation value of the best move.
+The set $B$ contains all moves that lose at most $E$ discs. Egaroucid chooses one of them at random.
 
-A move is randomly selected from this $B$.
+At this stage Egaroucid uses the book value when available. Otherwise, it looks two moves ahead, as it does at level 1.
 
-Note that since there is no need to choose a strong move here, level 1 search is used. If a Book value is registered, that Book value is used; otherwise, the level-1 equivalent 2-ply evaluation value is used.
+For each of the last two moves, Egaroucid chooses at random among moves whose resulting positions fall within the requested score range. It checks the penultimate move at level 15 or the level selected under <a href="#Settings_Level">Settings > Level</a>, whichever is lower. It checks the final move at the selected level.
 
-From version 7.8.2, Egaroucid now makes a final check, using the configured AI level, to see whether the generated position is within the specified score range. For the last two moves up to the specified number of moves, if there is a move that falls within the specified score range, that move is chosen, and if not, a move close to the score range is chosen. This score-range adjustment uses the AI level set in <a href="#Settings_Level">Settings > Level</a>. The second-to-last move is searched at level 15, and the final move is searched at the configured AI level. However, if the configured AI level is below 15, the second-to-last move is also lowered to the configured AI level. The level 1 used for the earlier moves is also capped so that it does not exceed the configured AI level.
+If no penultimate move meets the target, Egaroucid uses the same random loss limit as for the earlier moves. If no final move meets the target, it starts over from the initial position. If all 40 attempts fail, your current game stays unchanged.
 
 
 
@@ -1058,9 +1083,11 @@ The black line is the line from h1 to a8 (the line where the black discs are lin
 
 ### AI Operation > Stop/Resume Calculating
 
-If the AI's calculation does not finish, pressing the "Stop Calculating" button pauses the calculation. While stopped, "Calculation Stopped" is displayed in the information area. Results that had already been calculated before stopping remain displayed.
+Click "Stop Calculating" or press Q to pause the AI. The information area shows "AI Paused", and the results calculated so far remain visible.
 
 Pressing the "Resume Calculating" button resumes calculation. Hints, best lines, AI focus, Umigame numbers, Book accuracy, game analysis, AI move calculations, and other calculations interrupted while stopped are recalculated as needed after resuming.
+
+This also pauses the <a href="#Display_10-move prediction">10-move prediction</a>. If you resume without changing the position, the prediction continues from where it left off.
 
 <div class="centering_box">
     <img class="pic2" src="img/ai_calculation_stopped.png">
@@ -1081,7 +1108,7 @@ The AI automatically saves the evaluation values of some positions during search
 
 ## Input/Output
 
-These are the functions that can be accessed from here in the menu.
+Open the "In/Out" menu to access the Game Library and the input and output commands.
 
 <div class="centering_box">
     <img class="pic2" src="img/in_out.png">
@@ -1089,9 +1116,13 @@ These are the functions that can be accessed from here in the menu.
 
 ### Game Library
 
-You can manage saved games in a list. The Egaroucid/games folder in the Documents folder is viewed as a library inside Egaroucid.
+The Game Library lists the games in the <code>Egaroucid/games</code> folder under Documents.
 
-You can create folders, rename, move, copy, cut, paste, and delete. Multiple selection and drag and drop are also supported, so when you have many saved games, you can organize them into folders.
+Open "In/Out > Game Library" to see the date, players, result, and memo for each <a href="#Input/Output_Output > Save Game">saved game</a>. Double-click a game to load it. The next time you open the library, it returns to the last folder you viewed.
+
+Long player names and memos may be shortened in the list. The winner's name has a red background and the loser's a blue background. A draw appears in orange. Unfinished games show <code>??-??</code> and have no background color behind the names.
+
+Use the mouse wheel, arrow keys, Page Up, or Page Down to scroll. Click the pencil to edit game information or rename a folder. You can select multiple items and drag them between folders. Before deleting a folder, move or delete everything inside it.
 
 In version 7.8.2, game library operations were reorganized to feel more like Explorer. You can deselect by clicking an empty area, select all with Ctrl+A, and copy, cut, and paste with Ctrl+C/Ctrl+X/Ctrl+V. Also, if you enable the recycle bin, deleted games are first moved to the recycle bin and can then be permanently deleted inside it.
 
@@ -1103,7 +1134,7 @@ In version 7.8.2, game library operations were reorganized to feel more like Exp
 
 ### Input > Input from Clipboard without Specifying Format
 
-This function loads game information in text format. If you copy a character string to the clipboard and then press this button, the game will be immediately reflected on the screen without a screen transition. By default, Ctrl+V is assigned as this shortcut key. This function is the same as "Input text without specifying format," but you can input more quickly with this one.
+Copy the text to the clipboard, then press Ctrl+V or choose "Input > Input any Format from Clipboard" to load it directly on the main screen. To add moves to the current position, use <a href="#Input/Output_Input > Input text without specifying format">Input Text with any format</a> instead.
 
 Egaroucid supports five types of text format input: game record, board format, GGF (Generic Game Format), Othello Quest format, and a general-purpose board + game record format. Egaroucid automatically determines these formats. Please refer to the following for each supported format.
 
@@ -1119,15 +1150,17 @@ This function is for writing game information in a text box and having Egaroucid
 
 Egaroucid supports five types of text format input: game record, board format, GGF (Generic Game Format), Othello Quest format, and a general-purpose board + game record format. Egaroucid automatically determines these formats. The details of each format are as follows.
 
-<b>Game Record Format</b>: You can set the position by inputting the game record in f5D6 format. Case and spaces are ignored. If there is a pass, you can omit the pass or use "PA", "PS", "pa", or "ps" as a character string representing a pass. However, you cannot pass in a position where you cannot pass. Furthermore, you can also input the game record from the position set on the main screen as the start. Egaroucid determines whether to start from the initial position or the set position.
+<b>Game Record Format</b> uses move coordinates such as <code>f5D6</code>. Egaroucid ignores spaces and letter case. You can omit passes or write <code>PA</code> or <code>PS</code> in either case. A pass is valid only when the player has no legal move.
+
+If the sequence is legal from the initial position, Egaroucid starts there. If it is legal only from the current position, Egaroucid appends the moves to that position and keeps the player names and memo. If you are exploring a branch, it adds the moves to that branch and leaves the main line intact.
 
 Example of game record format: <code>f5d6c3d3c4</code>
 
-<b>Board Format</b>: Input the board state with the squares arranged in a single line from a1, b1, c1... to h8. Empty squares are represented as "." or "-", black discs as "X", "x", "B", "b", "0", or "*". and white discs as "O", "o", "W", "w", or "1". They can be mixed, and spaces and line breaks can be included. Finally, enter a character representing black or white for the turn. In the figure below, the tiger opening (f5d6c3d3c4) is input as an example. The input character string is
+<b>Board Format</b> lists the squares in order from a1, b1, c1 through h8. Use "." or "-" for an empty square, "X", "x", "B", "b", "0", or "*" for Black, and "O", "o", "W", "w", or "1" for White. You can mix symbols and include spaces and line breaks. Append one more symbol for the player to move. The example below shows the Tiger opening (f5d6c3d3c4).
 
 Example of board format: <code>------------------XO------XXX------OXX-----O-------------------- O</code>
 
-<b>GGF (Generic Game Format)</b>: A format that can describe various games, not just Othello. Egaroucid also automatically reads player data.
+<b>GGF (Generic Game Format)</b> supports Othello and other games. Egaroucid automatically reads the names of the players from the PB (Black) and PW (White) fields.
 
 Example of GGF: <code>(;GM[Othello]PC[]PB[b_player]PW[w_player]RE[-32]TI[0]TY[8]BO[8  ---------------------------O*------*O---------------------------  *]B[E6]W[F6]B[F5]W[D6]B[C3]W[G4]B[C6]W[F4]B[H4]W[F3]B[G5]W[E3]B[D3]W[C4]B[C5]W[G6]B[H6]W[H3]B[G3]W[E2]B[E1]W[D7]B[D8]W[B3]B[B5]W[F7]B[F8]W[D2]B[D1]W[C7]B[A3]W[H5]B[H2]W[C8]B[F2]W[E8]B[B8]W[E7]B[B4]W[A4]B[A6]W[A5]B[B6]W[H7]B[H8]W[G8]B[G7]W[A8]B[PA]W[A7]B[PA]W[B7]B[PA]W[A2]B[B2]W[G2]B[F1]W[H1]B[PA]W[A1]B[C2]W[G1]B[B1]W[C1];)</code>
 
@@ -1147,7 +1180,7 @@ For example, you can also input the game record that can be copied in PlayOK: <c
 
 You can search for and import public Othello Quest games by user name. Enter a user name, choose the game mode from 5 minutes, 1 minute, or XOT, and search.
 
-In the search results, you can check the game date and time, players, result, and other information. When you select and import a game, that game is reflected on the Egaroucid board. You can save the selected game from "Save to Game Library" by choosing a destination folder. The last searched user name and game mode are remembered.
+The results show the date, players, and outcome of each game. Double-click a game to load it on the board. To save selected games, click "Save to Game Library" and choose a folder. Egaroucid remembers the last user name and game mode you searched for.
 
 <div class="centering_box">
     <img class="pic2" src="img/othello_quest_menu.png">
@@ -1160,9 +1193,9 @@ In the search results, you can check the game date and time, players, result, an
 
 ### Input > Edit Board
 
-You can manually set the state of the discs on the board. Select the "Color" checkbox on the center right of the screen and click on the board on the left to place the discs as you like. Finally, select the turn as black or white and press "Import" to reflect it. The turn is the same as the turn before editing by default.
+Under "Color" on the right, select Black, White, or Empty. Click a square on the board to place or remove a disc. When you finish, click "Import as Black's Turn" or "Import as White's Turn" according to who moves next.
 
-As shortcut keys, I have assigned the B key for black, the W key for white, and the E key for empty squares to change the color to be placed. You can also import with Enter and go back with Esc.
+Press B for Black, W for White, or E for Empty. Enter imports the position with Black to move if the total disc count is even and White to move if it is odd. If a pass or another event has changed the turn, click the appropriate import button instead. Press Esc to go back.
 
 From version 7.8.2, you can use the "Update following positions" option. When you go back to a position and edit the board, turning this option on before importing applies the edit not only to the current position but also to the following positions. This is useful when you want to correct an earlier input mistake from the middle of the game record.
 
@@ -1170,27 +1203,6 @@ From version 7.8.2, you can use the "Update following positions" option. When yo
     <img class="pic2" src="img/edit_board.png">
     <img class="pic2" src="img/edit_board_following_positions.png">
 </div>
-
-
-### Input > Load Game
-
-Egaroucid can <a href="#Input/Output_Output > Save Game">save a game in its own format</a>. This is the function to load that game.
-
-The save date and time, players, result, and memo are displayed together, so you can load it by double-clicking. You can also delete the game by pressing the X mark in the upper left.
-
-If there are many games, you can scroll. In addition to the mouse wheel, you can also scroll with the up and down buttons and the Page Up and Page Down buttons. Folder division and sorting by drag and drop are possible. Furthermore, you can edit the game file and folder names on the spot from the pencil button. An empty folder will have an X button in the upper left, and you can delete it, but you cannot delete a file that contains something. In that case, you can delete it by dragging and dropping what's inside or deleting it.
-
-If the player name or memo is long, it will be omitted as appropriate. Also, the name of the winning player is displayed in red, and the name of the losing player is displayed in blue. A draw is orange. For games that are not saved to the end, the score is displayed as ??-??, and the background color of the name is not applied.
-
-From version 7.8.1, the folder that was open just before is remembered. When you reopen the Load Game screen, you can search from the folder you were looking at last time.
-
-<div class="centering_box">
-    <img class="pic2" src="img/import_game.png">
-    <img class="pic2" src="img/import_game_dd.png">
-    <img class="pic2" src="img/import_game_edit_game.png">
-</div>
-
-
 
 
 ### Input > Input Bitboard
@@ -1218,7 +1230,7 @@ In Egaroucid, the least significant bit is h8, and the most significant bit is a
 
 You can easily copy the game record up to the position displayed in the <a href="#How to Read the Screen_Board">board area</a>.
 
-This is a function corresponding to <a href="#Input/Output_Input > Input Game Record">Input Game Record</a>.
+To load the copied moves, use the game record format in <a href="#Input/Output_Input > Input text without specifying format">Input Text with any format</a>.
 
 Ctrl+C is assigned as a shortcut.
 
@@ -1230,9 +1242,9 @@ You can copy a game record in this format.
 
 ### Output > Copy Board as String
 
-You can copy the position displayed in the <a href="#How to Read the Screen_Board">board area</a> as a string.
+Press Ctrl+Shift+C to copy the position in the <a href="#How to Read the Screen_Board">board area</a> as a string.
 
-This is a function corresponding to <a href="#Input/Output_Input > Input Board">Input Board</a>.
+To load the copied position, use the board format in <a href="#Input/Output_Input > Input text without specifying format">Input Text with any format</a>.
 
 You can copy board information in this format.
 
@@ -1242,7 +1254,7 @@ You can copy board information in this format.
 
 ### Output > Screenshot
 
-You can take a screenshot of the board. In addition to copying the image to the clipboard, the image is saved with the date and time + game record as the file name. The default save location is the Egaroucid/screenshots folder in the Documents folder. The save location can be freely changed in "Output > Screenshot > Change Save Location".
+"Screen Shot" saves the board as a PNG and copies the image to the clipboard. On Windows, it also copies the file so you can paste it into a folder in File Explorer. The filename contains the date, time, and game record. The default folder is <code>Egaroucid/screenshots</code> under Documents. To choose another folder, open "Output > Screen Shot > Change Saving Place".
 
 The resolution of the image depends on the size of the Egaroucid screen. If you want a high-resolution image, please maximize the screen before taking a screenshot.
 
@@ -1256,7 +1268,7 @@ The resolution of the image depends on the size of the Egaroucid screen. If you 
 
 ### Output > Edit Board Image
 
-You can freely mark the Othello board and save the image. It is intended for use in Othello commentary booklets, etc.
+Press Ctrl+Shift+S to open "Edit Board Image". You can mark up the board and save a diagram for a lesson, booklet, or game commentary.
 
 Select a mark from the palette on the right, then click a disc or square to draw it. Squares, stars, and circles are available in black, white, or outline styles. A disc-flip symbol is also available. To remove a mark, select the same type and click its square again.
 
@@ -1270,15 +1282,19 @@ You cannot change the placement of stones on this screen, so please create the s
 
 Use "Coordinates" to include or exclude coordinates. Set "Color" to "Monochrome" for black-and-white printing. For color images, "Outer Frame" lets you choose white or dark gray.
 
-The selected mark type, coordinate visibility, color mode, and outer frame color are remembered automatically for the next time you open this screen. These settings are also retained after closing and restarting Egaroucid.
+Under "File Format", choose PNG, SVG, EPS, or PDF. The default is PNG.
+
+Egaroucid remembers the selected mark, coordinate visibility, color mode, outer frame color, and file format, even after you restart the application.
 
 Marks and arrows are retained for each position in the currently open game. After choosing "Back" or visiting another position, you can return to the same position's editor and continue editing. They are cleared when you start a new game, load another game, or close Egaroucid. Use "Save" to keep a diagram as an image.
 
-"Save" saves the image to a file and copies it to the clipboard. The default save destination is the Egaroucid/screenshots folder in the Documents folder, and the file name is the date and time + game record. If you want to change the save location, please change it from "Output > Screenshot > Change Save Location".
+Click "Save" to save the diagram in the selected format. The filename contains the date, time, and game record. The default folder is <code>Egaroucid/screenshots</code> under Documents. To change it, choose "Output > Screen Shot > Change Saving Place".
+
+On Windows, Egaroucid copies the saved file to the clipboard for all four formats. For PNG, it also copies the image itself so you can paste it directly into an image editor. On other platforms, only PNG image data goes to the clipboard.
 
 I assigned Esc as a shortcut key for "Back".
 
-The resolution of the image depends on the size of the Egaroucid screen. If you want a high-resolution image, please maximize the screen before saving the image.
+PNG resolution depends on the size of the Egaroucid window. Maximize the window before saving for a higher-resolution PNG. SVG, EPS, and PDF are vector formats that scale independently of the window size, making them suitable for enlargement and printing.
 
 <div class="centering_box">
     <img class="pic2" src="img/edit_board_image.png">
@@ -1292,7 +1308,9 @@ The resolution of the image depends on the size of the Egaroucid screen. If you 
 
 Saves the game in Egaroucid's original format. The final result, graph information, and elapsed time since the start of the game are also automatically saved.
 
-Write the names and memos of the black and white players and save with the "Save Main Line" button. In addition, "Save up to Set Position" allows you to save information up to the position displayed in the <a href="#How to Read the Screen_Board">board area</a>. In other words, if you go back to a position and then save the game with this button, it will be saved up to the point where you went back.
+Enter the names of the players and a memo, then click "Save main line" to choose a destination folder. Even if you have stepped back to an earlier position, Egaroucid saves the entire main line.
+
+To save the branch you are exploring as the main line, first choose <a href="#Operate_Save This Branch">Operate > Save this Branch</a>. This replaces the rest of the original main line. If you want to keep both, save the original main line before switching.
 
 You can copy and paste with Ctrl+V. As shortcut keys, you can switch the input area with the Tab key and perform the "Back" operation with Esc. Cursor movement is supported from version 6.5.2. There is a limit of 10,000 characters for memo input.
 
@@ -1300,7 +1318,7 @@ From version 7.7.0, you can now create folders arbitrarily. Select the save dest
 
 From version 7.8.2, selecting a save destination and organizing games after saving are handled with the same mechanism as the <a href="#Input/Output_Game Library">Game Library</a>. Games imported from Othello Quest can also be saved to the same library.
 
-If you want to load a game, please check the list from <a href="#Input/Output_Input > Load Game">Load Game</a> and load it.
+To load a saved game, double-click it in <a href="#Input/Output_Game Library">In/Out > Game Library</a>.
 
 The data is saved in the Egaroucid/games folder in the Documents folder.
 
@@ -1425,7 +1443,7 @@ Adds the game record up to the current position to the Book up to the specified 
 
 ### Book Operation > Fix Book
 
-A function that recalculates the connections of the positions registered in the book, calculates the book value from the end in a negamax manner, and deletes the positions that are isolated from the initial position. In addition, this function also updates the <a href="#Display_Display on Legal Moves > Book Line Number">line number information</a> of the book at the same time.
+This command rebuilds the links between positions in the book, works backward from the leaves to calculate book values using negamax, and removes positions unreachable from the initial position. It also updates the <a href="#book-accuracy">line counts</a>.
 
 The corrected book is automatically saved when Egaroucid is closed.
 
@@ -1462,7 +1480,7 @@ Increasing the level or increasing the allowable error will greatly increase the
 
 ### Book Operation > Recalculate Line Numbers
 
-Recalculates the number of lines in the Book (how many positions are registered ahead of that position). If the [Book Accuracy](#Display_Display on Legal Moves > Book Accuracy) is displayed, you can see that the value has been updated.
+This command recalculates the number of lines in the book for each position. Turn on <a href="#book-accuracy">Book Accuracy</a> to see the updated values.
 
 
 
