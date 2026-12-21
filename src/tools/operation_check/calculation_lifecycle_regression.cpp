@@ -56,6 +56,10 @@ struct Data {
 struct Scene {
     Data data;
     struct {
+        int stops = 0;
+        void stop() { ++stops; }
+    } display_stability, prediction;
+    struct {
         bool ai_thinking = false, analyzing = false;
         bool random_board_generator_calculating = false;
         bool hint_calculating = false, hint_calculated = false, pv_calculating = false, pv_calculated = false;
@@ -176,7 +180,11 @@ void check_random_lifecycle() {
     scene.request_random_board();
     scene.ai_status.random_board_generator_future.wait();
     require_history_preserved(scene);
+    const int stability_stops = scene.display_stability.stops;
+    const int prediction_stops = scene.prediction.stops;
     scene.pause_calculating();
+    require(scene.display_stability.stops == stability_stops + 1 && scene.prediction.stops == prediction_stops + 1,
+            "pause did not stop stability and prediction calculations");
     require(!global_searching && !scene.ai_status.random_board_generator_calculating
             && scene.random_board_generation_interrupted,
             "pause did not cancel random generation and release its input lock");
