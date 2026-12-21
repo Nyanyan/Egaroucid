@@ -164,7 +164,7 @@ int fill_public_moves_from_internal_mask(uint64_t internal_mask, int moves_out[H
 extern "C" {
 
 const char *egaroucid_version(void) {
-    return EGAROUCID_ENGINE_VERSION;
+    return EGAROUCID_LIBRARY_VERSION;
 }
 
 egaroucid_status egaroucid_global_init(const char *resource_dir) {

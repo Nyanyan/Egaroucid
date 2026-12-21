@@ -1,6 +1,6 @@
 # Common
 cmake_minimum_required(VERSION 3.25)
-project(Egaroucid LANGUAGES CXX VERSION 7.9.0)
+project(Egaroucid LANGUAGES CXX VERSION 8.0.0)
 
 option(BUILD_ENGINE_LIB "Build Egaroucid engine library" OFF)
 option(BUILD_CONSOLE "Build Egaroucid console executable" ON)
@@ -171,7 +171,10 @@ if(BUILD_ENGINE_LIB)
         PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/src
     )
-    target_compile_definitions(egaroucid PRIVATE EGAROUCID_BUILDING_DLL)
+    target_compile_definitions(egaroucid PRIVATE
+        EGAROUCID_BUILDING_DLL
+        EGAROUCID_LIBRARY_VERSION="${PROJECT_VERSION}"
+    )
     if(NOT BUILD_SHARED_LIBS)
         target_compile_definitions(egaroucid PUBLIC EGAROUCID_STATIC)
     else()

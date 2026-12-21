@@ -14,8 +14,8 @@
 /*
     @brief version settings
 */
-#define EGAROUCID_ENGINE_VERSION "7.9"
-#define USE_BETA_VERSION true
+#define EGAROUCID_ENGINE_VERSION "8.0"
+#define USE_BETA_VERSION false
 
 
 // OS
