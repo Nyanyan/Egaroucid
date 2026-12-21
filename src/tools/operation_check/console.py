@@ -139,6 +139,20 @@ def gtp(ctx):
         require(replies[i] == ("=", "black") and set(replies[i + 1][1].lower().split()) == Board().legal(),
                 "GTP rejection or candidate query changed the side or legal moves")
     require(replies[8][0] == "?", "GTP candidate query appended history")
+    replies = gtp_responses(ctx, ["play black pass", side, "undo", "quit"])
+    require(replies[1][0] == "?" and replies[2] == ("=", "black") and replies[3][0] == "?",
+            "Illegal GTP pass accepted or changed history")
+    forced = ["play B d3", "play W c3", "play B b3", "play W b2", "play B f5", "play W a3", "play B a1", "play W c1"]
+    for command, response in (("genmove B", "PASS"), ("play B pass", "")):
+        replies = gtp_responses(ctx, [*forced, "reg_genmove B", side, command, side, legal,
+                                      "undo", side, legal, "undo", side, legal, "quit"])
+        require(all(status == "=" for status, _ in replies.values()), f"GTP error during {command}")
+        require(replies[9][1] == "PASS" and replies[10][1] == "black", "Query played a forced pass")
+        require(replies[11][1] == response and replies[12][1] == "white" and set(replies[13][1].split()) == {"F6", "E3"},
+                f"{command} did not pass to white")
+        require(replies[15][1] == "black" and replies[16][1] == "pass", f"Undo skipped the pass after {command}")
+        require(replies[18][1] == "white" and set(replies[19][1].split()) == {"E3", "C1", "B1"},
+                f"Second undo did not restore the position before c1 after {command}")
 
 
 def solve_file(ctx):

@@ -184,9 +184,11 @@ void gtp_play(int id, std::string arg, Board_info *board) {
     }
     Board position = gtp_position_for(*board, player);
     if (policy == GTP_POLICY_PASS) {
+        if (position.get_legal() || position.is_end()) {
+            std::cout << gtp_error_head(id) << " illegal move" << GTP_ENDL;
+            return;
+        }
         position.pass();
-        board->board = position;
-        board->player = player ^ 1;
     } else{
         Flip flip;
         if ((position.get_legal() & (1ULL << policy)) == 0ULL) { // occupied cells are also rejected
@@ -195,8 +197,8 @@ void gtp_play(int id, std::string arg, Board_info *board) {
         }
         calc_flip(&flip, &position, policy);
         position.move_board(&flip);
-        gtp_record_position(*board, position, player ^ 1);
     }
+    gtp_record_position(*board, position, player ^ 1);
     std::cout << gtp_head(id) << GTP_ENDL;
 }
 
@@ -209,6 +211,10 @@ void gtp_genmove(int id, std::string arg, Board_info *board, Options *options, b
     Board position = gtp_position_for(*board, player);
     const uint64_t legal = position.get_legal();
     if (legal == 0ULL) {
+        if (play_move && !position.is_end()) {
+            position.pass();
+            gtp_record_position(*board, position, player ^ 1);
+        }
         std::cout << gtp_head(id) << " PASS" << GTP_ENDL;
         return;
     }
