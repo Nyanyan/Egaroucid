@@ -27,27 +27,7 @@ double CalculateScale(const Vec2& baseSize, const Vec2& currentSize) {
 }
 
 #if !GUI_OPEN_CONSOLE
-    class Logger_cerr {
-        private:
-            std::stringstream logger_stream;
-            std::mutex logger_mtx;
-            String logger_String;
-
-        public:
-            Logger_cerr() {
-                std::cerr.rdbuf(logger_stream.rdbuf());
-            }
-
-            String get_last_line() {
-                std::unique_lock{logger_mtx};
-                std::string log_line;
-                while (getline(logger_stream, log_line)) {
-                    logger_String = Unicode::Widen(log_line);
-                }
-                logger_stream.clear(std::stringstream::goodbit);
-                return logger_String;
-            }
-    };
+    #include "gui/function/log_buffer.hpp"
 #endif 
 
 /*
@@ -72,7 +52,8 @@ void Main() {
     #if GUI_OPEN_CONSOLE
         Console.open();
     #else
-        Logger_cerr logger;
+        Gui_log_buffer logger(std::cerr);
+        std::string log_line;
         String logger_String;
     #endif
     
@@ -143,7 +124,9 @@ void Main() {
 
         // log
         #if !GUI_OPEN_CONSOLE
-            logger_String = logger.get_last_line();
+            if (logger.take_line(log_line)) {
+                logger_String = Unicode::Widen(log_line);
+            }
             operation_check.log(logger_String);
             if (scene_manager.get()->menu_elements.show_log || scene_manager.get()->window_state.loading) {
                 scene_manager.get()->fonts.font(logger_String).draw(12, Arg::bottomLeft(8, WINDOW_SIZE_Y - 5), scene_manager.get()->colors.white);
