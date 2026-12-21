@@ -26,6 +26,12 @@
 */
 
 #pragma once
+
+#ifndef EGAROUCID_NNUE_W128_VPDPBUSD
+#define EGAROUCID_NNUE_W128_VPDPBUSD 0
+#endif
+static_assert(EGAROUCID_NNUE_W128_VPDPBUSD == 0 || EGAROUCID_NNUE_W128_VPDPBUSD == 1);
+
 #include <string>
 #include "pv_ordering_config.hpp"
 

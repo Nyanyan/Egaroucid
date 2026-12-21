@@ -254,7 +254,11 @@ inline void print_build_info(std::ostream &os) {
     os << "build pattern evaluation gather" << std::endl;
 #endif
 
+#if EGAROUCID_NNUE_PACKED_W128_SUM
+    os << "build experiment EGAROUCID_NNUE_PACKED_W128_SUM=1" << std::endl;
+#endif
     os << "build flags";
+    BUILD_INFO_PRINT_MACRO(os, EGAROUCID_NNUE_W128_VPDPBUSD);
     BUILD_INFO_PRINT_MACRO(os, INCLUDE_GGS);
     BUILD_INFO_PRINT_MACRO(os, IS_GGS_TOURNAMENT);
     BUILD_INFO_PRINT_MACRO(os, IS_GGS_3MIN);

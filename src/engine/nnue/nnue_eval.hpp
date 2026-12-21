@@ -53,6 +53,10 @@
 #define EGAROUCID_NNUE_SCOPE 1
 #endif
 
+#ifndef EGAROUCID_NNUE_PACKED_W128_SUM
+#define EGAROUCID_NNUE_PACKED_W128_SUM 0
+#endif
+
 namespace nnue {
 
 constexpr int N_BUCKETS = 15;
@@ -78,9 +82,15 @@ struct Weights {
     int H = 0;
     int16_t *ft = nullptr;            // [rows][W] (int16 first layer, file version 1)
     int8_t *ft8 = nullptr;            // [rows][W] (int8 first layer, file version 2, residual only)
+#if EGAROUCID_NNUE_PACKED_W128_SUM
+    uint16_t *ft8_w128 = nullptr;      // [rows][4 groups][16 packed channel pairs]
+#endif
     int ft_shift = 0;                 // int8 rows are in 1 / (512 >> ft_shift)
     alignas(32) int16_t ft_bias[MAX_W];
     int16_t *l1_w = nullptr;          // [buckets][H][W/2], widened from int8
+#if EGAROUCID_NNUE_W128_VPDPBUSD
+    int8_t *l1_w128 = nullptr;        // replaces l1_w for W128: [bucket][16 quartets][H][4]
+#endif
     int32_t l1_b[N_BUCKETS][H_FIXED];
     int32_t out_w[N_BUCKETS][H_FIXED];  // widened from int16
     int32_t out_b[N_BUCKETS];
@@ -124,11 +134,38 @@ inline void aligned_free64(void *memory) {
 }
 #endif
 
+#if EGAROUCID_NNUE_PACKED_W128_SUM
+// Rebuilt after loading and again after the production feature-row permutation.
+// Retain ft8 for other shapes and for bit-exact reference checks.
+inline bool rebuild_w128_packed(Weights &w) {
+    if (w.ft8_w128) { aligned_free64(w.ft8_w128); w.ft8_w128 = nullptr; }
+    if (!w.ft8 || w.W != 128 || w.input_squares) return true;
+    auto *packed = static_cast<uint16_t*>(aligned_alloc64(size_t(NNUE_N_ROWS) * 128 + 64));
+    if (!packed) return false;
+    for (size_t r = 0; r < NNUE_N_ROWS; ++r) {
+        const auto *row = w.ft8 + r * 128;
+        for (int g = 0; g < 4; ++g)
+            for (int j = 0; j < 16; ++j)
+                packed[r * 64 + g * 16 + j] =
+                    (uint16_t(uint8_t(row[g * 32 + j + 16])) << 8) |
+                    uint8_t(int(row[g * 32 + j]) + 128);
+    }
+    w.ft8_w128 = packed;
+    return true;
+}
+#endif
+
 template <typename T>
 inline bool read_array(std::ifstream &ifs, T *dst, size_t n) {
     ifs.read(reinterpret_cast<char*>(dst), n * sizeof(T));
     return (bool)ifs;
 }
+
+#if EGAROUCID_NNUE_W128_VPDPBUSD
+inline size_t l1_w128_index(int bucket, int h, int k) {
+    return ((size_t(bucket) * 16 + k / 4) * H_FIXED + h) * 4 + k % 4;
+}
+#endif
 
 #if USE_SIMD
 inline void init_incremental();
@@ -154,12 +191,18 @@ inline bool init_weights(Weights &w, const std::string &file, bool show_log) {
         return false;
     }
     // a reload starts from an empty object (a version-1 file must not keep version-2 int8 rows)
+#if EGAROUCID_NNUE_W128_VPDPBUSD
+    if (w.l1_w128) { aligned_free64(w.l1_w128); w.l1_w128 = nullptr; }
+#endif
     for (void **ptr : {(void**)&w.ft, (void**)&w.ft8, (void**)&w.l1_w, (void**)&w.lin, (void**)&w.packed}) {
         if (*ptr) {
             aligned_free64(*ptr);
             *ptr = nullptr;
         }
     }
+#if EGAROUCID_NNUE_PACKED_W128_SUM
+    if (w.ft8_w128) { aligned_free64(w.ft8_w128); w.ft8_w128 = nullptr; }
+#endif
     w.loaded = false;
     w.mode = head[1];
     w.W = head[4];
@@ -193,6 +236,15 @@ inline bool init_weights(Weights &w, const std::string &file, bool show_log) {
     } else {
         w.ft = (int16_t*)aligned_alloc64(rows * W * sizeof(int16_t) + 64);
     }
+#if EGAROUCID_NNUE_W128_VPDPBUSD
+    if (W == 128) {
+        w.l1_w128 = static_cast<int8_t*>(aligned_alloc64(size_t(N_BUCKETS) * H_FIXED * 64));
+        if (!w.l1_w128) {
+            std::cerr << "[ERROR] [FATAL] NNUE failed to allocate l1_w128 for " << file << std::endl;
+            return false;
+        }
+    } else
+#endif
     w.l1_w = (int16_t*)aligned_alloc64((size_t)N_BUCKETS * H_FIXED * (half > 0 ? half : 1) * sizeof(int16_t));
     w.lin = (int16_t*)aligned_alloc64((size_t)N_BUCKETS * rows * sizeof(int16_t));
     std::memset(w.l1_b, 0, sizeof(w.l1_b));
@@ -211,6 +263,12 @@ inline bool init_weights(Weights &w, const std::string &file, bool show_log) {
     }
     for (int b = 0; b < N_BUCKETS; ++b) {
         for (int h = 0; h < H; ++h) {
+#if EGAROUCID_NNUE_W128_VPDPBUSD
+            if (W == 128) {
+                for (int k = 0; k < 64; ++k)
+                    w.l1_w128[l1_w128_index(b, h, k)] = l1[((size_t)b * H + h) * 64 + k];
+            } else
+#endif
             for (int k = 0; k < half; ++k) w.l1_w[((size_t)b * H_FIXED + h) * half + k] = l1[((size_t)b * H + h) * half + k];
             w.l1_b[b][h] = l1b[b * H + h];
             w.out_w[b][h] = ow[b * H + h];
@@ -239,6 +297,9 @@ inline bool init_weights(Weights &w, const std::string &file, bool show_log) {
     }
 #if USE_SIMD
     init_incremental();
+#endif
+#if EGAROUCID_NNUE_PACKED_W128_SUM
+    if (!rebuild_w128_packed(w)) return false;
 #endif
     w.loaded = true;
     if (show_log) {
@@ -373,9 +434,16 @@ inline int64_t forward_scalar(const int idx[NNUE_N_INSTANCES], int bucket, const
     }
     int64_t oacc = w.out_b[bucket];
     for (int h = 0; h < H_FIXED; ++h) {
-        const int16_t *row = w.l1_w + ((size_t)bucket * H_FIXED + h) * half;
         int32_t s = w.l1_b[bucket][h];
-        for (int k = 0; k < half; ++k) s += x[k] * row[k];
+#if EGAROUCID_NNUE_W128_VPDPBUSD
+        if (W == 128) {
+            for (int k = 0; k < 64; ++k) s += x[k] * w.l1_w128[l1_w128_index(bucket, h, k)];
+        } else
+#endif
+        {
+            const int16_t *row = w.l1_w + ((size_t)bucket * H_FIXED + h) * half;
+            for (int k = 0; k < half; ++k) s += x[k] * row[k];
+        }
         int32_t z = s >> 6;
         z = z < 0 ? 0 : (z > 127 ? 127 : z);
         oacc += (int64_t)z * w.out_w[bucket][h];
@@ -420,6 +488,35 @@ struct Trunk {
     alignas(32) int32_t z[H_FIXED];
 };
 
+#if EGAROUCID_NNUE_W128_VPDPBUSD
+// Each dword broadcasts four adjacent x values. Each YMM weight tile supplies
+// the same quartet for eight outputs. Split even/odd quartets for two independent
+// chains per tile. All partial sums are bounded by 64 * 127 * 128 = 1040384.
+inline void dot_w128(const __m256i *x, const int8_t *weights8, __m256i *dots) {
+    constexpr int G = H_FIXED / 8;
+    alignas(32) int32_t words[16];
+    for (int i = 0; i < 2; ++i) {
+        const __m256i bytes = _mm256_packus_epi16(x[2 * i], x[2 * i + 1]);
+        // packus is lane-local: restore the original channel order.
+        _mm256_store_si256((__m256i*)(words + 8 * i), _mm256_permute4x64_epi64(bytes, 0xd8));
+    }
+    const auto *tiles = reinterpret_cast<const __m256i*>(weights8);
+    __m256i even[G] = {}, odd[G] = {};
+#ifdef __clang__
+#pragma clang loop unroll(full)
+#endif
+    for (int q = 0; q < 16; q += 2) {
+        const __m256i a = _mm256_set1_epi32(words[q]);
+        const __m256i b = _mm256_set1_epi32(words[q + 1]);
+        for (int g = 0; g < G; ++g) {
+            even[g] = _mm256_dpbusd_epi32(even[g], a, _mm256_load_si256(tiles + q * G + g));
+            odd[g] = _mm256_dpbusd_epi32(odd[g], b, _mm256_load_si256(tiles + (q + 1) * G + g));
+        }
+    }
+    for (int g = 0; g < G; ++g) dots[g] = _mm256_add_epi32(even[g], odd[g]);
+}
+#endif
+
 // pairwise product and the bucket's hidden and output layers: oacc (t: also keep the features)
 template <int W>
 inline int64_t head_packed(const __m256i *acc, int bucket, const Weights &w = weights, Trunk *t = nullptr) {
@@ -437,17 +534,29 @@ inline int64_t head_packed(const __m256i *acc, int bucket, const Weights &w = we
             _mm256_store_si256((__m256i*)&t->x[v * 16], x[v]);
         }
     }
-    const int16_t *l1 = w.l1_w + (size_t)bucket * H_FIXED * HALF;
+#if EGAROUCID_NNUE_W128_VPDPBUSD
+    __m256i dots[H_FIXED / 8];
+    if constexpr (W == 128) dot_w128(x, w.l1_w128 + size_t(bucket) * H_FIXED * 64, dots);
+#endif
     __m256i o = _mm256_setzero_si256();
     for (int g = 0; g < H_FIXED / 8; ++g) {  // 8 outputs at a time keeps the partial sums in registers
-        __m256i s[8];
-        for (int h = 0; h < 8; ++h) {
-            const int16_t *row = l1 + (8 * g + h) * HALF;
-            __m256i t = _mm256_madd_epi16(x[0], _mm256_loadu_si256((const __m256i*)row));
-            for (int v = 1; v < NX; ++v) t = _mm256_add_epi32(t, _mm256_madd_epi16(x[v], _mm256_loadu_si256((const __m256i*)(row + v * 16))));
-            s[h] = t;
+        __m256i zs;
+#if EGAROUCID_NNUE_W128_VPDPBUSD
+        if constexpr (W == 128) {
+            zs = dots[g];
+        } else
+#endif
+        {
+            const int16_t *l1 = w.l1_w + (size_t)bucket * H_FIXED * HALF;
+            __m256i s[8];
+            for (int h = 0; h < 8; ++h) {
+                const int16_t *row = l1 + (8 * g + h) * HALF;
+                __m256i t = _mm256_madd_epi16(x[0], _mm256_loadu_si256((const __m256i*)row));
+                for (int v = 1; v < NX; ++v) t = _mm256_add_epi32(t, _mm256_madd_epi16(x[v], _mm256_loadu_si256((const __m256i*)(row + v * 16))));
+                s[h] = t;
+            }
+            zs = hsum8_epi32(s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7]);
         }
-        __m256i zs = hsum8_epi32(s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7]);
         zs = _mm256_add_epi32(zs, _mm256_loadu_si256((const __m256i*)&w.l1_b[bucket][8 * g]));
         zs = _mm256_min_epi32(_mm256_max_epi32(_mm256_srai_epi32(zs, 6), _mm256_setzero_si256()), _mm256_set1_epi32(127));
         if (t) _mm256_store_si256((__m256i*)&t->z[8 * g], zs);
@@ -465,12 +574,48 @@ inline int64_t head_packed(const __m256i *acc, int bucket, const Weights &w = we
 #define EGAROUCID_NNUE_PREFETCH 12
 #endif
 
+#if EGAROUCID_NNUE_PACKED_W128_SUM
+// Exact raw signed sums of 64 rows. S may wrap; subtraction recovers each
+// low channel modulo 2^16, and its true sum fits in a signed 16-bit lane.
+inline void sum_w128_packed(const int idx[NNUE_N_INSTANCES], __m256i *sum, const Weights &w) {
+    static_assert(NNUE_N_INSTANCES == 64);
+    __m256i s[4], h[4];
+    for (int g = 0; g < 4; ++g) s[g] = h[g] = _mm256_setzero_si256();
+#if EGAROUCID_NNUE_PREFETCH < 0
+    for (int i = 0; i < NNUE_N_INSTANCES; ++i)
+        _mm_prefetch((const char*)(w.ft8_w128 + size_t(idx[i]) * 64), _MM_HINT_T0);
+#endif
+    for (int i = 0; i < NNUE_N_INSTANCES; ++i) {
+#if EGAROUCID_NNUE_PREFETCH > 0
+        if (i + EGAROUCID_NNUE_PREFETCH < NNUE_N_INSTANCES)
+            _mm_prefetch((const char*)(w.ft8_w128 + size_t(idx[i + EGAROUCID_NNUE_PREFETCH]) * 64), _MM_HINT_T0);
+#endif
+        const auto *row = reinterpret_cast<const __m256i*>(w.ft8_w128 + size_t(idx[i]) * 64);
+        for (int g = 0; g < 4; ++g) {
+            const __m256i word = _mm256_load_si256(row + g);
+            s[g] = _mm256_add_epi16(s[g], word);
+            h[g] = _mm256_add_epi16(h[g], _mm256_srai_epi16(word, 8));
+        }
+    }
+    for (int g = 0; g < 4; ++g) {
+        sum[g * 2] = _mm256_sub_epi16(_mm256_sub_epi16(s[g], _mm256_slli_epi16(h[g], 8)), _mm256_set1_epi16(8192));
+        sum[g * 2 + 1] = h[g];
+    }
+}
+#endif
+
 // first layer from int8 rows: one cache line per row for W = 64
 template <int W>
 inline void accumulate_packed8(const int idx[NNUE_N_INSTANCES], __m256i *acc, const Weights &w = weights) {
     constexpr int NV = W / 16;
     __m256i a8[NV];
     for (int v = 0; v < NV; ++v) a8[v] = _mm256_setzero_si256();
+#if EGAROUCID_NNUE_PACKED_W128_SUM
+    if constexpr (W == 128) {
+        if (w.ft8_w128) sum_w128_packed(idx, a8, w);
+    }
+    if (W != 128 || !w.ft8_w128) {
+#endif
 #if EGAROUCID_NNUE_PREFETCH < 0
     for (int i = 0; i < NNUE_N_INSTANCES; ++i) _mm_prefetch((const char*)(w.ft8 + (size_t)idx[i] * W), _MM_HINT_T0);
 #endif
@@ -481,6 +626,9 @@ inline void accumulate_packed8(const int idx[NNUE_N_INSTANCES], __m256i *acc, co
         const __m128i *row = (const __m128i*)(w.ft8 + (size_t)idx[i] * W);
         for (int v = 0; v < NV; ++v) a8[v] = _mm256_add_epi16(a8[v], _mm256_cvtepi8_epi16(_mm_load_si128(row + v)));
     }
+#if EGAROUCID_NNUE_PACKED_W128_SUM
+    }
+#endif
     const __m256i lo = _mm256_set1_epi16(-4095), hi = _mm256_set1_epi16(4095);
     const __m128i shift = _mm_cvtsi32_si128(w.ft_shift);
     for (int v = 0; v < NV; ++v) {

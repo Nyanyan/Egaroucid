@@ -945,6 +945,15 @@ inline bool evaluate_init(const char* file, const char* mo_end_nws_file, bool sh
 #ifdef EGAROUCID_NNUE_REUSE16
     if (!reorder_nnue_feature_rows()) return false;
     nnue::board_indices = nnue_rows_from_board;
+#if EGAROUCID_NNUE_PACKED_W128_SUM
+    if (!nnue::rebuild_w128_packed(nnue::weights)) return false;
+#ifdef EGAROUCID_NNUE_HAS_LARGE
+    if (!nnue::rebuild_w128_packed(nnue::weights_large)) return false;
+#endif
+#ifdef EGAROUCID_NNUE_MPC_UNCERTAINTY
+    if (!nnue::rebuild_w128_packed(nnue::uncertainty_weights)) return false;
+#endif
+#endif
 #endif
 #endif
     if (!initialize_auto_move_ordering_models(file, show_log)) return false;
