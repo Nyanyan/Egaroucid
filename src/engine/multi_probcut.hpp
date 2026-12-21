@@ -1153,6 +1153,51 @@ inline Mpc_net_margins mpc_net_margins(int group, double z, double u, int n_disc
         z, u, n_discs, deep_depth, shallow_depth, static_value, group == MPC_NET_MID_SHALLOW);
 }
 
+#if EGAROUCID_MPC_ERR_LUT && defined(EGAROUCID_NNUE_MPC_DUAL) && EGAROUCID_NNUE_MPC_NET_MIN_DEPTH > 4
+// Only the two midgame probes with a fixed disc-count mean are tabulated.
+// Keep the original double arithmetic and round both margins before packing.
+struct Mpc_error_table {
+    struct Entry { uint8_t high, low; };
+    Entry entries[2][MPC_100_LEVEL][HW2 + 1][2 * HW2 + 1]{};
+
+    Mpc_error_table() {
+        for (int depth = 3; depth <= 4; ++depth) {
+            const int shallow = depth == 3 ? 1 : 0;
+            const int group = shallow ? MPC_NET_MID_SHALLOW : MPC_NET_MID_STATIC;
+            for (int level = 0; level < MPC_100_LEVEL; ++level) {
+                for (int n = 0; n <= HW2; ++n) {
+                    for (int v = -HW2; v <= HW2; ++v) {
+                        const auto m = mpc_net_margins(group, nnue_mpc_net::Z[group][level],
+                            nnue_mpc_net::MEAN_U[n], n, depth, shallow, v);
+                        // Zero is reserved for margins outside the byte range.
+                        if (m.high <= UINT8_MAX && m.low <= UINT8_MAX) {
+                            entries[depth - 3][level][n][v + HW2] = {uint8_t(m.high), uint8_t(m.low)};
+                        }
+                    }
+                }
+            }
+        }
+    }
+};
+inline const Mpc_error_table mpc_error_table;
+#endif
+
+template<int Group>
+inline Mpc_net_margins mpc_probe_margins(int level, double u, int n, int depth, int shallow, int v) {
+#if EGAROUCID_MPC_ERR_LUT && defined(EGAROUCID_NNUE_MPC_DUAL) && EGAROUCID_NNUE_MPC_NET_MIN_DEPTH > 4
+    if constexpr (Group == MPC_NET_MID_SHALLOW || Group == MPC_NET_MID_STATIC) {
+        constexpr int d = Group == MPC_NET_MID_SHALLOW ? 3 : 4;
+        if (depth == d && shallow == (d & 1) && level < MPC_100_LEVEL && unsigned(v) + HW2 <= 2 * HW2) {
+            const auto m = mpc_error_table.entries[d - 3][level][n][v + HW2];
+            if (m.high) {
+                return {m.high, m.low};
+            }
+        }
+    }
+#endif
+    return mpc_net_margins(Group, nnue_mpc_net::Z[Group][level], u, n, depth, shallow, v);
+}
+
 #ifdef EGAROUCID_NNUE_MPC_DUAL
 /*
     u from the uncertainty head on the main network's first layer. The same pass gives the exact NNUE value,
@@ -1578,13 +1623,18 @@ inline bool mpc_impl(Search* search, int alpha, int beta, int depth, uint64_t le
         if (use_recalibrated_end_mpc(mpc_level, depth)) {
 #if defined(EGAROUCID_NNUE_MPC_NET)
             const Mpc_net_margins net_static = mpc_net_margins(MPC_NET_END_STATIC, nnue_mpc_net::Z_END_STATIC_CUT[mpc_level], net_u, search->n_discs, depth, 0, net_static_v);
+#if !EGAROUCID_MPC_DEFER_SHALLOW
             const Mpc_net_margins net_shallow = mpc_net_margins(MPC_NET_END_SHALLOW, nnue_mpc_net::Z[MPC_NET_END_SHALLOW][mpc_level], net_u, search->n_discs, depth, end_mpc_shallow_depth(depth), net_static_v);
+#endif
             if (mpc_end_static_eval_cut(
                 search, alpha, beta, depth, d0, legal, v, u_mult, net_static.high, net_static.low
             )) {
                 return true;
             }
 #if END_MPC_USE_RECALIBRATED_SHALLOW
+#if EGAROUCID_MPC_DEFER_SHALLOW
+            const Mpc_net_margins net_shallow = mpc_net_margins(MPC_NET_END_SHALLOW, nnue_mpc_net::Z[MPC_NET_END_SHALLOW][mpc_level], net_u, search->n_discs, depth, end_mpc_shallow_depth(depth), net_static_v);
+#endif
             return mpc_end_recalibrated_shallow(
                 search, alpha, beta, depth, d0, legal, v, searchings, u_mult, net_shallow.high, net_shallow.low
             );
@@ -1606,8 +1656,8 @@ inline bool mpc_impl(Search* search, int alpha, int beta, int depth, uint64_t le
 
     if (search_depth == 0) {
 #if defined(EGAROUCID_NNUE_MPC_NET)
-        const int net_group = IsEndSearch ? MPC_NET_END_STATIC : MPC_NET_MID_STATIC;
-        const Mpc_net_margins net_m = mpc_net_margins(net_group, nnue_mpc_net::Z[net_group][mpc_level], net_u, search->n_discs, depth, 0, net_static_v);
+        constexpr int net_group = IsEndSearch ? MPC_NET_END_STATIC : MPC_NET_MID_STATIC;
+        const Mpc_net_margins net_m = mpc_probe_margins<net_group>(mpc_level, net_u, search->n_discs, depth, 0, net_static_v);
         const int static_error_high = net_m.high;
         const int static_error_low = net_m.low;
 #elif defined(EGAROUCID_NNUE)
@@ -1669,8 +1719,8 @@ inline bool mpc_impl(Search* search, int alpha, int beta, int depth, uint64_t le
 #if defined(EGAROUCID_NNUE_MPC_NET)
         if (IsEndSearch ? depth <= EGAROUCID_NNUE_END_MPC_NET_MAX_DEPTH
                         : (EGAROUCID_NNUE_MID_MPC_DEEP_MODE != 1 || depth <= 18)) {
-            const int net_group = IsEndSearch ? MPC_NET_END_SHALLOW : MPC_NET_MID_SHALLOW;
-            const Mpc_net_margins net_m = mpc_net_margins(net_group, nnue_mpc_net::Z[net_group][mpc_level], net_u, search->n_discs, depth, search_depth, net_static_v);
+            constexpr int net_group = IsEndSearch ? MPC_NET_END_SHALLOW : MPC_NET_MID_SHALLOW;
+            const Mpc_net_margins net_m = mpc_probe_margins<net_group>(mpc_level, net_u, search->n_discs, depth, search_depth, net_static_v);
             error_search_high = net_m.high;
             error_search_low = net_m.low;
         }

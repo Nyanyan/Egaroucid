@@ -66,7 +66,15 @@ inline bool end_nws_cancellation_requested(Search *search, const Search_cancella
     @param cancellation         linked flags for terminating this search
     @return the final score
 */
+#if EGAROUCID_W7_END6_REUSE_NOINLINE
+// Only the entry from simple carries a mask. Passes and deeper calls use
+// the ordinary specialization, with no check for a reusable mask.
+template<bool KnownSix = false>
+[[gnu::noinline]] int nega_alpha_end_fast_nws(Search *search, int alpha, const bool skipped,
+        const Search_cancellation_context &cancellation, uint64_t legal = LEGAL_UNDEFINED) {
+#else
 int nega_alpha_end_fast_nws(Search *search, int alpha, const bool skipped, const Search_cancellation_context &cancellation) {
+#endif
     if (end_nws_cancellation_requested(search, cancellation)) {
         return SCORE_UNDEFINED;
     }
@@ -83,7 +91,11 @@ int nega_alpha_end_fast_nws(Search *search, int alpha, const bool skipped, const
         }
     }
 #endif
+#if EGAROUCID_W7_END6_REUSE_NOINLINE
+    if constexpr (!KnownSix) legal = search->board.get_legal();
+#else
     uint64_t legal = search->board.get_legal();
+#endif
     if (legal == 0ULL) {
         if (skipped) {
             return end_evaluate(&search->board);
@@ -108,7 +120,11 @@ int nega_alpha_end_fast_nws(Search *search, int alpha, const bool skipped, const
     }
 #endif
     
+#if EGAROUCID_W7_END6_REUSE_NOINLINE
+    if (!KnownSix && search->n_discs == 59) {
+#else
     if (search->n_discs == 59) {     // transfer to lastN, no longer uses n_discs, parity
+#endif
         do {
             legal ^= prioritymoves;
             for (cell = first_bit(&prioritymoves); prioritymoves; cell = next_bit(&prioritymoves)) {
@@ -428,6 +444,11 @@ int nega_alpha_end_simple_nws(Search *search, int alpha, const End_nws_entry ski
         return SCORE_UNDEFINED;
     }
     if (search->n_discs >= HW2 - END_FAST_DEPTH) {
+#if EGAROUCID_W7_END6_REUSE_NOINLINE
+        if (search->n_discs == HW2 - 6 && !skipped && legal != LEGAL_UNDEFINED) {
+            return nega_alpha_end_fast_nws<true>(search, alpha, skipped, cancellation, legal);
+        }
+#endif
         return nega_alpha_end_fast_nws(search, alpha, skipped, cancellation);
     }
     MO_STATS_END_FRAME(search, HW2 - search->n_discs, alpha + 1);

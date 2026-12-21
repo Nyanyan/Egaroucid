@@ -164,12 +164,15 @@ static int vectorcall last3(Search *search, __m128i OP, int alpha, int beta, uin
     __m128i flipped;
     uint64_t opponent;
 
+    // With both options enabled, last4 already sorted p0..p2 via last4_child_order.
+#if !EGAROUCID_END_LAST4_ISOLATED_SKIP || !USE_END_PO
     uint64_t empties = ~(search->board.player | search->board.opponent);
     if (is_1empty(p2, empties)) {
         std::swap(p2, p0);
     } else if (is_1empty(p1, empties)) {
         std::swap(p1, p0);
     }
+#endif
 
     int v = -SCORE_INF;
     int pol = 1;
@@ -267,8 +270,12 @@ int last4(Search *search, int alpha, int beta PV_LAST4_PARAM) {
         return stab_res;
     }
 #endif
+    int isolated = 0;
     #if USE_END_PO
         uint64_t e1 = empty1_bb(search->board.player, search->board.opponent);
+        #if EGAROUCID_END_LAST4_ISOLATED_SKIP
+            isolated = pop_count_ull(e1);
+        #endif
         if (!e1) {
             e1 = empties;
         }
@@ -306,7 +313,8 @@ int last4(Search *search, int alpha, int beta PV_LAST4_PARAM) {
         if (bit_around[p0] & opponent) {
             if (!TESTZ_FLIP(flipped = Flip::calc_flip(OP, p0))) {
                 PV_LAST4_START();
-                v = last3(search, board_flip_next(OP, p0, flipped), alpha, beta, p1, p2, p3);
+                const auto child = last4_child_order<0>(isolated, p1, p2, p3);
+                v = last3(search, board_flip_next(OP, p0, flipped), alpha, beta, child.p0, child.p1, child.p2);
                 PV_LAST4_CHILD(p0, v);
                 if (alpha >= v) {
                     return v * pol;
@@ -321,7 +329,8 @@ int last4(Search *search, int alpha, int beta PV_LAST4_PARAM) {
         if (bit_around[p1] & opponent) {
             if (!TESTZ_FLIP(flipped = Flip::calc_flip(OP, p1))) {
                 PV_LAST4_START();
-                g = last3(search, board_flip_next(OP, p1, flipped), alpha, beta, p0, p2, p3);
+                const auto child = last4_child_order<1>(isolated, p0, p2, p3);
+                g = last3(search, board_flip_next(OP, p1, flipped), alpha, beta, child.p0, child.p1, child.p2);
                 PV_LAST4_CHILD(p1, g);
                 if (alpha >= g) {
                     return g * pol;
@@ -338,7 +347,8 @@ int last4(Search *search, int alpha, int beta PV_LAST4_PARAM) {
         if (bit_around[p2] & opponent) {
             if (!TESTZ_FLIP(flipped = Flip::calc_flip(OP, p2))) {
                 PV_LAST4_START();
-                g = last3(search, board_flip_next(OP, p2, flipped), alpha, beta, p0, p1, p3);
+                const auto child = last4_child_order<2>(isolated, p0, p1, p3);
+                g = last3(search, board_flip_next(OP, p2, flipped), alpha, beta, child.p0, child.p1, child.p2);
                 PV_LAST4_CHILD(p2, g);
                 if (alpha >= g) {
                     return g * pol;
@@ -355,7 +365,8 @@ int last4(Search *search, int alpha, int beta PV_LAST4_PARAM) {
         if (bit_around[p3] & opponent) {
             if (!TESTZ_FLIP(flipped = Flip::calc_flip(OP, p3))) {
                 PV_LAST4_START();
-                g = last3(search, board_flip_next(OP, p3, flipped), alpha, beta, p0, p1, p2);
+                const auto child = last4_child_order<3>(isolated, p0, p1, p2);
+                g = last3(search, board_flip_next(OP, p3, flipped), alpha, beta, child.p0, child.p1, child.p2);
                 PV_LAST4_CHILD(p3, g);
                 if (v > g) {
                     v = g;
