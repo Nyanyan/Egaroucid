@@ -27,12 +27,11 @@ Totally free application
   * Play on your browser
   * Japanese / English
   
-* **Egaroucid Engine Library (experimental C ABI)**
+* **[Egaroucid Engine Library](https://www.egaroucid.nyanyan.dev/en/library/) - experimental C ABI**
   
   * Use Egaroucid engine from external applications (C/C++/FFI)
   * Search API + legal move / flipped disc API
   * Public API: [`include/egaroucid/egaroucid.h`](include/egaroucid/egaroucid.h)
-  * Detail: https://www.egaroucid.nyanyan.dev/en/library/
   
   
 
