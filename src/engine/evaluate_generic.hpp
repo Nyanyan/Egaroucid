@@ -353,12 +353,10 @@ void init_pattern_arr_move_ordering_mid_dim0_rev(int phase_idx, int pattern_idx,
     @return evaluation function conpletely initialized?
 */
 inline bool load_eval_file(const char* file, bool show_log) {
-    if (show_log) {
-        std::cerr << "evaluation file " << file << std::endl;
-    }
+    Eval_load_log progress(show_log, "evaluation file ", file);
     bool failed = false;
 #if USE_DIM0_ONLY_EVALUATION
-    std::vector<int16_t> unzipped_params = load_unzip_egev2(file, show_log, &failed);
+    std::vector<int16_t> unzipped_params = load_unzip_egev2(file, show_log, &failed, &progress);
     if (failed) {
         return false;
     }
@@ -370,7 +368,7 @@ inline bool load_eval_file(const char* file, bool show_log) {
         return false;
     }
     if (!fm_file) {
-        unzipped_params = load_unzip_egev2(file, show_log, &failed);
+        unzipped_params = load_unzip_egev2(file, show_log, &failed, &progress);
         eval_fm_disable();
         if (failed) {
             return false;
@@ -394,6 +392,7 @@ inline bool load_eval_file(const char* file, bool show_log) {
         }
         std::memcpy(eval_num_arr[phase_idx], &unzipped_params[param_idx], sizeof(short) * MAX_STONE_NUM);
         param_idx += MAX_STONE_NUM;
+        progress.update(50 + 10 * (phase_idx + 1) / N_PHASES);
     }
     if (thread_pool.size() >= 2) {
         std::future<void> tasks[N_PHASES * N_PATTERNS];
@@ -406,6 +405,7 @@ inline bool load_eval_file(const char* file, bool show_log) {
                 }
                 ++i;
             }
+            progress.update(60 + 40 * phase_idx / N_PHASES);
         }
         for (std::future<void> &task: tasks) {
             task.get();
@@ -415,15 +415,15 @@ inline bool load_eval_file(const char* file, bool show_log) {
             for (int pattern_idx = 0; pattern_idx < N_PATTERNS; ++pattern_idx) {
                 init_pattern_arr_rev(phase_idx, pattern_idx, pattern_sizes[pattern_idx]);
             }
+            progress.update(60 + 40 * (phase_idx + 1) / N_PHASES);
         }
     }
+    progress.update(100);
     return true;
 }
 
 inline bool load_eval_move_ordering_end_file(const char* file, bool show_log) {
-    if (show_log) {
-        std::cerr << "evaluation for move ordering end file " << file << std::endl;
-    }
+    Eval_load_log progress(show_log, "evaluation for move ordering end file ", file);
     FILE* fp;
     if (!file_open(&fp, file, "rb")) {
         std::cerr << "[ERROR] [FATAL] can't open eval " << file << std::endl;
@@ -436,23 +436,23 @@ inline bool load_eval_move_ordering_end_file(const char* file, bool show_log) {
             fclose(fp);
             return false;
         }
+        progress.update(50 * (pattern_idx + 1) / N_PATTERNS_MO_END);
     }
     for (int pattern_idx = 0; pattern_idx < N_PATTERNS_MO_END; ++pattern_idx) {
         for (int i = 0; i < (int)pow3[pattern_sizes[pattern_idx]]; ++i) {
             int ri = swap_player_idx(i, pattern_sizes[pattern_idx]);
             pattern_arr_move_ordering_end[1][pattern_idx][ri] = pattern_arr_move_ordering_end[0][pattern_idx][i];
         }
+        progress.update(50 + 50 * (pattern_idx + 1) / N_PATTERNS_MO_END);
     }
     return true;
 }
 
 #if !USE_DIM0_ONLY_EVALUATION
 inline bool load_eval_move_ordering_mid_dim0_file(const char* file, bool show_log) {
-    if (show_log) {
-        std::cerr << "Dim0 evaluation for move ordering file " << file << std::endl;
-    }
+    Eval_load_log progress(show_log, "Dim0 evaluation for move ordering file ", file);
     bool failed = false;
-    std::vector<int16_t> unzipped_params = load_unzip_egev2(file, show_log, &failed);
+    std::vector<int16_t> unzipped_params = load_unzip_egev2(file, show_log, &failed, &progress);
     if (failed) {
         return false;
     }
@@ -464,6 +464,7 @@ inline bool load_eval_move_ordering_mid_dim0_file(const char* file, bool show_lo
         }
         std::memcpy(eval_num_arr_move_ordering_mid_dim0[phase_idx], &unzipped_params[param_idx], sizeof(short) * MAX_STONE_NUM);
         param_idx += MAX_STONE_NUM;
+        progress.update(50 + 10 * (phase_idx + 1) / N_PHASES);
     }
     if (thread_pool.size() >= 2) {
         std::future<void> tasks[N_PHASES * N_PATTERNS];
@@ -476,6 +477,7 @@ inline bool load_eval_move_ordering_mid_dim0_file(const char* file, bool show_lo
                 }
                 ++i;
             }
+            progress.update(60 + 40 * phase_idx / N_PHASES);
         }
         for (std::future<void> &task: tasks) {
             task.get();
@@ -485,8 +487,10 @@ inline bool load_eval_move_ordering_mid_dim0_file(const char* file, bool show_lo
             for (int pattern_idx = 0; pattern_idx < N_PATTERNS; ++pattern_idx) {
                 init_pattern_arr_move_ordering_mid_dim0_rev(phase_idx, pattern_idx, pattern_sizes[pattern_idx]);
             }
+            progress.update(60 + 40 * (phase_idx + 1) / N_PHASES);
         }
     }
+    progress.update(100);
     return true;
 }
 #endif

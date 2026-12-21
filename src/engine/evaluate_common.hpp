@@ -10,6 +10,8 @@
 
 #pragma once
 #include <cstring>
+#include <iostream>
+#include <string>
 #include "board.hpp"
 #ifdef EGAROUCID_NNUE
 #include "nnue/nnue_eval.hpp"
@@ -347,7 +349,31 @@ inline int end_evaluate_odd(Board *b, int e) {
     return score - HW2;
 }
 
-inline std::vector<int16_t> load_unzip_egev2(const char* file, bool show_log, bool *failed) {
+// The GUI shows only the last line of stderr, so repeat the file's role and
+// path with every update. Other builds keep their single announcement.
+class Eval_load_log {
+    std::string label;
+    int last_percent = -1;
+
+public:
+    Eval_load_log(bool show_log, const char *description, const char *file) {
+        if (!show_log) return;
+#ifdef GUI_BUILD
+        label = std::string(description) + file;
+        update(0);
+#else
+        std::cerr << description << file << std::endl;
+#endif
+    }
+
+    void update(int percent) {
+        if (label.empty() || percent <= last_percent) return;
+        last_percent = percent;
+        std::cerr << (label + " " + std::to_string(percent) + "%\n");
+    }
+};
+
+inline std::vector<int16_t> load_unzip_egev2(const char* file, bool show_log, bool *failed, Eval_load_log *progress = nullptr) {
     *failed = false;
     std::vector<int16_t> res;
     FILE* fp;
@@ -366,6 +392,7 @@ inline std::vector<int16_t> load_unzip_egev2(const char* file, bool show_log, bo
     if (show_log) {
         std::cerr << n_unzipped_params << " elems found in " << file << std::endl;
     }
+    if (progress) progress->update(1);
     short *unzipped_params = (short*)malloc(sizeof(short) * std::max(1, n_unzipped_params));
     if (unzipped_params == nullptr || fread(unzipped_params, 2, n_unzipped_params, fp) < (size_t)n_unzipped_params) {
         std::cerr << "[ERROR] [FATAL] evaluation file broken" << std::endl;
@@ -375,6 +402,7 @@ inline std::vector<int16_t> load_unzip_egev2(const char* file, bool show_log, bo
         return res;
     }
     fclose(fp);
+    if (progress) progress->update(10);
     // calculate the size first, to allocate memory only once
     size_t n_params = 0;
     for (int i = 0; i < n_unzipped_params; ++i) {
@@ -385,6 +413,7 @@ inline std::vector<int16_t> load_unzip_egev2(const char* file, bool show_log, bo
         }
     }
     res.resize(n_params); // filled with 0
+    if (progress) progress->update(25);
     size_t idx = 0;
     for (int i = 0; i < n_unzipped_params; ++i) {
         if (unzipped_params[i] >= N_ZEROS_PLUS) {
@@ -397,5 +426,6 @@ inline std::vector<int16_t> load_unzip_egev2(const char* file, bool show_log, bo
         std::cerr << res.size() << " elems found in unzipped " << file << std::endl;
     }
     free(unzipped_params);
+    if (progress) progress->update(50);
     return res;
 }

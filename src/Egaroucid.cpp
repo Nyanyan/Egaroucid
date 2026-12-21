@@ -8,6 +8,9 @@
     @license GPL-3.0-or-later
 */
 
+#ifndef GUI_BUILD
+#define GUI_BUILD 1
+#endif
 #include <iostream>
 #include "gui/gui_all.hpp"
 #include "tools/operation_check/gui_probe.hpp"

@@ -464,12 +464,10 @@ inline void permute_eval_table(int16_t *table, bool mo_end = false) {
 }
 
 inline bool load_eval_file(const char* file, bool show_log) {
-    if (show_log) {
-        std::cerr << "evaluation file " << file << std::endl;
-    }
+    Eval_load_log progress(show_log, "evaluation file ", file);
     bool failed = false;
 #if USE_DIM0_ONLY_EVALUATION
-    std::vector<int16_t> unzipped_params = load_unzip_egev2(file, show_log, &failed);
+    std::vector<int16_t> unzipped_params = load_unzip_egev2(file, show_log, &failed, &progress);
     if (failed) {
         return false;
     }
@@ -481,7 +479,7 @@ inline bool load_eval_file(const char* file, bool show_log) {
         return false;
     }
     if (!fm_file) {
-        unzipped_params = load_unzip_egev2(file, show_log, &failed);
+        unzipped_params = load_unzip_egev2(file, show_log, &failed, &progress);
         eval_fm_disable();
         if (failed) {
             return false;
@@ -514,6 +512,7 @@ inline bool load_eval_file(const char* file, bool show_log) {
         param_idx += N_PATTERN_PARAMS_RAW;
         std::memcpy(eval_num_arr[phase_idx], &unzipped_params[param_idx], sizeof(short) * MAX_STONE_NUM);
         param_idx += MAX_STONE_NUM;
+        progress.update(50 + 10 * (phase_idx + 1) / N_PHASES);
     }
     // check max value
     for (int phase_idx = 0; phase_idx < N_PHASES; ++phase_idx) {
@@ -528,15 +527,17 @@ inline bool load_eval_file(const char* file, bool show_log) {
             }
             pattern_arr[phase_idx][i] += SIMD_EVAL_MAX_VALUE;
         }
+        progress.update(60 + 20 * (phase_idx + 1) / N_PHASES);
     }
-    for (int phase = 0; phase < N_PHASES; ++phase) permute_eval_table(pattern_arr[phase]);
+    for (int phase = 0; phase < N_PHASES; ++phase) {
+        permute_eval_table(pattern_arr[phase]);
+        progress.update(80 + 20 * (phase + 1) / N_PHASES);
+    }
     return true;
 }
 
 inline bool load_eval_move_ordering_end_file(const char* file, bool show_log) {
-    if (show_log) {
-        std::cerr << "evaluation for move ordering end file " << file << std::endl;
-    }
+    Eval_load_log progress(show_log, "evaluation for move ordering end file ", file);
     FILE* fp;
     if (!file_open(&fp, file, "rb")) {
         std::cerr << "[ERROR] [FATAL] can't open eval " << file << std::endl;
@@ -556,6 +557,7 @@ inline bool load_eval_move_ordering_end_file(const char* file, bool show_log) {
         return false;
     }
 #endif
+    progress.update(50);
     // check max value
     for (int i = 1; i < N_PATTERN_PARAMS_MO_END; ++i) {
         if (pattern_move_ordering_end_arr[i] < -SIMD_EVAL_MAX_VALUE_MO_END) {
@@ -569,16 +571,15 @@ inline bool load_eval_move_ordering_end_file(const char* file, bool show_log) {
         pattern_move_ordering_end_arr[i] += SIMD_EVAL_MAX_VALUE_MO_END;
     }
     permute_eval_table(pattern_move_ordering_end_arr, true);
+    progress.update(100);
     return true;
 }
 
 #if !USE_DIM0_ONLY_EVALUATION
 inline bool load_eval_move_ordering_mid_dim0_file(const char* file, bool show_log) {
-    if (show_log) {
-        std::cerr << "Dim0 evaluation for move ordering file " << file << std::endl;
-    }
+    Eval_load_log progress(show_log, "Dim0 evaluation for move ordering file ", file);
     bool failed = false;
-    std::vector<int16_t> unzipped_params = load_unzip_egev2(file, show_log, &failed);
+    std::vector<int16_t> unzipped_params = load_unzip_egev2(file, show_log, &failed, &progress);
     if (failed) {
         return false;
     }
@@ -594,6 +595,7 @@ inline bool load_eval_move_ordering_mid_dim0_file(const char* file, bool show_lo
         param_idx += N_PATTERN_PARAMS_RAW;
         std::memcpy(eval_move_ordering_mid_dim0_num_arr[phase_idx], &unzipped_params[param_idx], sizeof(short) * MAX_STONE_NUM);
         param_idx += MAX_STONE_NUM;
+        progress.update(50 + 10 * (phase_idx + 1) / N_PHASES);
     }
     for (int phase_idx = 0; phase_idx < N_PHASES; ++phase_idx) {
         for (int i = 1; i < N_PATTERN_PARAMS; ++i) {
@@ -605,8 +607,12 @@ inline bool load_eval_move_ordering_mid_dim0_file(const char* file, bool show_lo
             }
             pattern_move_ordering_mid_dim0_arr[phase_idx][i] += SIMD_EVAL_MAX_VALUE;
         }
+        progress.update(60 + 20 * (phase_idx + 1) / N_PHASES);
     }
-    for (int phase = 0; phase < N_PHASES; ++phase) permute_eval_table(pattern_move_ordering_mid_dim0_arr[phase]);
+    for (int phase = 0; phase < N_PHASES; ++phase) {
+        permute_eval_table(pattern_move_ordering_mid_dim0_arr[phase]);
+        progress.update(80 + 20 * (phase + 1) / N_PHASES);
+    }
     return true;
 }
 #endif

@@ -40,9 +40,8 @@ inline bool load_eval_move_ordering_model_file(const char *file, bool show_log, 
 #if !USE_SIMD_EVALUATION
     auto &model_tables = auxiliary ? eval_move_ordering_aux_tables : eval_move_ordering_mid_tables;
 #endif
-    if (show_log) {
-        std::cerr << (auxiliary ? "auxiliary" : "static") << " move ordering evaluation file " << file << std::endl;
-    }
+    Eval_load_log progress(show_log, auxiliary ? "auxiliary move ordering evaluation file " :
+        "static move ordering evaluation file ", file);
     std::ifstream input(file, std::ios::binary | std::ios::ate);
     if (!input) {
         std::cerr << "[ERROR] can't open move ordering evaluation " << file << std::endl;
@@ -63,15 +62,21 @@ inline bool load_eval_move_ordering_model_file(const char *file, bool show_log, 
     if (!input) {
         return false;
     }
+    progress.update(10);
     std::vector<int16_t> parameters;
     parameters.reserve(expected_size);
-    for (int16_t value : compressed) {
+    for (size_t i = 0; i < compressed.size(); ++i) {
+        const int16_t value = compressed[i];
         const size_t count = value >= N_ZEROS_PLUS ? value - N_ZEROS_PLUS : 1;
         if (count == 0 || count > expected_size - parameters.size()) {
             std::cerr << "[ERROR] invalid move ordering evaluation parameter count" << std::endl;
             return false;
         }
         parameters.insert(parameters.end(), count, value >= N_ZEROS_PLUS ? 0 : value);
+        // Sample every 256K entries to avoid a division for each parameter.
+        if ((i + 1) % (1 << 18) == 0) {
+            progress.update(10 + static_cast<int>(50 * (i + 1) / compressed.size()));
+        }
     }
     if (parameters.size() != expected_size) {
         std::cerr << "[ERROR] move ordering evaluation has " << parameters.size()
@@ -87,6 +92,7 @@ inline bool load_eval_move_ordering_model_file(const char *file, bool show_log, 
             }
         }
         source_offset += N_PATTERN_PARAMS_RAW + MAX_STONE_NUM;
+        progress.update(60 + 10 * (phase + 1) / N_PHASES);
     }
 #if USE_SIMD_EVALUATION
     Eval_table_vector patterns(size_t(N_PHASES) * N_PATTERN_PARAMS, 0);
@@ -118,10 +124,12 @@ inline bool load_eval_move_ordering_model_file(const char *file, bool show_log, 
         source_offset += N_PATTERN_PARAMS_RAW;
         std::copy_n(parameters.data() + source_offset, MAX_STONE_NUM, model_num[phase]);
         source_offset += MAX_STONE_NUM;
+        progress.update(70 + 20 * (phase + 1) / N_PHASES);
     }
 #if USE_SIMD_EVALUATION
     for (int phase = 0; phase < N_PHASES; ++phase) {
         permute_eval_table(patterns.data() + size_t(phase) * N_PATTERN_PARAMS);
+        progress.update(90 + 10 * (phase + 1) / N_PHASES);
     }
 #endif
     model_patterns.swap(patterns);
@@ -137,6 +145,7 @@ inline bool load_eval_move_ordering_model_file(const char *file, bool show_log, 
     }
 #endif
     (auxiliary ? eval_move_ordering_aux_enabled : eval_move_ordering_mid_enabled) = true;
+    progress.update(100);
     return true;
 }
 
