@@ -1,0 +1,214 @@
+diff --git a/Siv3D/include/Siv3D/Platform.hpp b/Siv3D/include/Siv3D/Platform.hpp
+index ac865dd..20b9ae8 100644
+--- a/Siv3D/include/Siv3D/Platform.hpp
++++ b/Siv3D/include/Siv3D/Platform.hpp
+@@ -74,8 +74,10 @@
+ 
+ # elif SIV3D_PLATFORM(MACOS)
+ 
+-	# undef  SIV3D_INTRINSIC_PRIVATE_DEFINITION_SSE
+-	# define SIV3D_INTRINSIC_PRIVATE_DEFINITION_SSE()	1
++	# if defined(__x86_64__)
++		# undef  SIV3D_INTRINSIC_PRIVATE_DEFINITION_SSE
++		# define SIV3D_INTRINSIC_PRIVATE_DEFINITION_SSE()	1
++	# endif
+ 
+ # elif SIV3D_PLATFORM(LINUX)
+ 
+diff --git a/Siv3D/include/Siv3D/SIMD.hpp b/Siv3D/include/Siv3D/SIMD.hpp
+index e040671..9f15962 100644
+--- a/Siv3D/include/Siv3D/SIMD.hpp
++++ b/Siv3D/include/Siv3D/SIMD.hpp
+@@ -23,11 +23,37 @@
+ # include <ThirdParty/simde/x86/sse4.1.h>
+ # include <ThirdParty/simde/x86/sse4.2.h>
+ 
++# if SIV3D_PLATFORM(MACOS)
++
++# include <cstdlib>
++
++inline void* _mm_malloc(std::size_t size, std::size_t alignment)
++{
++	if (alignment == 1)
++	{
++		return std::malloc(size);
++	}
++
++	if (alignment == 2 || alignment == 4)
++	{
++		alignment = sizeof(void*);
++	}
++
++	void* ptr = nullptr;
++	return (::posix_memalign(&ptr, alignment, size) == 0) ? ptr : nullptr;
++}
++
++# define _mm_free std::free
++
++# else
++
+ # include <malloc.h>    // For memalign
+ 
+ # define _mm_malloc(__size, __align) memalign((__align), (__size))
+ # define _mm_free free
+ 
++# endif
++
+ # else
+ 
+ # if __has_include(<xmmintrin.h>)
+diff --git a/Siv3D/src/Siv3D/CPUInfo/SivCPUInfo.cpp b/Siv3D/src/Siv3D/CPUInfo/SivCPUInfo.cpp
+index 2bf34cf..2d76a24 100644
+--- a/Siv3D/src/Siv3D/CPUInfo/SivCPUInfo.cpp
++++ b/Siv3D/src/Siv3D/CPUInfo/SivCPUInfo.cpp
+@@ -12,7 +12,11 @@
+ # include <cstring>
+ # include <Siv3D/CPUInfo.hpp>
+ # include <Siv3D/Unicode.hpp>
++# if defined(__APPLE__) && (defined(__aarch64__) || defined(__arm64__))
++# include <ThirdParty/infoware/cpu.hpp>
++# else
+ # include <ThirdParty/cpu_features/cpuinfo_x86.h>
++# endif
+ 
+ namespace s3d
+ {
+@@ -21,6 +25,13 @@ namespace s3d
+ 		[[nodiscard]]
+ 		static CPUInfo InitCPUInfo() noexcept
+ 		{
++# if defined(__APPLE__) && (defined(__aarch64__) || defined(__arm64__))
++			CPUInfo result{};
++			result.vendor = Unicode::Widen(iware::cpu::vendor());
++			result.brand = Unicode::Widen(iware::cpu::model_name());
++
++			return result;
++# else
+ 			static_assert(sizeof(s3d::X86Features) == sizeof(cpu_features::X86Features));
+ 
+ 			const cpu_features::X86Info x86Info = cpu_features::GetX86Info();
+@@ -37,6 +48,7 @@ namespace s3d
+ 			result.brand	= Unicode::Widen(brand);
+ 
+ 			return result;
++# endif
+ 		}
+ 	}
+ 
+diff --git a/Siv3D/src/ThirdParty/cpu_features/cpuinfo_x86.c b/Siv3D/src/ThirdParty/cpu_features/cpuinfo_x86.c
+index d33371d..dafcce2 100644
+--- a/Siv3D/src/ThirdParty/cpu_features/cpuinfo_x86.c
++++ b/Siv3D/src/ThirdParty/cpu_features/cpuinfo_x86.c
+@@ -13,6 +13,8 @@
+ // See the License for the specific language governing permissions and
+ // limitations under the License.
+ 
++#if !(defined(__APPLE__) && (defined(__aarch64__) || defined(__arm64__)))
++
+ #include "cpuinfo_x86.h"
+ #include "bit_utils.h"
+ #include "cpuid_x86.h"
+@@ -1616,3 +1618,5 @@ const char* GetX86MicroarchitectureName(X86Microarchitecture uarch) {
+   }
+   return "unknown microarchitecture";
+ }
++
++#endif
+diff --git a/Siv3D/src/ThirdParty/infoware/src/cpu/instruction_set/instruction_set.cpp b/Siv3D/src/ThirdParty/infoware/src/cpu/instruction_set/instruction_set.cpp
+index cf7897a..1070a37 100644
+--- a/Siv3D/src/ThirdParty/infoware/src/cpu/instruction_set/instruction_set.cpp
++++ b/Siv3D/src/ThirdParty/infoware/src/cpu/instruction_set/instruction_set.cpp
+@@ -14,6 +14,14 @@
+ #include "infoware/detail/cpuid.hpp"
+ 
+ 
++#if defined(__APPLE__) && (defined(__aarch64__) || defined(__arm64__))
++
++std::vector<iware::cpu::instruction_set_t> iware::cpu::supported_instruction_sets() {
++	return {};
++}
++
++#else
++
+ #if defined(_WIN32) && defined(_MSC_VER)
+ #include <intrin.h>
+ #define INFOWARE_XCR_XFEATURE_ENABLED_MASK _XCR_XFEATURE_ENABLED_MASK
+@@ -134,3 +142,5 @@ std::vector<iware::cpu::instruction_set_t> iware::cpu::supported_instruction_set
+ 
+ 	return supported;
+ }
++
++#endif
+diff --git a/Siv3D/src/ThirdParty/infoware/src/cpu/instruction_set/instruction_set_darwin.cpp b/Siv3D/src/ThirdParty/infoware/src/cpu/instruction_set/instruction_set_darwin.cpp
+index 7e18d48..7473fde 100644
+--- a/Siv3D/src/ThirdParty/infoware/src/cpu/instruction_set/instruction_set_darwin.cpp
++++ b/Siv3D/src/ThirdParty/infoware/src/cpu/instruction_set/instruction_set_darwin.cpp
+@@ -20,6 +20,14 @@
+ #include <utility>
+ 
+ 
++#if defined(__APPLE__) && (defined(__aarch64__) || defined(__arm64__))
++
++bool iware::cpu::instruction_set_supported(iware::cpu::instruction_set_t) {
++	return false;
++}
++
++#else
++
+ static std::pair<const char* const*, const char* const*> instruction_set_to_names(iware::cpu::instruction_set_t set) {
+ 	static const char* mmx[]       = {"MMX"};
+ 	static const char* threednow[] = {"3DNOW", "3DNOWEXT"};
+@@ -71,3 +79,4 @@ bool iware::cpu::instruction_set_supported(iware::cpu::instruction_set_t set) {
+ 
+ 
+ #endif
++#endif
+diff --git a/Siv3D/src/ThirdParty/infoware/src/cpu/vendor_model_name/vendor_id.cpp b/Siv3D/src/ThirdParty/infoware/src/cpu/vendor_model_name/vendor_id.cpp
+index ed1bb54..d9c6b15 100644
+--- a/Siv3D/src/ThirdParty/infoware/src/cpu/vendor_model_name/vendor_id.cpp
++++ b/Siv3D/src/ThirdParty/infoware/src/cpu/vendor_model_name/vendor_id.cpp
+@@ -16,6 +16,9 @@
+ 
+ 
+ std::string iware::cpu::vendor_id() {
++#if defined(__APPLE__) && (defined(__aarch64__) || defined(__arm64__))
++	return {};
++#else
+ 	std::int32_t info[4];
+ 	char name[13];
+ 
+@@ -26,4 +29,5 @@ std::string iware::cpu::vendor_id() {
+ 	name[12] = '\0';
+ 
+ 	return name;
++#endif
+ }
+diff --git a/Siv3D/src/ThirdParty/infoware/src/cpu/vendor_model_name/vendor_model_name_darwin.cpp b/Siv3D/src/ThirdParty/infoware/src/cpu/vendor_model_name/vendor_model_name_darwin.cpp
+index 6da2bf1..577e6f2 100644
+--- a/Siv3D/src/ThirdParty/infoware/src/cpu/vendor_model_name/vendor_model_name_darwin.cpp
++++ b/Siv3D/src/ThirdParty/infoware/src/cpu/vendor_model_name/vendor_model_name_darwin.cpp
+@@ -31,7 +31,11 @@ static std::string sysctl_value(const char* subkey) {
+ 
+ 
+ std::string iware::cpu::vendor() {
++#if defined(__APPLE__) && (defined(__aarch64__) || defined(__arm64__))
++	return "Apple";
++#else
+ 	return sysctl_value("vendor");
++#endif
+ }
+ 
+ std::string iware::cpu::model_name() {
+diff --git a/Siv3D/src/ThirdParty/infoware/src/detail/cpuid_non_windows.cpp b/Siv3D/src/ThirdParty/infoware/src/detail/cpuid_non_windows.cpp
+index ab06af5..156177d 100644
+--- a/Siv3D/src/ThirdParty/infoware/src/detail/cpuid_non_windows.cpp
++++ b/Siv3D/src/ThirdParty/infoware/src/detail/cpuid_non_windows.cpp
+@@ -10,7 +10,7 @@
+ // If not, see <http://creativecommons.org/publicdomain/zero/1.0/>
+ 
+ 
+-#ifndef _WIN32
++#if !defined(_WIN32) && !(defined(__APPLE__) && (defined(__aarch64__) || defined(__arm64__)))
+ 
+ 
+ #include "infoware/detail/cpuid.hpp"

@@ -1,0 +1,137 @@
+{
+	"architecture": "arm64",
+	"deploymentTarget": "12.0",
+	"siv3dBase": "fdc5662048a27974c989c3dac1fc38d41074e62b",
+	"egaroucidBase": "59abf0f8cfcc48668a86bf46856c5c0c6b9d2017",
+	"dependencies": [
+		{
+			"name": "zlib",
+			"version": "1.2.11",
+			"archive": "zlib-1.2.11.tar.gz",
+			"sha256": "c3e5e9fdd5004dcb542feda5ee4f0ff0744628baf8ed2dd5d66f8ca1197cb1a1",
+			"url": "https://zlib.net/fossils/zlib-1.2.11.tar.gz"
+		},
+		{
+			"name": "libpng",
+			"version": "1.6.37",
+			"archive": "libpng-1.6.37.tar.xz",
+			"sha256": "505e70834d35383537b6491e7ae8641f1a4bed1876dbfe361201fc80868d88ca",
+			"url": "https://downloads.sourceforge.net/libpng/libpng-1.6.37.tar.xz"
+		},
+		{
+			"name": "libjpeg-turbo",
+			"version": "2.1.0",
+			"archive": "libjpeg-turbo-2.1.0.tar.gz",
+			"sha256": "bef89803e506f27715c5627b1e3219c95b80fc31465d4452de2a909d382e4444",
+			"url": "https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/2.1.0/libjpeg-turbo-2.1.0.tar.gz"
+		},
+		{
+			"name": "libtiff",
+			"version": "4.3.0",
+			"archive": "tiff-4.3.0.tar.gz",
+			"sha256": "0e46e5acb087ce7d1ac53cf4f56a09b221537fc86dfc5daaad1c2e89e1b37ac8",
+			"url": "https://download-cache.osgeo.org/libtiff/tiff-4.3.0.tar.gz"
+		},
+		{
+			"name": "libwebp",
+			"version": "1.2.0",
+			"archive": "libwebp-1.2.0.tar.gz",
+			"sha256": "2fc8bbde9f97f2ab403c0224fb9ca62b2e6852cbc519e91ceaa7c153ffd88a0c",
+			"url": "https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.2.0.tar.gz"
+		},
+		{
+			"name": "giflib",
+			"version": "5.2.1",
+			"archive": "giflib-5.2.1.tar.gz",
+			"sha256": "31da5562f44c5f15d63340a09a4fd62b48c45620cd302f77a6d9acf0077879bd",
+			"url": "https://downloads.sourceforge.net/giflib/giflib-5.2.1.tar.gz"
+		},
+		{
+			"name": "freetype",
+			"version": "2.10.4",
+			"archive": "freetype-2.10.4.tar.xz",
+			"sha256": "86a854d8905b19698bbc8f23b860bc104246ce4854dcea8e3b0fb21284f75784",
+			"url": "https://downloads.sourceforge.net/freetype/freetype-2.10.4.tar.xz"
+		},
+		{
+			"name": "harfbuzz",
+			"version": "4.3.0",
+			"archive": "harfbuzz-4.3.0.tar.xz",
+			"sha256": "a49628f4c4c8e6d8df95ef44935a93446cf2e46366915b0e3ca30df21fffb530",
+			"url": "https://github.com/harfbuzz/harfbuzz/releases/download/4.3.0/harfbuzz-4.3.0.tar.xz"
+		},
+		{
+			"name": "opus",
+			"version": "1.3.1",
+			"archive": "opus-1.3.1.tar.gz",
+			"sha256": "65b58e1e25b2a114157014736a3d9dfeaad8d41be1c8179866f144a2fb44ff9d",
+			"url": "https://downloads.xiph.org/releases/opus/opus-1.3.1.tar.gz"
+		},
+		{
+			"name": "boost",
+			"version": "1.83.0",
+			"archive": "boost_1_83_0.tar.bz2",
+			"sha256": "6478edfe2f3305127cffe8caf73ea0176c53769f4bf1585be237eb30798c3b8e",
+			"url": "https://archives.boost.io/release/1.83.0/source/boost_1_83_0.tar.bz2"
+		},
+		{
+			"name": "opencv",
+			"version": "4.5.1",
+			"archive": "opencv-4.5.1.tar.gz",
+			"sha256": "e27fe5b168918ab60d58d7ace2bd82dd14a4d0bd1d3ae182952c2113f5637513",
+			"url": "https://github.com/opencv/opencv/archive/4.5.1.tar.gz"
+		}
+	],
+	"originalUniversalArchives": [
+		{
+			"path": "libogg/libogg.a",
+			"architectures": [
+				"arm64",
+				"x86_64"
+			],
+			"sha256": "65886a8e51f69e00d6a83ebcb699a0560c85a25734f8758ac63971801ec5adcf"
+		},
+		{
+			"path": "libvorbis/libvorbis.a",
+			"architectures": [
+				"arm64",
+				"x86_64"
+			],
+			"sha256": "c35234545e61c4c487efe76c722aa18836fd4980b888c0e615321f2c4a51a4a6"
+		},
+		{
+			"path": "libvorbis/libvorbisenc.a",
+			"architectures": [
+				"arm64",
+				"x86_64"
+			],
+			"sha256": "9451377a59d25049310b61e0ac6326c9721c46c0b9dafa58f51c1077aa3fe4bd"
+		},
+		{
+			"path": "libvorbis/libvorbisfile.a",
+			"architectures": [
+				"arm64",
+				"x86_64"
+			],
+			"sha256": "0b535e100213092fa07df3c2d42d2c481a07c032f3d2a4b79be1785adb8c433c"
+		},
+		{
+			"path": "opus/libopusfile.a",
+			"architectures": [
+				"arm64",
+				"x86_64"
+			],
+			"sha256": "e9e81f61b5378c41b6b33df2b35a342a772d03a0fa3e473d2cb7e1bbe070745d"
+		}
+	],
+	"patches": {
+		"01-fmt-compiler-compatibility.patch": "16a4a2bfa15c506e3f8e0310068bc32b345f8c2ae5e54264f14196acfeb67304",
+		"02-optional-compiler-compatibility.patch": "830d175ef10d1c3907ca28295ff994ab9036b681ac5a63980fae1f5e79b3c8c7",
+		"03-macos-arm64-support.patch": "7e0a214e8be9df9c958110b95c13ba34fdd405a5b20e8c29f00aa65430bf9282",
+		"04-zlib-macos-compatibility.patch": "c89025aa90d0009c9fe5c3dd251ea090c5c554b39d9304f5dfc7cd75880e190d",
+		"05-libpng-macos-compatibility.patch": "c5b031dd24a47af3ff84af4e122fc25cee667f9a9a6c3dda4a9a68d5cc14028d",
+		"06-harfbuzz-compiler-compatibility.patch": "79364d353b89da6fb4996ebfb96caa9c57a9f97d115b2d1fb827efcc8db4646b",
+		"07-boost-qvm-compiler-compatibility.patch": "9fb5635e82fbd1ee7368cdc7835bfc2aa709abbe66d9e4840c3d3f8aa01c6edc",
+		"08-opencv-avfoundation-compatibility.patch": "4f77300ac4acea10f57edcac6d8cc9a3049ff25ae32645d03e943a96c0348231"
+	}
+}
