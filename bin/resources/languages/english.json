@@ -437,19 +437,25 @@
     "tips": {
         "do_you_know": "Do you know?",
         "tips": [
-            "Modify book with right-clicking",
-            "You can import Edax's book",
-            "Move boards by dragging, <-/-> keys",
-            "You can save games in 'games' directory",
-            "Book & settings are automatically saved in closing",
-            "You can import board in several formats",
-            "You can import transcript, board, etc.",
-            "Umigame numbers depends on book",
-            "Calculating never ends if level is too high",
-            "Click 'Stop Calculating' to terminate AI",
-            "You can use Enter/Esc as shortcuts",
-            "Move forward/backward with mouse buttons",
-            "Increase Hash Level to use more memory"
+            "Import Edax opening books directly",
+            "Use ← or → to step through the game,\nor drag the white line on the graph",
+            "Your book and settings are saved on exit",
+            "Click “Stop Calculating” to halt the search",
+            "Use Enter and Esc as shortcuts",
+            "Use your mouse’s Back and Forward buttons\nto move through the game",
+            "A higher Hash Level uses more memory",
+            "The 10-move prediction shows how the board\nmight look if both sides play well",
+            "Save board images as PNG, SVG, EPS or PDF",
+            "Turn on “Stable” to see which discs\ncan no longer be flipped",
+            "Generate a random position, hide the scores\nand try to find the best move",
+            "“AI’s Focus” highlights areas of interest in color",
+            "Adjust how often the AI makes mistakes in\nthe opening, middlegame and endgame",
+            "Save AI and display settings in profiles",
+            "Customize your keyboard shortcuts",
+            "Assign frequently used actions to the\nbuttons in the upper right",
+            "Egaroucid is open source",
+            "More legal moves give you an advantage",
+            "The evaluation predicts the final disc margin\n(your discs minus your opponent’s).\nEmpty squares count for the winner."
         ]
     }
 }
