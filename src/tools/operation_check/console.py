@@ -39,6 +39,18 @@ def argument_error(ctx):
     require(result.returncode != 0 and "requires 1 argument" in result.stderr, "Missing argument was not rejected")
 
 
+def settime(ctx):
+    result = ctx.run([ctx.application(), "-mode", "3", "-time", "10", "-nobook", "-thread", "1", "-hash", "18"],
+                     input="settime b -1\nsettime w 2a\nsettime b 18446744073709552\nsettime w 2 3\n"
+                           "settimems b -5\nsettime b 0\nsettime w 7\nsettimems w 1250\nexit\n")
+    require(result.returncode == 0 and result.stderr.count("[ERROR] invalid seconds") == 2 and
+            "[ERROR] seconds out of range" in result.stderr and "[ERROR] invalid milliseconds" in result.stderr and
+            "[ERROR] please input <color> <seconds>" in result.stderr, "Invalid clock input was not rejected")
+    require(re.findall(r"BLACK Remaining (\S+)s", result.stdout) == ["10.00"] * 6 + ["0.00"] * 3 and
+            re.findall(r"WHITE Remaining (\S+)s", result.stdout) == ["10.00"] * 7 + ["7.00", "1.25"],
+            "A rejected clock change modified time or a valid change did not apply")
+
+
 def perft(ctx):
     for mode in (1, 2):
         result = engine(ctx, extra=["-perft", "5", str(mode)])
@@ -274,6 +286,7 @@ CASES = [
     Case("endgame", "Exact score, setboard/new, explicit pass", endgame),
     Case("endgame-selectivity", "Fixed 100% and explicit 99.99% searches and analysis", endgame_selectivity),
     Case("threads", "Runtime thread changes and invalid counts", threads),
+    Case("settime", "Validate seconds and milliseconds without changing clocks on errors", settime),
     Case("ponder", "Thread changes/search with pondering", lambda ctx: threads(ctx, True)),
     Case("gtp", "Response framing, IDs, play, undo, search, errors", gtp),
     Case("solve-file", "Read and solve an exact endgame file", solve_file),

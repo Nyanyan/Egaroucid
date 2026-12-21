@@ -14,6 +14,7 @@
 #include <string>
 #include <sstream>
 #include <cctype>
+#include <charconv>
 #include <algorithm>
 #include <limits>
 #include "./../engine/engine_all.hpp"
@@ -775,53 +776,27 @@ bool set_remaining_time_msec(State *state, Options *options, const std::string &
     return false;
 }
 
-void settime(State *state, Options *options, std::string arg) {
-    int pos = arg.find(' ');
-    if (pos == std::string::npos) {
-        std::cerr << "[ERROR] please input <color> <time>" << std::endl;
-    } else {
-        std::string color = arg.substr(0, pos);
-        std::string time_sec_str = arg.substr(pos + 1);
-        try{
-            uint64_t time_msec = 1000ULL * (uint64_t)std::stoi(time_sec_str);
-            set_remaining_time_msec(state, options, color, time_msec);
-        } catch (const std::invalid_argument& e) {
-            std::cerr << "[ERROR] invalid argument" << std::endl;
-        } catch (const std::out_of_range& e) {
-            std::cerr << "[ERROR] out of range" << std::endl;
-        }
-    }
-}
-
-void settimems(State *state, Options *options, std::string arg) {
+void settime(State *state, Options *options, const std::string& arg, bool milliseconds) {
+    const char* unit = milliseconds ? "milliseconds" : "seconds";
+    const uint64_t scale = milliseconds ? 1 : 1000;
     std::istringstream input(arg);
-    std::string color;
-    std::string time_msec_str;
-    std::string trailing;
-    if (!(input >> color >> time_msec_str) || (input >> trailing)) {
-        std::cerr << "[ERROR] please input <color> <milliseconds>" << std::endl;
+    std::string color, text, trailing;
+    if (!(input >> color >> text) || (input >> trailing)) {
+        std::cerr << "[ERROR] please input <color> <" << unit << ">" << std::endl;
         return;
     }
-    if (
-        time_msec_str.empty() ||
-        !std::all_of(time_msec_str.begin(), time_msec_str.end(), [](unsigned char c) {
-            return c >= '0' && c <= '9';
-        })
-    ) {
-        std::cerr << "[ERROR] invalid milliseconds" << std::endl;
+    uint64_t value = 0;
+    const char* end = text.data() + text.size();
+    const auto parsed = std::from_chars(text.data(), end, value);
+    if (parsed.ec == std::errc::result_out_of_range || value > std::numeric_limits<uint64_t>::max() / scale) {
+        std::cerr << "[ERROR] " << unit << " out of range" << std::endl;
         return;
     }
-    try {
-        unsigned long long parsed = std::stoull(time_msec_str);
-        if (parsed > std::numeric_limits<uint64_t>::max()) {
-            throw std::out_of_range("milliseconds exceed uint64_t");
-        }
-        set_remaining_time_msec(state, options, color, static_cast<uint64_t>(parsed));
-    } catch (const std::invalid_argument& e) {
-        std::cerr << "[ERROR] invalid milliseconds" << std::endl;
-    } catch (const std::out_of_range& e) {
-        std::cerr << "[ERROR] milliseconds out of range" << std::endl;
+    if (parsed.ec != std::errc{} || parsed.ptr != end) {
+        std::cerr << "[ERROR] invalid " << unit << std::endl;
+        return;
     }
+    set_remaining_time_msec(state, options, color, value * scale);
 }
 
 void check_command(Board_info *board, State *state, Options *options) {
@@ -908,13 +883,13 @@ void check_command(Board_info *board, State *state, Options *options) {
             print_transcript(board->boards);
             break;
         case CMD_ID_SETTIME:
-            settime(state, options, arg);
+            settime(state, options, arg, false);
             break;
         case CMD_ID_ADVISE:
             advise(board, options, arg);
             break;
         case CMD_ID_SETTIMEMS:
-            settimems(state, options, arg);
+            settime(state, options, arg, true);
             break;
         case CMD_ID_RANDBOARD:
             randboard(board, options, state, arg);

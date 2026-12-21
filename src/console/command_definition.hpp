@@ -70,7 +70,7 @@ const Command_info command_data[N_COMMANDS] = {
     {CMD_ID_CLEARCACHE, {"clearcache"},                                     "",                         "Clear cache."},
     {CMD_ID_GENPROBLEM, {"genproblem"},                                     "<n_empties> <n_problems>", "Generate <n_problems> problems with <n_empties> empty squares and calculate the score and bestmove with specified level"},
     {CMD_ID_TRANSCRIPT, {"transcript"},                                     "",                         "Show transcript of the game"},
-    {CMD_ID_SETTIME,    {"settime"},                                        "<color> <time>",           "Set <color> (X / B / O / W) player's remaining time to <time> (seconds)"},
+    {CMD_ID_SETTIME,    {"settime"},                                        "<color> <seconds>",        "Set <color> (X / B / O / W) player's remaining time to a nonnegative integer number of seconds"},
     {CMD_ID_ADVISE,     {"advise", "advice"},                               "<level>",                  "Output advice at <level>. If omitted, use the current engine level."},
     {CMD_ID_SETTIMEMS,  {"settimems"},                                      "<color> <milliseconds>",   "Set <color> (X / B / O / W) player's remaining time to an exact nonnegative millisecond count"},
     {CMD_ID_RANDBOARD,  {"randboard", "genrandboard"},                      "<black_score_min> <black_score_max> <n_moves>", "Generate random board by score range and set current position"},
