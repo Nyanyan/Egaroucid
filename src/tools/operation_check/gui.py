@@ -87,6 +87,7 @@ def settings(ctx):
             "board_image_format")
     require([saved.get(key) for key in keys] == [11, 1, 1, 1, 3], "Shutdown did not save editor settings")
     require(saved.get("timer_time_limit_min") == 7 and saved.get("show_legal") is False, "Shutdown display settings differ")
+    require(saved.get("show_endgame_prediction") is True, "Shutdown lost endgame prediction setting")
     # Restart from the actual saved files, without rebuilding the fixture.
     native(ctx, "settings-restored")
     require(json.loads(path.read_text(encoding="utf-8-sig"))["board_image_mark"] == 11, "Restart changed selected mark")
@@ -173,15 +174,36 @@ def board_image_vector(ctx):
         require(content[start + length:].startswith(b"endstream"), "PDF stream length differs")
 
 
+def check_traditional_chinese_openings(directory):
+    def read_table(filename):
+        lines = (directory / filename).read_text(encoding="utf-8").splitlines()
+        return dict(line.split(" ", 1) for line in lines)
+
+    def board_key(moves):
+        return "".join(Board().replay(moves).cells).translate(str.maketrans("BW-", "01."))
+
+    names = read_table("openings.txt")
+    forks = read_table("openings_fork.txt")
+    expected = {"f5f6": "斜開", "f5f4": "平行開", "f5d6": "直開"}
+    for moves, name in expected.items():
+        require(names.get(board_key(moves)) == name, f"Wrong Traditional Chinese opening for {moves}")
+    require(set(forks.get(board_key("f5"), "").split("|")) == set(expected.values()),
+            "Wrong Traditional Chinese opening candidates for f5")
+    require({name for group in forks.values() for name in group.split("|")} <= set(names.values()),
+            "Unknown name in Traditional Chinese opening candidates")
+
+
 def resources(ctx):
     for name in ("eval.egev2", "eval_move_ordering_end.egev", "empty_book.egbk3",
                  "img/icon.png", "img/logo.png", "languages/languages.json",
                  "openings/japanese/openings.txt", "openings/english/openings.txt", "xot/openingslarge.txt"):
         path = ctx.args.resources / name
         require(path.is_file() and path.stat().st_size > 0, "Missing/empty resource: " + name)
+    check_traditional_chinese_openings(ctx.args.resources / "openings/traditional_chinese_taiwan")
     for language in LANGUAGES:
         path = ctx.args.resources / "languages" / (language + ".json")
         content = json.loads(path.read_text(encoding="utf-8-sig"))
+        require(content["display"]["endgame_prediction"], f"Missing {language} endgame prediction label")
         for key in ("mark", "value", "save_image", "clear", "arrow", "flip", "coordinate",
                     "file_format", "png", "svg", "eps", "pdf"):
             require(isinstance(content.get("board_image", {}).get(key), str) and content["board_image"][key],
@@ -194,6 +216,13 @@ def resources(ctx):
 CASES = [
     Case("resources", "Required resources and four language packs", resources),
     Case("startup", "Normal loading, initial board, rendering, shutdown", lambda ctx: simple(ctx, "startup")),
+    Case("stable-discs", "Rendered stable-disc markers match an exhaustive endgame oracle", lambda ctx: simple(ctx, "stable-discs")),
+    Case("stable-discs-rules", "Background seven-move rule proof is rendered outside the endgame threshold", lambda ctx: simple(ctx, "stable-discs-rules")),
+    Case("endgame-prediction", "Show ten-move predictions reaching 70%, behind last and legal moves", lambda ctx: simple(ctx, "endgame-prediction")),
+    Case("endgame-prediction-hints", "Ten-move predictions alongside move evaluations", lambda ctx: simple(ctx, "endgame-prediction-hints")),
+    Case("endgame-prediction-centered", "Check centered scores and move numbers over prediction circles", lambda ctx: simple(ctx, "endgame-prediction-centered")),
+    Case("endgame-prediction-book", "Check book accuracy and umigame counts over prediction circles", lambda ctx: simple(ctx, "endgame-prediction-book")),
+    Case("endgame-prediction-exhausted", "Finish after all 204 paths within the 4/8 loss limits", lambda ctx: simple(ctx, "endgame-prediction-exhausted")),
     Case("settings-defaults", "Old settings missing editor keys retain defaults", lambda ctx: simple(ctx, "settings-defaults")),
     Case("settings-invalid", "Invalid editor settings fall back/clamp", invalid_settings),
     Case("settings", "Save/reload settings and restart the GUI", settings),
@@ -202,7 +231,7 @@ CASES = [
     Case("game-files", "Save game JSON/CSV and reload history/metadata", lambda ctx: transcript(ctx, "game-files")),
     Case("annotations", "Annotation lifetime, arrows, clearing, grid snapping", lambda ctx: simple(ctx, "annotations")),
     Case("board-image-vector", "Save edited board images as SVG/EPS/PDF with the GUI fonts", board_image_vector),
-    *([Case("board-image-clipboard", "Copy PNG/SVG/EPS/PDF files, Unicode paths, failed save preserves clipboard",
+    *([Case("board-image-clipboard", "Copy PNG files and pixels from both capture paths; SVG/EPS/PDF files only; failed saves preserve clipboard",
             lambda ctx: simple(ctx, "board-image-clipboard"))] if os.name == "nt" else []),
     Case("forced-openings", "Forced opening returns legal continuations", lambda ctx: simple(ctx, "forced-openings")),
     Case("search", "AI search through GUI-initialized engine", lambda ctx: simple(ctx, "search")),

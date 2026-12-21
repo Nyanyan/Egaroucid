@@ -14,6 +14,8 @@
 #include <future>
 #include "./../engine/engine_all.hpp"
 #include "function/function_all.hpp"
+#include "function/display_stability.hpp"
+#include "function/endgame_prediction.hpp"
 #include "draw.hpp"
 #include "screen_shot.hpp"
 
@@ -53,6 +55,11 @@ private:
     bool need_start_game_button;
     Umigame_status umigame_status;
     Book_accuracy_status book_accuracy_status;
+    Display_stability_cache display_stability;
+    endgame_prediction::Cache prediction;
+    std::array<uint64_t, 2> prediction_marks{};
+    std::array<Color, HW2> prediction_hint_colors;
+    MSRenderTexture prediction_text;
     bool changing_scene;
     int taking_screen_shot_state;
     bool pausing_in_pass;
@@ -297,7 +304,14 @@ public:
             changing_book_by_right_click = (getData().book_information.changing != BOOK_CHANGE_NO_CELL);
         }
 
-        // draw on discs
+        // Predict all squares, behind the last move, legal moves and hints.
+        prediction_marks = {};
+        if (getData().menu_elements.show_endgame_prediction && !changing_scene) {
+            draw_endgame_prediction();
+        } else {
+            prediction.stop();
+        }
+
         // last move drawing
         const bool force_show_last_move = getData().menu_elements.show_last_flipped_discs;
         if (getData().menu_elements.show_last_move || force_show_last_move) {
@@ -307,11 +321,14 @@ public:
         // stable drawing
         if (getData().menu_elements.show_stable_discs) {
             draw_stable_discs();
+        } else {
+            display_stability.stop();
         }
 
         // play ordering drawing
         if (getData().menu_elements.show_play_ordering) {
-            draw_play_ordering();
+            const auto& board = getData().history_elem.board;
+            draw_board_text(board.player | board.opponent, [&] { draw_play_ordering(); });
         }
         if (getData().menu_elements.show_to_be_flipped_discs && !pausing_in_pass) {
             draw_to_be_flipped_discs();
@@ -341,7 +358,9 @@ public:
                     hint_calculate();
                 } else {
                     try_hint_get();
-                    legal_ignore = draw_hint(getData().menu_elements.use_book && getData().menu_elements.show_book_accuracy);
+                    draw_board_text(getData().history_elem.board.get_legal(), [&] {
+                        legal_ignore = draw_hint(getData().menu_elements.use_book && getData().menu_elements.show_book_accuracy);
+                    });
                 }
             }
         }
@@ -390,10 +409,13 @@ public:
         if (getData().menu_elements.use_book) {
             // book accuracy drawing
             if (getData().menu_elements.show_book_accuracy && (!hint_ignore || show_value_ai_turn)) {
-                draw_book_n_lines(legal_ignore);
-                if (book_accuracy_status.book_accuracy_calculated) {
-                    draw_book_accuracy(legal_ignore);
-                } else {
+                draw_board_text(legal_ignore, [&] {
+                    draw_book_n_lines(legal_ignore);
+                    if (book_accuracy_status.book_accuracy_calculated) {
+                        draw_book_accuracy(legal_ignore);
+                    }
+                });
+                if (!book_accuracy_status.book_accuracy_calculated) {
                     calculate_book_accuracy();
                 }
             }
@@ -402,7 +424,7 @@ public:
             if (getData().menu_elements.use_umigame_value && (!hint_ignore || show_value_ai_turn)) {
                 update_umigame_value_settings();
                 if (umigame_status.umigame_calculated) {
-                    draw_umigame(legal_ignore);
+                    draw_board_text(legal_ignore, [&] { draw_umigame(legal_ignore); });
                 } else {
                     calculate_umigame();
                 }
@@ -822,6 +844,8 @@ private:
 
     void stop_calculating() {
         std::cerr << "terminating calculation" << std::endl;
+        display_stability.stop();
+        prediction.stop();
         global_searching = false;
         clear_interrupted_calculation_flags();
         if (ai_status.ai_future.valid()) {
@@ -877,6 +901,8 @@ private:
     }
 
     void pause_calculating() {
+        display_stability.stop();
+        prediction.stop();
         ai_calculation_interrupted |= ai_status.ai_thinking;
         hint_calculation_interrupted |= ai_status.hint_calculating;
         analyze_calculation_interrupted |= ai_status.analyzing;
@@ -1188,6 +1214,9 @@ private:
         // on discs
         if (shortcut_key == U"show_last_move") {
             getData().menu_elements.show_last_move = !getData().menu_elements.show_last_move;
+        }
+        if (shortcut_key == U"show_endgame_prediction") {
+            getData().menu_elements.show_endgame_prediction = !getData().menu_elements.show_endgame_prediction;
         }
         if (shortcut_key == U"show_stable_discs") {
             getData().menu_elements.show_stable_discs = !getData().menu_elements.show_stable_discs;
@@ -1889,6 +1918,93 @@ private:
         }
     }
 
+    static Circle prediction_marker(int bit) {
+        const int cell = HW2_M1 - bit;
+        const int x = BOARD_SX + cell % HW * BOARD_CELL_SIZE + BOARD_CELL_SIZE / 2;
+        const int y = BOARD_SY + cell / HW * BOARD_CELL_SIZE + BOARD_CELL_SIZE / 2;
+        return Circle(x, y, 14);
+    }
+
+    void draw_endgame_prediction() {
+        const auto& position = getData().history_elem;
+        const auto result = prediction.get(position.board, position.player, global_searching);
+        const auto& colors = getData().colors;
+        if (result.samples == 0) {
+            return;
+        }
+        for (int cell = 0; cell < HW2; ++cell) {
+            const int bit = HW2_M1 - cell;
+            const int color = result.predicted_color(bit);
+            if (color == VACANT) {
+                continue;
+            }
+            prediction_marks[color] |= 1ULL << bit;
+            const Circle marker = prediction_marker(bit);
+            marker.draw(color == BLACK ? colors.black : colors.white);
+            const auto same_color = color == position.player ? position.board.player : position.board.opponent;
+            if (same_color & (1ULL << bit)) {
+                marker.drawFrame(1.5, 0, Color(128));
+            }
+        }
+    }
+
+    Color prediction_text_color(int marker, const Color& hint) {
+        const auto& colors = getData().colors;
+        const bool light_background = marker == WHITE;
+        if (hint == colors.cyan) {
+            return light_background ? Color(0, 124, 159) : Color(94, 211, 231);
+        }
+        if (hint == colors.yellow) {
+            return light_background ? Color(137, 94, 0) : Color(235, 211, 69);
+        }
+        if (hint == colors.light_green) {
+            return light_background ? Color(13, 112, 54) : Color(138, 218, 165);
+        }
+        return light_background ? Color(92) : Color(196);
+    }
+
+    template<class Draw>
+    void draw_board_text(uint64_t cells, Draw draw) {
+        if (!(cells & (prediction_marks[BLACK] | prediction_marks[WHITE]))) {
+            draw();
+            return;
+        }
+        const Size size = Graphics2D::GetRenderTargetSize();
+        if (prediction_text.size() != size) {
+            prediction_text = MSRenderTexture{size};
+        }
+        if (!prediction_text) {
+            draw();
+            return;
+        }
+        // Move numbers and umigame values are monochrome. Hints and book labels
+        // record their original color per square during this draw pass.
+        prediction_hint_colors.fill(Palette::White);
+        {
+            const ScopedRenderTarget2D target{prediction_text.clear(ColorF{0.0, 0.0})};
+            {
+                // Keep glyph coverage in alpha, including antialiased edges.
+                const ScopedRenderStates2D text{BlendState{true, Blend::SrcAlpha, Blend::InvSrcAlpha,
+                    BlendOp::Add, Blend::One, Blend::InvSrcAlpha, BlendOp::Add}};
+                draw();
+            }
+            // Replace only the ink under each marker, preserving its coverage.
+            const ScopedRenderStates2D ink{BlendState{true, Blend::DestAlpha, Blend::Zero}};
+            for (int color : {BLACK, WHITE}) {
+                uint64_t marks = cells & prediction_marks[color];
+                for (auto bit = first_bit(&marks); marks; bit = next_bit(&marks)) {
+                    prediction_marker(bit).draw(prediction_text_color(color, prediction_hint_colors[bit]));
+                }
+            }
+            Graphics2D::Flush();
+        }
+        prediction_text.resolve();
+        // The text layer already includes the window scale.
+        const Transformer2D identity{Mat3x2::Identity(), Transformer2D::Target::SetLocal};
+        const ScopedRenderStates2D composite{BlendState::Premultiplied, SamplerState::ClampNearest};
+        prediction_text.draw(0, 0);
+    }
+
     void draw_last_move() {
         if (getData().history_elem.policy != -1) {
             int x = BOARD_SX + (HW_M1 - getData().history_elem.policy % HW) * BOARD_CELL_SIZE + BOARD_CELL_SIZE / 2;
@@ -2070,6 +2186,7 @@ private:
                 int value = (int)round(hint_infos[i].value);
                 Font font = get_hint_font(is_best_score);
                 Color color = get_hint_color(value, hint_infos[i].type, is_best_score);
+                prediction_hint_colors[HW2_M1 - hint_infos[i].cell] = color;
                 if (simplified_hint_mode) {
                     // main value
                     font(value).draw(23, Arg::center(sx + BOARD_CELL_SIZE / 2, sy + BOARD_CELL_SIZE / 2), color);
@@ -2184,7 +2301,7 @@ private:
     }
 
     void draw_stable_discs() {
-        uint64_t stable = calc_stability_bits(&getData().history_elem.board);
+        const uint64_t stable = display_stability.get(getData().history_elem.board, global_searching && !changing_scene);
         for (int cell = 0; cell < HW2; ++cell) {
             int x = BOARD_SX + (cell % HW) * BOARD_CELL_SIZE + BOARD_CELL_SIZE / 2;
             int y = BOARD_SY + (cell / HW) * BOARD_CELL_SIZE + BOARD_CELL_SIZE / 2;
@@ -2781,6 +2898,7 @@ private:
                         }
                     }
                     Color color = get_hint_color(-book_elem.value, AI_TYPE_BOOK, round(-book_elem.value) == round(best_score));
+                    prediction_hint_colors[cell] = color;
                     getData().fonts.font_bold(n_lines_str).draw(9.5, sx + 3, sy + 21, color);
                 }
             }
@@ -2867,6 +2985,7 @@ private:
                         book_level_info = U"S";
                     }
                     Color color = get_hint_color(-book_elem.value, AI_TYPE_BOOK, round(-book_elem.value) == round(best_score));
+                    prediction_hint_colors[cell] = color;
                     getData().fonts.font_bold(Unicode::Widen(judge) + U" " + book_level_info).draw(9.5, sx + 3, sy + 33, color);
                 }
             }

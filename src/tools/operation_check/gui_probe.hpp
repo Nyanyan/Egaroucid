@@ -103,6 +103,76 @@ inline void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
 
+#if SIV3D_PLATFORM(WINDOWS)
+inline void check_image_file_clipboard(const String& path, bool expect_png) {
+    Array<FilePath> copied;
+    require(Clipboard::GetFilePaths(copied) && copied.size() == 1 &&
+        FileSystem::FullPath(copied.front()) == FileSystem::FullPath(path), "Clipboard file path differs");
+    const UINT png_format = RegisterClipboardFormatW(L"PNG");
+    for (const UINT format : {static_cast<UINT>(CF_DIBV5), static_cast<UINT>(CF_DIB),
+        static_cast<UINT>(CF_BITMAP), png_format}) {
+        require((IsClipboardFormatAvailable(format) != FALSE) == expect_png, "Unexpected clipboard image formats");
+    }
+    require(!IsClipboardFormatAvailable(RegisterClipboardFormatW(L"image/svg+xml")), "Unexpected clipboard SVG data");
+    require(OpenClipboard(static_cast<HWND>(Platform::Windows::Window::GetHWND())), "Could not read clipboard");
+    struct Clipboard_close { ~Clipboard_close() { CloseClipboard(); } } close;
+    // Check the raw Windows path before Siv3D normalizes its separators. Firefox
+    // rejects CF_HDROP paths containing '/', even when PNG data is also present.
+    const HDROP files = static_cast<HDROP>(GetClipboardData(CF_HDROP));
+    require(files && DragQueryFileW(files, 0xFFFFFFFF, nullptr, 0) == 1, "Clipboard must contain one file");
+    const UINT path_length = DragQueryFileW(files, 0, nullptr, 0);
+    std::wstring native_path(path_length + 1, L'\0');
+    require(DragQueryFileW(files, 0, native_path.data(), path_length + 1) == path_length,
+        "Could not read raw clipboard file path");
+    native_path.resize(path_length);
+    require(native_path.find(L'/') == std::wstring::npos,
+        "Clipboard file path contains forward slashes rejected by Firefox");
+    require(native_path == FileSystem::NativePath(path), "Clipboard file path is not Windows-native");
+    const HANDLE effect = GetClipboardData(RegisterClipboardFormatW(L"Preferred DropEffect"));
+    const auto* value = effect ? static_cast<const DWORD*>(GlobalLock(effect)) : nullptr;
+    const bool copy_effect = value && *value == DROPEFFECT_COPY;
+    if (value) GlobalUnlock(effect);
+    require(copy_effect, "Clipboard must copy, rather than move, the saved file");
+    if (!expect_png) return;
+
+    const Blob saved{path};
+    const HANDLE png = GetClipboardData(png_format);
+    const void* png_data = png ? GlobalLock(png) : nullptr;
+    const bool png_matches = png_data && GlobalSize(png) >= saved.size() &&
+        std::memcmp(png_data, saved.data(), saved.size()) == 0;
+    if (png_data) GlobalUnlock(png);
+    require(png_matches, "Clipboard PNG differs from the saved file");
+
+    const Image image{path};
+    require(!image.isEmpty(), "Saved clipboard PNG cannot be decoded");
+    const HANDLE dib = GetClipboardData(CF_DIBV5);
+    const auto* dib_data = dib ? static_cast<const unsigned char*>(GlobalLock(dib)) : nullptr;
+    Blob bitmap;
+    if (dib_data) {
+        bitmap = Blob{dib_data, GlobalSize(dib)};
+        GlobalUnlock(dib);
+    }
+    require(bitmap.size() >= sizeof(BITMAPV5HEADER) + image.size_bytes(), "Clipboard bitmap is truncated");
+    BITMAPV5HEADER header;
+    std::memcpy(&header, bitmap.data(), sizeof(header));
+    require(header.bV5Size == sizeof(header) && header.bV5Width == image.width() &&
+        header.bV5Height == -image.height() && header.bV5BitCount == 32 && header.bV5Planes == 1 &&
+        header.bV5Compression == BI_BITFIELDS && header.bV5SizeImage == image.size_bytes() &&
+        header.bV5RedMask == 0x00FF0000 && header.bV5GreenMask == 0x0000FF00 &&
+        header.bV5BlueMask == 0x000000FF && header.bV5AlphaMask == 0xFF000000,
+        "Clipboard bitmap header differs from the saved image");
+    const auto* pixels = reinterpret_cast<const unsigned char*>(bitmap.data()) + sizeof(header);
+    for (const Color& expected : image.asArray()) {
+        const unsigned int alpha = expected.a;
+        require(pixels[0] == (expected.b * alpha + 127) / 255 &&
+            pixels[1] == (expected.g * alpha + 127) / 255 &&
+            pixels[2] == (expected.r * alpha + 127) / 255 && pixels[3] == alpha,
+            "Clipboard bitmap pixels/alpha differ from the saved image");
+        pixels += 4;
+    }
+}
+#endif
+
 class Gui_probe {
     bool enabled = false;
     bool started = false;
@@ -144,6 +214,12 @@ class Gui_probe {
         return history;
     }
 
+    bool is_prediction_case() const {
+        return case_name == U"endgame-prediction" || case_name == U"endgame-prediction-hints" ||
+            case_name == U"endgame-prediction-centered" || case_name == U"endgame-prediction-book" ||
+            case_name == U"endgame-prediction-exhausted";
+    }
+
     void check_case(Common_resources& data) {
         require(!data.resources.icon.isEmpty() && !data.resources.logo.isEmpty(), "Textures not loaded");
         require(!data.fonts.font.isEmpty(), "Font not loaded");
@@ -154,6 +230,68 @@ class Gui_probe {
 
         if (case_name == U"startup" || case_name == U"scenes") {
             return;
+        } else if (is_prediction_case()) {
+            bool failed = false;
+            auto& history = data.graph_resources.nodes[0];
+            const bool late = case_name == U"endgame-prediction-exhausted";
+            const bool centered = case_name == U"endgame-prediction-centered";
+            const bool book_labels = case_name == U"endgame-prediction-book";
+            // Use prefixes with predictions crossing the corresponding labels.
+            const int ply = late ? 50 : centered ? 40 : case_name == U"endgame-prediction-hints" ? 41 : 29;
+            std::string transcript = "e6f4f3d6c4e7f5g3h3c5c6b5g4b7f7g2e8f8c7b4h1c8c3h4e3g5h6d7a4g7a7b2b6e2d3h2d1a6a1e1b8a5d8c2h5a8c1f2g8d2";
+            transcript.resize(2 * ply);
+            history = import_transcript_processing(history, data.history_elem, transcript, &failed);
+            require(!failed && history.back().player == (ply % 2 ? WHITE : BLACK), "Invalid prediction fixture");
+            data.history_elem = history.back();
+            data.graph_resources.n_discs = data.history_elem.board.n_discs();
+            data.menu_elements.show_endgame_prediction = true;
+            data.menu_elements.show_last_move = true;
+            data.menu_elements.show_legal = true;
+            data.menu_elements.use_disc_hint = case_name == U"endgame-prediction-hints" || centered || book_labels;
+            data.menu_elements.hint_colorize = centered || book_labels;
+            data.menu_elements.show_hint_level = !centered;
+            data.menu_elements.show_play_ordering = centered;
+            data.menu_elements.play_ordering_transcript_format = false;
+            data.menu_elements.show_opening_on_cell = false;
+            if (book_labels) {
+                data.menu_elements.use_book = true;
+                data.menu_elements.show_book_accuracy = true;
+                data.menu_elements.use_umigame_value = true;
+                data.menu_elements.umigame_value_depth = 60;
+                // Equal-valued continuations give multi-digit umigame counts on both marker colors.
+                auto add_lines = [&](auto& self, Board board, int depth, int score) -> void {
+                    Book_elem entry;
+                    entry.value = static_cast<int8_t>(score);
+                    entry.level = 30;
+                    entry.n_lines = 1234;
+                    book.reg(board, entry);
+                    if (!depth) return;
+                    uint64_t moves = board.get_legal();
+                    for (auto bit = first_bit(&moves); moves; bit = next_bit(&moves)) {
+                        Flip flip;
+                        calc_flip(&flip, &board, bit);
+                        self(self, board.move_copy(&flip), depth - 1, -score);
+                    }
+                };
+                Board root = data.history_elem.board;
+                book.change(root, 2, 30);
+                for (int bit : {COORD_B6, COORD_H5}) {
+                    Flip flip;
+                    calc_flip(&flip, &root, static_cast<uint_fast8_t>(bit));
+                    add_lines(add_lines, root.move_copy(&flip), 4, -2);
+                }
+            }
+        } else if (case_name == U"stable-discs" || case_name == U"stable-discs-rules") {
+            // Reference fixtures from test_display_stability.cpp: an endgame
+            // with flips back to the original color, and a seven-move rule proof.
+            data.history_elem.board = case_name == U"stable-discs-rules" ?
+                Board{0x0040000010800001ULL, 0x20081c0004139404ULL} :
+                Board{0x7f0305474d7b7908ULL, 0x80fcfab8928486e7ULL};
+            data.graph_resources.nodes[0] = {data.history_elem};
+            data.menu_elements.show_stable_discs = true;
+            data.menu_elements.show_last_move = false;
+            data.menu_elements.show_last_flipped_discs = false;
+            data.menu_elements.show_play_ordering = false;
         } else if (case_name == U"settings-defaults" || case_name == U"settings-invalid") {
             const auto& settings = data.settings;
             require(settings.board_image_mark == (case_name == U"settings-invalid" ? BOARD_IMAGE_MARK_MAX : 0), "Mark default/clamp differs");
@@ -162,6 +300,7 @@ class Gui_probe {
             require(settings.board_image_format == (case_name == U"settings-invalid" ? BOARD_IMAGE_FORMAT_PDF : BOARD_IMAGE_FORMAT_PNG),
                 "Image format default/clamp differs");
         } else if (case_name == U"settings-restored") {
+            require(data.menu_elements.show_endgame_prediction, "Restart lost endgame prediction setting");
             require(data.settings.board_image_mark == BOARD_IMAGE_FLIP && data.settings.board_image_coordinate == 1 &&
                 data.settings.board_image_color == 1 && data.settings.board_image_outer_frame_color == 1 &&
                 data.settings.board_image_format == BOARD_IMAGE_FORMAT_PDF,
@@ -169,6 +308,8 @@ class Gui_probe {
             require(!data.menu_elements.show_legal && data.menu_elements.timer_time_limit_min == 7,
                 "Restart did not restore display settings");
         } else if (case_name == U"settings") {
+            require(!data.menu_elements.show_endgame_prediction, "Prediction should default to off");
+            data.menu_elements.show_endgame_prediction = true;
             data.settings.board_image_mark = BOARD_IMAGE_FLIP;
             data.settings.board_image_coordinate = 1;
             data.settings.board_image_color = 1;
@@ -210,6 +351,7 @@ class Gui_probe {
             require(load_ai_profile_values(U"ai-test.json", &loaded_ai, &loaded_name), "AI profile load failed");
             require(equals_ai_profile_values(ai_values, loaded_ai) && loaded_name == name, "AI profile roundtrip differs");
             Display_profile_values display = to_display_profile_values(data.menu_elements);
+            display.show_endgame_prediction = true;
             display.show_timer = true;
             display.timer_time_limit_min = 7;
             display.show_legal = false;
@@ -328,7 +470,10 @@ class Gui_probe {
 #if SIV3D_PLATFORM(WINDOWS)
             const String folder = U"./document/screenshots/日本語 フォルダ/";
             require(FileSystem::CreateDirectories(folder), "Could not create clipboard test directory");
-            const Image png{8, 8, Color{36, 153, 114, 0}};
+            Image png{8, 5, Color{36, 153, 114, 0}};
+            png[0][1] = Color{210, 85, 31, 255};
+            png[2][3] = Color{36, 153, 114, 128};
+            png[4][7] = Color{17, 43, 209, 255};
             const String png_path = folder + U"盤面 画像.png";
             require(png.save(png_path), "Could not save clipboard PNG");
             const auto history = sample_history();
@@ -342,23 +487,15 @@ class Gui_probe {
                 paths.push_back(path);
             }
             for (const String& path : paths) {
-                require(set_file_to_clipboard(path), "Could not copy saved image file");
-                Array<FilePath> copied;
-                require(Clipboard::GetFilePaths(copied) && copied.size() == 1 &&
-                    FileSystem::FullPath(copied.front()) == FileSystem::FullPath(path), "Clipboard file path differs");
-                require(!IsClipboardFormatAvailable(CF_DIBV5) && !IsClipboardFormatAvailable(CF_DIB) &&
-                    !IsClipboardFormatAvailable(CF_BITMAP) && !IsClipboardFormatAvailable(RegisterClipboardFormatW(L"PNG")) &&
-                    !IsClipboardFormatAvailable(RegisterClipboardFormatW(L"image/svg+xml")), "Clipboard still contains an image");
-                require(OpenClipboard(static_cast<HWND>(Platform::Windows::Window::GetHWND())), "Could not read clipboard copy effect");
-                const HANDLE effect = GetClipboardData(RegisterClipboardFormatW(L"Preferred DropEffect"));
-                const auto* value = effect ? static_cast<const DWORD*>(GlobalLock(effect)) : nullptr;
-                const bool copy_effect = value && *value == DROPEFFECT_COPY;
-                if (value) GlobalUnlock(effect);
-                CloseClipboard();
-                require(copy_effect, "Clipboard must copy, rather than move, the saved file");
+                const bool is_png = path == png_path;
+                require(set_file_to_clipboard(path, is_png ? &png : nullptr), "Could not copy saved image file");
+                check_image_file_clipboard(path, is_png);
             }
             Clipboard::SetText(U"clipboard unchanged");
             require(!set_file_to_clipboard(folder + U"missing.png"), "Missing file was copied");
+            require(!set_file_to_clipboard(folder + U"missing.png", &png), "Missing PNG was copied");
+            const Image empty;
+            require(!set_file_to_clipboard(png_path, &empty), "Empty PNG image was copied");
             // An existing file used as a directory forces a write failure without permission changes.
             take_board_image_vector(png_path.narrow() + "/", "cannot-save", BOARD_IMAGE_FORMAT_PDF,
                 history.back(), edit, options, data.fonts, data.colors);
@@ -388,7 +525,9 @@ class Gui_probe {
     }
 
     void capture_scene(App& manager) {
-        if (++frames < 8) return; // Render the new scene before requesting its frame.
+        const bool stable_discs_case = case_name == U"stable-discs" || case_name == U"stable-discs-rules";
+        const bool prediction_case = is_prediction_case();
+        if (++frames < (stable_discs_case || prediction_case ? 30 : 8)) return;
         if (!capturing) {
             ScreenCapture::RequestCurrentFrame();
             capturing = true;
@@ -407,6 +546,143 @@ class Gui_probe {
         require(colors.size() >= 8, "Rendered frame is blank or nearly uniform");
         const String name = case_name == U"scenes" ? scenes[scene_index] : U"Main_scene";
         require(frame.save(U"frame-" + name + U".png"), "Could not save rendered frame");
+#if SIV3D_PLATFORM(WINDOWS)
+        if (case_name == U"board-image-clipboard") {
+            const std::string folder = "./document/screenshots/";
+            const double scale = manager.get()->window_state.window_scale;
+            for (const int mode : {0, 1, 2}) {
+                const String suffix = U"_clipboard-capture-" + Format(mode) + U".png";
+                const std::string transcript = "clipboard-capture-" + std::to_string(mode);
+                if (mode == 0) take_screen_shot(scale, folder, transcript);
+                else take_board_image_screen_shot(scale, folder, transcript, mode == 1);
+                Array<FilePath> copied;
+                require(Clipboard::GetFilePaths(copied) && copied.size() == 1 && copied.front().ends_with(suffix),
+                    "PNG capture did not copy its saved file");
+                check_image_file_clipboard(copied.front(), true);
+                const Image saved{copied.front()};
+                require(saved.size() == (mode == 2 ? Size{420, 420} : Size{447, 447}), "Wrong capture dimensions");
+                if (mode == 2) require(saved[0][0].a == 0, "Board image lost its transparent corner");
+            }
+            Clipboard::SetText(U"clipboard unchanged");
+            const std::string invalid_folder = folder + "日本語 フォルダ/盤面 画像.png/";
+            take_screen_shot(scale, invalid_folder, "cannot-save");
+            take_board_image_screen_shot(scale, invalid_folder, "cannot-save", false);
+            String text;
+            require(Clipboard::GetText(text) && text == U"clipboard unchanged", "Failed PNG save changed the clipboard");
+            result[U"png_capture_paths"] = 3;
+        }
+#endif
+        if (prediction_case) {
+            const auto& data = *manager.get();
+            const auto& position = data.history_elem;
+            const auto expected = endgame_prediction::calculate(position.board, position.player, false);
+            const int paths = case_name == U"endgame-prediction-exhausted" ? 204 :
+                case_name == U"endgame-prediction-hints" ? 1125 :
+                case_name == U"endgame-prediction-centered" ? 1556 : 2356;
+            require(expected.exhausted && expected.samples == paths, "Wrong ten-move path count at the 4/8 loss limits");
+            result[U"prediction_samples"] = expected.samples;
+            const auto legal = position.board.get_legal();
+            const double scale = data.window_state.window_scale;
+            require(position.policy >= 0 && expected.predicted_color(position.policy) != VACANT && legal,
+                "Missing prediction on the last move or legal moves");
+            Board board = position.board;
+            int discs[HW2];
+            board.translate_to_arr(discs, position.player);
+            // Check glyph interiors separately from the original text outside the circle.
+            auto has_ink = [&](int bit, int left, int right, int top, int bottom, auto matches) {
+                const int x = BOARD_SX + (HW2_M1 - bit) % HW * BOARD_CELL_SIZE + BOARD_CELL_SIZE / 2;
+                const int y = BOARD_SY + (HW2_M1 - bit) / HW * BOARD_CELL_SIZE + BOARD_CELL_SIZE / 2;
+                for (int dy = top; dy < bottom; ++dy) {
+                    for (int dx = left; dx < right; ++dx) {
+                        if ((dx + .5) * (dx + .5) + (dy + .5) * (dy + .5) > 13 * 13) continue;
+                        if (matches(frame[static_cast<int>((y + dy) * scale)][static_cast<int>((x + dx) * scale)])) return true;
+                    }
+                }
+                return false;
+            };
+            const auto dark_cyan = [](Color p) { return p.r < 75 && p.g > 105 && p.g < p.b && p.b < 200; };
+            if (case_name == U"endgame-prediction-hints") {
+                require(has_ink(COORD_H5, -13, 0, -13, -4, dark_cyan), "Best score lost its cyan tint on white");
+            } else if (case_name == U"endgame-prediction-centered") {
+                require(has_ink(COORD_H2, -10, 10, -8, 8, [](Color p) { return p == Color(92); }) &&
+                    has_ink(COORD_A1, -10, 10, -8, 8, [](Color p) { return p == Color(196); }), "Missing gray move numbers");
+                require(has_ink(COORD_A5, -10, 10, -8, 8, [](Color p) { return p.r > 180 && p.g > 150 && p.b < 100; }) &&
+                    has_ink(COORD_H5, -10, 10, -8, 8, [](Color p) { return p.g > p.b && p.b > p.r && p.r < 60; }),
+                    "Missing colored score on a prediction circle");
+            } else if (case_name == U"endgame-prediction-book") {
+                const auto light_cyan = [](Color p) { return p.r < 120 && p.g > 145 && p.b > p.g; };
+                require(has_ink(COORD_H5, -13, 0, -4, 7, dark_cyan) && has_ink(COORD_B6, -13, 0, -4, 7, light_cyan),
+                    "Missing book line counts on prediction circles");
+                require(has_ink(COORD_H5, -7, 7, 10, 14, dark_cyan) && has_ink(COORD_B6, -7, 7, 10, 14, light_cyan),
+                    "Missing book accuracy on prediction circles");
+                require(has_ink(COORD_B6, 7, 14, -4, 7, [](Color p) { return p.r == p.g && p.r > 90; }) &&
+                    has_ink(COORD_H5, 7, 14, -4, 7, [](Color p) { return p.r == p.g && p.r < 185; }),
+                    "Missing umigame counts on prediction circles");
+            }
+            int visible = 0;
+            for (int cell = 0; cell < HW2; ++cell) {
+                const int bit = HW2_M1 - cell;
+                const int x = BOARD_SX + cell % HW * BOARD_CELL_SIZE + BOARD_CELL_SIZE / 2;
+                const int y = BOARD_SY + cell / HW * BOARD_CELL_SIZE + BOARD_CELL_SIZE / 2;
+                const auto pixel = [&](int dx) {
+                    return frame[static_cast<int>(y * scale)][static_cast<int>((x + dx) * scale)];
+                };
+                const int color = expected.predicted_color(bit);
+                if (color != VACANT) ++visible;
+                // Centered scores and book labels can cover the sampling points below.
+                if (case_name == U"endgame-prediction-centered" || case_name == U"endgame-prediction-book") continue;
+                const Color base = discs[cell] == BLACK ? data.colors.black :
+                    discs[cell] == WHITE ? data.colors.white : data.colors.green;
+                const Color face = color == BLACK ? data.colors.black : color == WHITE ? data.colors.white : base;
+                require(pixel(10) == face && pixel(15) == base, "Incorrect prediction or background");
+                if (color != VACANT) {
+                    require(pixel(13) != base, "Missing prediction rim or incorrect radius");
+                }
+                if (bit == position.policy) {
+                    require(pixel(0) == data.colors.red, "Prediction covered last move");
+                } else if ((legal & (1ULL << bit)) && !data.menu_elements.use_disc_hint) {
+                    require(pixel(0) == data.colors.cyan, "Prediction covered legal move");
+                } else {
+                    require(pixel(0) == face, "Unexpected square center");
+                    if (legal & (1ULL << bit)) {
+                        bool has_value = false;
+                        for (int dy = -22; dy < -14; ++dy) {
+                            for (int dx = -22; dx < -4; ++dx) {
+                                const auto p = frame[static_cast<int>((y + dy) * scale)][static_cast<int>((x + dx) * scale)];
+                                has_value |= p.g > 200 && p.b > 200;
+                            }
+                        }
+                        require(has_value, "Missing evaluation at the top left");
+                        bool has_level = false;
+                        for (int dy = -4; dy < 10; ++dy) {
+                            for (int dx = -22; dx < -15; ++dx) {
+                                const auto p = frame[static_cast<int>((y + dy) * scale)][static_cast<int>((x + dx) * scale)];
+                                has_level |= p.g > 200 && p.b > 200;
+                            }
+                        }
+                        require(has_level, "Missing level directly below the evaluation");
+                    }
+                }
+            }
+            require(visible > 0 && visible < HW2, "Fixture must exercise the 70% threshold");
+            result[U"visible_predictions"] = visible;
+        }
+        if (stable_discs_case) {
+            const auto& data = *manager.get();
+            uint64_t displayed = 0;
+            const double scale = data.window_state.window_scale;
+            for (int cell = 0; cell < HW2; ++cell) {
+                const int x = static_cast<int>((BOARD_SX + cell % HW * BOARD_CELL_SIZE + BOARD_CELL_SIZE / 2) * scale);
+                const int y = static_cast<int>((BOARD_SY + cell / HW * BOARD_CELL_SIZE + BOARD_CELL_SIZE / 2) * scale);
+                const auto pixel = frame[y][x];
+                const auto mark = data.colors.burlywood;
+                if (pixel.r == mark.r && pixel.g == mark.g && pixel.b == mark.b) {
+                    displayed |= 1ULL << (HW2_M1 - cell);
+                }
+            }
+            const uint64_t expected = case_name == U"stable-discs-rules" ? 0x20081c0004030405ULL : 0xffdbd7cfcfafc7e7ULL;
+            require(displayed == expected, "Rendered stable discs differ from the reference proof");
+        }
         if (case_name == U"scenes" && ++scene_index < scenes.size()) {
             require(manager.changeScene(scenes[scene_index], 0), "Scene transition failed");
             frames = 0;
@@ -507,7 +783,10 @@ public:
                 log(U"Running case: " + case_name);
                 data.graph_resources.need_init = false;
                 check_case(data);
-                if (case_name != U"scenes" && case_name != U"startup") {
+                if (case_name != U"scenes" && case_name != U"startup" &&
+                    case_name != U"stable-discs" && case_name != U"stable-discs-rules" &&
+                    !is_prediction_case() &&
+                    case_name != U"board-image-clipboard") {
                     finish(manager, true);
                     return;
                 }

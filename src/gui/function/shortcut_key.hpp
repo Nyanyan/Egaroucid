@@ -175,6 +175,7 @@ std::vector<Shortcut_key_elem> shortcut_keys_default = {
     {U"show_random_board_graph", {},                    {{"display", "display"}, {"display", "graph", "display_on_graph_area"}, {"display", "graph", "graph"}, {"display", "graph", "show_random_board_graph"}}},
     {U"show_endgame_error",     {},                     {{"display", "display"}, {"display", "graph", "display_on_graph_area"}, {"display", "graph", "endgame_error"}}},
     // others
+    {U"show_endgame_prediction", {},                    {{"display", "display"}, {"display", "endgame_prediction"}}},
     {U"show_ai_focus",          {},                     {{"display", "display"}, {"display", "ai_focus"}}},
     {U"show_laser_pointer",     {U"P"},                 {{"display", "display"}, {"display", "laser_pointer"}}},
     {U"show_log",               {},                     {{"display", "display"}, {"display", "log"}}},

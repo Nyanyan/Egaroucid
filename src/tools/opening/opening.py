@@ -1,5 +1,7 @@
-from othello_py import *
+import argparse
 from pathlib import Path
+
+from othello_py import hw, othello
 
 
 def opening_board_key(board):
@@ -8,8 +10,15 @@ def opening_board_key(board):
     return min(board, board[::-1], diagonal, diagonal[::-1])
 
 
+parser = argparse.ArgumentParser(description='Generate opening names and next-opening candidates.')
+parser.add_argument('--language', choices=['japanese', 'traditional_chinese_taiwan'], default='japanese')
+language = parser.parse_args().language
+output = Path('output')
+if language != 'japanese':
+    output /= language
+
 data = []
-with Path(__file__).with_name('openings_japanese.txt').open(encoding='utf-8') as f:
+with Path(__file__).with_name(f'openings_{language}.txt').open(encoding='utf-8') as f:
     for datum in f.read().splitlines():
         if len(datum.replace(' ', '').replace('　', '')):
             if datum.replace(' ', '').replace('　', '')[:2] == '//':
@@ -17,7 +26,6 @@ with Path(__file__).with_name('openings_japanese.txt').open(encoding='utf-8') as
             datum = datum.replace(' =', '=').replace('= ', '=').replace('　', '')
             name, record = datum.split('=')
             record = record.lower()
-            print(name, record)
             data.append([name, record, []])
 
 data.sort(key=lambda x: len(x[1]))
@@ -37,9 +45,6 @@ for i in range(len(data)):
                 n_children -= set(cchildren)
     n_children = sorted(n_children)
     data[i][2] = n_children
-    if record == 'F5F6':
-        print(name, record, children, n_children)
-    #print(name, record, n_children)
 
 
 joseki = {}
@@ -81,8 +86,8 @@ for board in joseki_many.keys():
 
 print(len(joseki))
 print(len(joseki_many))
-Path('output').mkdir(exist_ok=True)
-with open('output/openings.txt', 'w', encoding='utf-8') as f:
+output.mkdir(parents=True, exist_ok=True)
+with (output / 'openings.txt').open('w', encoding='utf-8') as f:
     written = {}
     for board in joseki.keys():
         key = opening_board_key(board)
@@ -92,6 +97,6 @@ with open('output/openings.txt', 'w', encoding='utf-8') as f:
             continue
         written[key] = joseki[board]
         f.write(board + ' ' + joseki[board] + '\n')
-with open('output/openings_fork.txt', 'w', encoding='utf-8') as f:
+with (output / 'openings_fork.txt').open('w', encoding='utf-8') as f:
     for board in joseki_many.keys():
         f.write(board + ' ' + '|'.join(joseki_many[board]) + '\n')

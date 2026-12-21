@@ -278,6 +278,7 @@
             "endgame_error_40_to_60": "40~60手",
             "endgame_error_41_to_60": "41~60手"
         },
+        "endgame_prediction": "10手后预测图",
         "ai_focus": "AI聚焦的领域",
         "laser_pointer": "激光笔",
         "log": "记录",

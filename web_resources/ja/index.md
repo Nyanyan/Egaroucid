@@ -187,16 +187,19 @@ GPL-3.0ライセンスの下で自由に使っていただいて構いません�
   - Ben Stokmans
   - seigot
   - わんりゅー
+  - ケシイ
 - 翻訳
   - ZhangHengge (簡体字)
   - YuYutw123 (繁体字(台湾))
 - 技術的アドバイス
   - Jon Marc Hornstein
 - 定石名整理・提供
-  - Kyrin
-  - わんりゅー
-  - うえのん
-  - Matthias Berg
+  - Kyrin (日本語)
+  - わんりゅー (日本語)
+  - うえのん (日本語)
+  - Matthias Berg (英語)
+  - 台湾オセロコミュニティ (繁体字中国語 翻訳・校閲)
+  - 黑白棋王者 (OTHELLO KING) 開発者 James Chiu (繁体字中国語 整理・補訳)
 - Book提供
   - Gunnar Andersson
 - ユーザテスト
@@ -237,6 +240,9 @@ GPL-3.0ライセンスの下で自由に使っていただいて構いません�
 
 EgaroucidやEgaroucidの学習データ等を使用した、第三者によって開発された作品です。
 
+- [Deft Reversi](https://github.com/ikepggthb/deft-reversi): Rust製のリバーシAIです。一部の実装でEgaroucidの実装を参考にしていただきました。評価関数の学習にはEgaroucidの[学習データ](./technology/train-data/)が使われています。
+- [黑白棋王者（OTHELLO KING）](https://apps.apple.com/jp/app/id6804113010): 台湾で開発されたiPhone向けのオセロアプリです。AIとの対戦や対局の分析ができます。序盤の局面を評価する際に、Egaroucidに付属する[標準book](./usage/book/)のスコアが使われています。また、Egaroucidの繁体字の定石名は黑白棋王者開発者が提供してくださいました。
+- リバーシ Ultimate [Google Play](https://play.google.com/store/apps/details?id=com.tools1224.reversi) [App Store](https://apps.apple.com/jp/app/id6837666962): AIや人間を相手にリバーシの対戦ができるスマホアプリです。アプリの独自AIの開発に、Egaroucidの[学習データ](./technology/train-data/)を使用していただけたようです。
 - [edax-fm-reversi](https://github.com/Yoka0014/edax-fm-reversi): Edaxの評価関数にFactorization Machineを取り入れたもので、非常に強いです。評価関数の学習にEgaroucidの[学習データ](./technology/train-data/)が使用されています。関連論文も発表されています：
   - 岡下, 雄市朗，首藤, 裕一：リバーシにおけるFactorization Machineを用いた新たな評価関数の提案，研究報告ゲーム情報学（GI），Vol.2026-GI-57，pp.1-8（2026）．[https://ipsj.ixsq.nii.ac.jp/records/2007474](https://ipsj.ixsq.nii.ac.jp/records/2007474)
 - [リバーシ盤](https://reversi.shiroshiba-lab.jp/): リバーシAIを搭載したWebアプリです。「高性能AI」として[Egaroucid for Web](./web/)が使用されています。

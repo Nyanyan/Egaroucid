@@ -185,16 +185,19 @@ I would like to thank these people for great contributions (in no particular ord
   - Ben Stokmans
   - seigot
   - Wanryu
+  - Keshii Ethereal
 - Translation
   - ZhangHengge (Simplified Chinese)
   - YuYutw123 (Traditional Chinese (Taiwan))
 - Technical Advice
   - Jon Marc Hornstein
 - Opening names Organize / Provision
-  - Kyrin
-  - Wanryu
-  - Uenon
-  - Matthias Berg
+  - Kyrin (Japanese)
+  - Wanryu (Japanese)
+  - Uenon (Japanese)
+  - Matthias Berg (English)
+  - Partly by the Taiwanese Othello community (Traditional Chinese translation and review)
+  - James Chiu, developer of OTHELLO KING (Traditional Chinese compilation and additional translation)
 - Book Provision
   - Gunnar Andersson
 - User Test
@@ -234,6 +237,9 @@ Below is a list of Egaroucid-related links provided by third parties. The author
 
 These are works developed by third parties using Egaroucid or Egaroucid's training data, etc.
 
+- [Deft Reversi](https://github.com/ikepggthb/deft-reversi). This Reversi AI is written in Rust. The developer used Egaroucid's code as a reference for parts of the implementation. The evaluation function was trained on Egaroucid's [training data](./technology/train-data/).
+- [OTHELLO KING](https://apps.apple.com/us/app/othello-king/id6804113010). This iPhone app from Taiwan lets you play Othello against AI opponents and analyze games. To evaluate opening positions, the app uses scores from the [default opening book](./usage/book/) bundled with Egaroucid. The app's developer also provided the Traditional Chinese opening names used in Egaroucid.
+- Reversi Ultimate: AI & Friends ([Google Play](https://play.google.com/store/apps/details?id=com.tools1224.reversi&hl=en) · [App Store](https://apps.apple.com/us/app/reversi-ultimate-ai-friends/id6837666962)). Play Reversi against AI or other players on your phone. The app's developers appear to have used Egaroucid's [training data](./technology/train-data/) to build their own AI.
 - [edax-fm-reversi](https://github.com/Yoka0014/edax-fm-reversi): This Othello AI incorporates Factorization Machines into Edax's evaluation function and is very robust. The evaluation function is trained using Egaroucid's [training data](./technology/train-data/). Related papers have also been published in Japanese:
   - 岡下, 雄市朗，首藤, 裕一：リバーシにおけるFactorization Machineを用いた新たな評価関数の提案，研究報告ゲーム情報学（GI），Vol.2026-GI-57，pp.1-8（2026）．[https://ipsj.ixsq.nii.ac.jp/records/2007474](https://ipsj.ixsq.nii.ac.jp/records/2007474)
 - [Reversi Board](https://reversi.shiroshiba-lab.jp/) (Japanese): An Web app with reversi AI. [Egaroucid for Web](./web/) is used as "high performance AI" in this app.

@@ -81,8 +81,12 @@ class SavedFilesTests(unittest.TestCase):
             self.assertFalse(inspect_image(path, [], alphas=[[0, 0, 255]])["passed"])
             self.assertFalse(inspect_image(path, [], clipboard={"png": {"sha256": "stale"}})["passed"])
             clipboard = {"files": [{"path": str(path), "sha256": result["sha256"]}],
-                         "copy_effect": True, "has_image_data": False}
+                         "copy_effect": True, "has_image_data": True, "has_dibv5": True, "png_matches_file": True}
             self.assertTrue(inspect_image(path, [], clipboard=clipboard)["passed"])
+            for key in ("has_image_data", "has_dibv5", "png_matches_file"):
+                clipboard[key] = False
+                self.assertFalse(inspect_image(path, [], clipboard=clipboard)["passed"], key)
+                clipboard[key] = True
             clipboard["copy_effect"] = False
             self.assertFalse(inspect_image(path, [], clipboard=clipboard)["passed"])
             clipboard["copy_effect"] = True

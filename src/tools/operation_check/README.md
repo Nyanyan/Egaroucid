@@ -118,6 +118,12 @@ GUI側の結果とログは、各ケースのフォルダ内の`native-result.js
 | --- | --- |
 | `resources` | 必須の配布ファイル、4言語のJSONと画像編集画面のラベル、指定時はテンプレートとの一致 |
 | `startup` | リソースとフォント、初期盤面と合法手、画面が描画されること、正常終了 |
+| `stable-discs` | 終盤の全手順探索で得た確定石と、実際に描画されたマーカーの一致。一度裏返って元に戻る石は除外 |
+| `stable-discs-rules` | 空き11マスより多い局面でも7手先のルール判定を非同期で行い、追加の確定石マーカーを描画すること |
+| `endgame-prediction`, `endgame-prediction-hints` | 空きマスを含む64マスで、10手後（途中で終局した場合は終局時）に黒または白になる割合が70%以上のマスだけに予想の丸が付き、直前の手・合法手・評価値と併せて表示できること |
+| `endgame-prediction-centered` | マス中央の色付き簡易評価値と着手番号が予想の丸に重なっても読めること |
+| `endgame-prediction-book` | 予想の丸に重なるBookの手順数・精度とうみがめ数の文字色を確認すること |
+| `endgame-prediction-exhausted` | 残り10マスの検証局面で、1手4石損・黒白合計8石損以内の全204手順を調べた時点で計算が終わり、予想の丸が正しく表示されること |
 | `settings-defaults` | 盤面画像の設定項目がない旧設定ファイルの読込 |
 | `settings-invalid` | 盤面画像の設定値の型や範囲が不正な場合の処理 |
 | `settings` | 製品と共通の保存処理による画像編集・表示設定の保存と再読込、その保存結果からの再起動 |
@@ -126,7 +132,7 @@ GUI側の結果とログは、各ケースのフォルダ内の`native-result.js
 | `game-files` | 対局JSON・CSVの保存と読込、棋譜、多言語の対局情報、複数行のメモ |
 | `annotations` | 局面ごとの注釈の保持と削除、進行の初期化、矢印と重複の拒否、全消去、マス単位の座標判定 |
 | `board-image-vector` | GUIのフォントと製品の保存処理によるSVG・EPS・PDF出力。座標・色の組合せで12ファイルを保存し、文字の輪郭と配置、各形式の構造、ビットマップを含まないことを確認 |
-| `board-image-clipboard` | WindowsでPNG・SVG・EPS・PDFをファイルとしてコピー。日本語・空白を含むファイルパス、コピー指定、画像データを含まないこと、保存失敗時にクリップボードが変わらないことを確認 |
+| `board-image-clipboard` | WindowsでPNGはファイルと画像データ（PNG・CF_DIBV5）、SVG・EPS・PDFはファイルのみをコピー。CF_HDROPのパスがWindows形式（区切りは `\`）であること、日本語・空白を含むパス、コピー指定、画像の色・透過、通常のスクリーンショットと盤面画像保存（座標あり・なし）、保存失敗時にクリップボードが変わらないことを確認 |
 | `forced-openings` | 登録した強制定石から合法な継続手が得られること |
 | `search` | GUIで初期化したエンジンの探索結果が合法手であること |
 | `scenes-english`, `scenes-japanese`, `scenes-simplified-chinese`, `scenes-traditional-chinese-taiwan` | 各言語で9画面の遷移と描画。メイン、文字列取込、盤面編集、対局情報、出力、盤面画像、定石設定、ショートカット設定、棋譜管理が対象 |
@@ -134,6 +140,13 @@ GUI側の結果とログは、各ケースのフォルダ内の`native-result.js
 画面描画のケースでは、600×400ピクセル以上の画像が得られ、単色またはほぼ単色になっていないことを確認します。
 各画面は`frame-SCENE.png`として保存されるので、文字の欠けや重なり、デザインはその画像を見て確認してください。
 自動判定の対象は描画の基本動作であり、画像のピクセル単位の一致までは比較しません。
+
+ブラウザーへのPNG貼り付けは、`clipboard_paste.html`をFirefoxなどで開いて確認できます。
+Egaroucidの盤面画像保存またはスクリーンショットでPNGをコピーした後、ページの入力欄にCtrl+Vで貼り付けます。
+`PASS: PNG の読み込み成功`、1件のファイル、画像プレビューが表示されることを確認してください。
+ページはローカルの貼り付けイベントを読み取るだけで、通信・アップロードは行いません。
+Firefoxはファイル形式を優先し、CF_HDROPに `/` 区切りのパスがあると拒否するため、
+画像データも同時にコピーする場合でもWindows形式のパスが必要です。
 
 ## GUI版の実操作によるリリース確認（desktop.py）
 
@@ -231,7 +244,7 @@ python src/tools/operation_check/book_probe.py LEARNED_EGBK3 --contains ORIGINAL
 # 指定棋譜の各局面が保存され、学習前より局面が増えたことを検証
 python src/tools/operation_check/book_probe.py LEARNED_EGBK3 --contains ORIGINAL_EGBK3 --transcript c4c3c2b2 --min-added 1 --report RUN_DIRECTORY/book-transcript.json
 
-# 保存したPNGの大きさ、指定ピクセル、透過と、クリップボードのファイルパス・内容の一致を検証
+# 保存したPNGの大きさ・色・透過、クリップボードのファイルパス・PNGデータの一致とCF_DIBV5の存在を検証
 python src/tools/operation_check/image_probe.py SAVED_PNG --size 420 420 --alpha 0,0,0 --clipboard-json RUN_DIRECTORY/fixture-image.json --report RUN_DIRECTORY/image-saved.json
 
 # 未実行も含めて全項目を集計（未確認の項目があれば終了コード1）

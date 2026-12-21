@@ -1,7 +1,7 @@
 # Egaroucid for Web
 
 <div align="center">
-    <span id="ai_info">AI読み込み中…</span><span>10秒経っても読み込めない場合はリロードしてください。</span>
+    <span id="ai_info">AI読み込み中…</span><span id="ai_loading_notice">10秒経っても読み込めない場合はリロードしてください。</span>
 </div>
 <div align="center">
     <table class="settings_table">
@@ -50,7 +50,7 @@
     <div class="black-background" id="js-black-bg"></div>
 </div>
 <div class="div_main">
-    <table class="table_board" align="center" id="table_board"></table>
+    <div class="table_board" id="table_board"></div>
     <table class="status" id="status" align="center">
         <tr>
             <td class="status_cell"><span class="state_blank"></span></td>
@@ -195,10 +195,8 @@
         </table>
     </div>
     <div class="text">
-        最終更新: 2025/02/05 評価関数のアップデート
+        最終更新: 2026/12/01 読み込みの高速化・表示の微修正
     </div>
 </div>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/2.7.2/Chart.bundle.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/0.4.1/html2canvas.js"></script>
-<script src="script.js"></script>
+<script defer src="script.js?v=671-board-design"></script>
 

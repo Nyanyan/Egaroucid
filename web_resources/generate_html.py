@@ -598,7 +598,10 @@ def create_html(dr):
     og_image = '<meta property="og:image" content="' + this_page_url + '/img/eyecatch.png" />\n'
     html += '<p></p>\n'
     html += '<div class="util_wrapper">'
-    html += tweet.replace('DATA_URL', this_page_url).replace('DATA_TEXT', page_title) + ' \n'
+    # A page can use a plain share link without loading a social widget.
+    page_tweet_path = Path(dr) / 'tweet.html'
+    page_tweet = page_tweet_path.read_text(encoding='utf-8') if page_tweet_path.is_file() else tweet
+    html += page_tweet.replace('DATA_URL', this_page_url).replace('DATA_TEXT', page_title) + ' \n'
     if not noenglish:
         for lang_dr, lang_name in langs:
             original_lang = dr.split('/')[0]

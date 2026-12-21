@@ -17,7 +17,7 @@ never written to disk and are discarded when the application exits.
 | `board_image_coordinate` | 0: include, 1: exclude | 0 |
 | `board_image_color` | 0: default color, 1: monochrome | 0 |
 | `board_image_outer_frame_color` | 0: white, 1: dark gray | 0 |
-| `board_image_format` | 0: PNG, 1: SVG, 2: EPS | 0 |
+| `board_image_format` | 0: PNG, 1: SVG, 2: EPS, 3: PDF | 0 |
 
 Missing keys and values with the wrong JSON type retain their defaults. Numeric
 indices outside the supported range are clamped. The frame color is retained
@@ -52,21 +52,21 @@ mode so that the layout does not shift.
 
 ## Vector export (Issue #548)
 
-The "File format" row selects PNG, SVG, or EPS. PNG keeps the screen capture:
+The "File format" row selects PNG, SVG, EPS, or PDF. PNG keeps the screen capture:
 the clipped frame is saved and copied to the clipboard, and its resolution
-follows the window scale. SVG and EPS are drawn again as vector shapes instead
+follows the window scale. SVG, EPS, and PDF are drawn again as vector shapes instead
 of captured pixels, so they contain no bitmap and do not depend on the window
 scale. They are saved to the same folder with the same `date_transcript` name
-and the `.svg` or `.eps` extension.
+and the `.svg`, `.eps`, or `.pdf` extension.
 
-Every save also copies the picture to the clipboard. PNG saves copy the
-captured image as before (`PNG` and `CF_DIBV5`). SVG and EPS saves copy the
-same captured image, and on Windows they also place the vector picture first,
-as UTF-8 SVG with a terminating null in the registered `image/svg+xml` format.
-Applications that accept SVG from the clipboard can paste it as a vector image;
-other applications paste the captured image. EPS has no common clipboard
-format, so EPS saves also use SVG for the vector copy. Other platforms copy only
-the captured image, because Siv3D's clipboard holds text or bitmaps.
+On Windows, PNG saves copy both the saved file (`CF_HDROP`, with copy rather
+than move requested) and image data (`PNG` and `CF_DIBV5`). This applies to both
+the board image editor and the main screen's screenshot command. The PNG bytes
+match the saved file, and the bitmap preserves transparency using premultiplied
+BGRA pixels. Each destination chooses the format it supports. SVG, EPS, and PDF
+saves copy only the saved file, without raster or SVG clipboard data. A failed
+save leaves the clipboard unchanged. Other platforms copy PNG images through
+Siv3D; file clipboard copying is Windows-only.
 
 The vector image covers the same area as the PNG (447 x 447 px with
 coordinates, 420 x 420 px without them, where 1 px is 1 pt in EPS). Outside the
@@ -82,14 +82,14 @@ and painting operators (no images or fonts).
 
 Implementation:
 
-- `src/gui/function/vector_image.hpp`: a small vector image model and its SVG
-  and EPS writers. Standard C++ only; no Siv3D or other libraries.
+- `src/gui/function/vector_image.hpp`: a small vector image model and its SVG,
+  EPS, and PDF writers. Standard C++ only; no Siv3D or other libraries.
 - `src/gui/function/board_image_vector.hpp`: mark colors, sizes, and flip, star,
   and arrow geometry shared by the editor and the export, and the builder for
   the whole picture. Standard C++ only; text arrives as glyph outlines.
 - `src/gui/screen_shot.hpp`: Siv3D glyph outlines, GUI colors and geometry,
   file output (`save_board_image_vector`), and the save with the clipboard copy
-  (`take_board_image_vector`, which shares `capture_board_image` with PNG).
+  (`take_board_image_vector`, `take_board_image_screen_shot`, and `take_screen_shot`).
 
 The editor and the export call the same `board_image_mark_style()`, so each
 mark uses the same colors, halo, and backing in both. When changing the drawing
@@ -194,14 +194,14 @@ For the vector export (Issue #548):
    is synthesized.
 4. Select EPS, close, restart, and reopen the editor. Check that EPS is still
    selected (`board_image_format = 2`).
-5. After an SVG save, use "Read clipboard image" of `desktop_fixture.py`.
-   Check that `fixture-image.json` has `svg` (with `xml: true`), `png`, and
-   `dibv5`, and that the `svg` hash equals the SHA-256 of the saved `.svg`
-   file. After an EPS save, check that the same three entries exist.
-6. Paste after SVG and EPS saves into an application that accepts SVG from the
-   clipboard (for example, Inkscape or a recent Word) and into one that does
-   not (for example, Paint). Check that the first pastes the vector picture and
-   the second pastes the captured image.
+5. After a PNG save, use "Read clipboard file and image" of `desktop_fixture.py`.
+   Check that `fixture-image.json` identifies the saved file and has
+   `copy_effect`, `has_image_data`, `has_dibv5`, and `png_matches_file` all true.
+   Repeat with the main screen's screenshot command. Paste into a folder and
+   an image editor to check both representations.
+6. After SVG, EPS, and PDF saves, check that the fixture identifies the saved
+   file with `copy_effect: true` and `has_image_data: false`. Paste into a
+   folder and confirm the original file format and contents are retained.
 
 ## Verification record
 

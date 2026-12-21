@@ -178,6 +178,8 @@ Menu create_menu(Menu_elements* menu_elements, Resources *resources, Font font, 
                 side_menu.push(side_side_menu);
             menu_e.push(side_menu);
         title.push(menu_e);
+        menu_e.init_check(language.get("display", "endgame_prediction") + get_shortcut_key_info(U"show_endgame_prediction"), &menu_elements->show_endgame_prediction, menu_elements->show_endgame_prediction);
+        title.push(menu_e);
         menu_e.init_check(language.get("display", "ai_focus") + get_shortcut_key_info(U"show_ai_focus"), &menu_elements->show_ai_focus, menu_elements->show_ai_focus);
         title.push(menu_e);
         menu_e.init_check(language.get("display", "laser_pointer") + get_shortcut_key_info(U"show_laser_pointer"), &menu_elements->show_laser_pointer, menu_elements->show_laser_pointer);
