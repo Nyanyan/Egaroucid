@@ -68,7 +68,11 @@ struct Options {
     int play_loss_max;
     bool use_depth_prob_ranges;
     std::vector<Depth_prob_range_setting> depth_prob_ranges;
+#ifndef NO_BOOK
     bool contest_book;
+#else
+    static constexpr bool contest_book = false;
+#endif
     std::string contest_book_dir;
     bool random_seed_specified;
     uint32_t random_seed;
@@ -77,8 +81,10 @@ struct Options {
     bool flipsight, flipsight_fixed_level, flipsight_no_stream, flipsight_no_ponder;
     std::string flipsight_token, flipsight_api;
     std::string flipsight_log_file, flipsight_log_dir;
+#ifndef NO_BOOK
     bool flipsight_no_book, flipsight_no_new_book;
     std::string flipsight_book_dir;
+#endif
     int flipsight_threads;
 #endif
 #ifdef INCLUDE_GGS
@@ -425,6 +431,7 @@ Options get_options(std::vector<Commandline_option> commandline_options, std::st
             std::cerr << "[ERROR] play loss argument out of range" << std::endl;
         }
     }
+#ifndef NO_BOOK
     res.contest_book = find_commandline_option(commandline_options, ID_CONTEST_BOOK_DIR);
     res.contest_book_dir = (std::filesystem::path(binary_path) / ".." / "src" / "tools" / "gen_contest_book" / "trained").lexically_normal().string();
     if (res.contest_book) {
@@ -440,6 +447,7 @@ Options get_options(std::vector<Commandline_option> commandline_options, std::st
     if (find_commandline_option(commandline_options, ID_NO_CONTEST_BOOK)) {
         res.contest_book = false;
     }
+#endif
     if (!res.log_to_file) {
         if (find_commandline_option(commandline_options, ID_LOGDIR)) {
             res.log_to_file = true;
@@ -494,11 +502,13 @@ Options get_options(std::vector<Commandline_option> commandline_options, std::st
     res.flipsight_fixed_level = find_commandline_option(commandline_options, ID_LEVEL);
     res.flipsight_no_stream = find_commandline_option(commandline_options, ID_FLIPSIGHT_NO_STREAM);
     res.flipsight_no_ponder = find_commandline_option(commandline_options, ID_FLIPSIGHT_NO_PONDER);
+#ifndef NO_BOOK
     res.flipsight_no_book = find_commandline_option(commandline_options, ID_FLIPSIGHT_NO_BOOK);
     res.flipsight_no_new_book = find_commandline_option(commandline_options, ID_FLIPSIGHT_NO_NEW_BOOK);
     res.flipsight_book_dir = binary_path + "resources/cbook";
     if (find_commandline_option(commandline_options, ID_FLIPSIGHT_BOOKDIR))
         res.flipsight_book_dir = get_commandline_option_arg(commandline_options, ID_FLIPSIGHT_BOOKDIR)[0];
+#endif
     res.flipsight_log_dir = binary_path + "flipsight/log";
     if (find_commandline_option(commandline_options, ID_FLIPSIGHT_LOGDIR))
         res.flipsight_log_dir = get_commandline_option_arg(commandline_options, ID_FLIPSIGHT_LOGDIR)[0];

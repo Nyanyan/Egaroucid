@@ -38,7 +38,7 @@ def main():
     with tempfile.TemporaryDirectory() as directory:
         resources = Path(directory) / "bin/resources"
         resources.mkdir(parents=True)
-        for name in ("eval.egev2", "eval_move_ordering_end.egev"):
+        for name in ("eval.egev2", "eval_move_ordering_end.egev", "offset0_16.egev2", "decay_half16.egev2"):
             shutil.copyfile(RESOURCES / name, resources / name)
         shutil.copytree(RESOURCES / "hash", resources / "hash")
         check_example(example, directory)
@@ -50,15 +50,18 @@ def main():
     print("PASS: C API searches with and without a book file")
 
     if args.console:
+        # setboard triggers the contest root table and per-opening file lookups.
+        start = "-" * 27 + "WB------BW" + "-" * 27 + " B"
         result = subprocess.run(
-            [args.console.resolve(), "-quiet", "-noise", "-l", "3", "-t", "1", "-book", book],
-            input="hint 2\nplay f5d6\nanalyze\ninit\ngo\nexit\n", capture_output=True,
+            [args.console.resolve(), "-quiet", "-noise", "-l", "3", "-t", "1", "-book", book,
+             "-contestbook", RESOURCES / "cbook"],
+            input=f"setboard {start}\nhint 2\nplay f5d6\nanalyze\ninit\ngo\nexit\n", capture_output=True,
             text=True, check=True, timeout=30)
-        assert not re.search(r"importing .*egbk|book found|level Book", result.stderr), result
+        assert not re.search(r"importing .*egbk|book found|level Book|contest book|contest root table", result.stderr), result
         assert "Book" not in result.stdout and "level 3 depth 3@" in result.stderr, result
         hints, separator, _ = result.stdout.partition("Alternative")
         assert separator and hints.count("3@100%") == 2, result
-        print("PASS: console ignores -book for hints, analysis and search")
+        print("PASS: console ignores opening and contest books for hints, analysis and search")
 
 
 if __name__ == "__main__":

@@ -4,6 +4,7 @@
 #undef main
 #include <cassert>
 
+#ifndef NO_BOOK
 int exact_test_score(Board board) {
     auto legal = board.get_legal();
     if (!legal) {
@@ -186,6 +187,7 @@ void check_learning_continues_after_a_losing_candidate() {
             selection.verdict != BookVerification::approved || selection.totals.at("record") != Json::array({-16, 0}))
         throw std::runtime_error("A losing candidate ended learning before the drawing alternative could be tried");
 }
+#endif
 
 int main(int argc, char** argv) {
     const bool book_only = argc == 3 && std::string(argv[2]) == "--book-only";
@@ -203,6 +205,7 @@ int main(int argc, char** argv) {
     auto options = get_options(get_commandline_options(static_cast<int>(raw.size()), raw.data()), binary_path);
     if (options.flipsight_threads != 2 || options.n_threads != 4)
         throw std::runtime_error("-fsthread must control FlipSight startup independently of -thread");
+#ifndef NO_BOOK
     if (options.flipsight_book_dir != binary_path + "resources/cbook" || options.flipsight_no_book || options.flipsight_no_new_book)
         throw std::runtime_error("FlipSight books must be enabled in resources/cbook by default");
     arguments.insert(arguments.end(), {"-fsnobook", "-fsnonewbook", "-fsbookdir", "custom book directory"});
@@ -211,7 +214,12 @@ int main(int argc, char** argv) {
     const auto disabled = get_options(get_commandline_options(static_cast<int>(raw.size()), raw.data()), binary_path);
     if (!disabled.flipsight_no_book || !disabled.flipsight_no_new_book || disabled.flipsight_book_dir != "custom book directory")
         throw std::runtime_error("FlipSight book overrides must be parsed independently");
+#else
+    if (book_only) throw std::runtime_error("Book tests require a build with book support");
+    if (!options.nobook || options.contest_book) throw std::runtime_error("NO_BOOK must disable both books");
+#endif
     init_console(options, binary_path);
+#ifndef NO_BOOK
     if (book_only) {
         check_loss_learning();
         check_nonlosing_replays();
@@ -220,6 +228,7 @@ int main(int argc, char** argv) {
         std::cout << "PASS: FlipSight loss learning, replay acceptance, question books and multi-candidate recovery\n";
         return 0;
     }
+#endif
     if (thread_pool.size() != 3) throw std::runtime_error("FlipSight must start with 2M search threads");
     thread_pool.set_max_thread_size(0, 2);
     std::promise<void> started_work, release_work;
@@ -250,6 +259,7 @@ int main(int argc, char** argv) {
     auto first = a.get(), second = b.get();
     if (first.depth != 3 || second.depth != 3 || !(leg.legal & (1ULL << first.policy)) ||
             !(leg.legal & (1ULL << second.policy))) throw std::runtime_error("fixed-level concurrent engine search failed");
+#ifndef NO_BOOK
     {
         // Simulate a reconnect after the first move from a nonstandard opening.
         flipsight::BookPosition opening;
@@ -316,6 +326,7 @@ int main(int argc, char** argv) {
     check_nonlosing_replays();
     check_learning_continues_after_incomplete_searches();
     check_learning_continues_after_a_losing_candidate();
+#endif
     transposition_table.init();
     options.level = 10;
     auto level10_start = flipsight::now_ms();

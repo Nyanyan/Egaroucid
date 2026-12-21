@@ -11,13 +11,16 @@
 #include <unistd.h>
 #endif
 #include "flipsight_session.hpp"
+#ifndef NO_BOOK
 #include "flipsight_book_learning.hpp"
 #include "flipsight_v3_solver.hpp"
+#endif
 #include "flipsight_input.hpp"
 #include "option.hpp"
 #include "info.hpp"
 
 namespace flipsight {
+class FlipSightBook;
 inline volatile std::sig_atomic_t interrupted = 0;
 inline void interrupt(int) { interrupted = 1; }
 
@@ -54,8 +57,10 @@ inline MoveResult engine_search(const Leg& leg, bool pondering, int id, bool* se
     }
     if (!leg.legal) return {64, 0, 0};
     Search_result result;
+#ifndef NO_BOOK
     if (!options.flipsight_no_book && book && book->find(leg, board, &result))
         return {result.policy, result.value, result.depth, 0, 0, result.probability, true};
+#endif
     stop = std::min(stop, budget);
     if (options.flipsight_fixed_level) {
         // ai_common's finite-time path searches by time and ignores the requested level.
@@ -86,6 +91,7 @@ inline MoveResult engine_search(const Leg& leg, bool pondering, int id, bool* se
         has_value};
 }
 
+#ifndef NO_BOOK
 inline constexpr int FLIPSIGHT_BOOK_THREAD_ID = 16; // Live matches use IDs 0 through 15.
 
 template<class F> Search_result search_with_interrupt(bool* searching, F search) {
@@ -224,6 +230,7 @@ inline void generate_book(FlipSightBook& book, const FinishedMatch& loss, const 
             {"elapsed_ms", now_ms() - began}}, true);
     }
 }
+#endif
 
 class TableAger {
     std::mutex mutex;
@@ -316,11 +323,17 @@ inline int run(Options* options, const Event& log, const std::filesystem::path& 
         return reply;
     };
     TableAger ager(options->show_log, log);
+#ifndef NO_BOOK
     FlipSightBook book(options->flipsight_book_dir, options->show_log);
+#endif
     Controller controller(options->flipsight_threads, options->flipsight_fixed_level ? options->level : -1,
         !options->flipsight_no_ponder,
         [&](const Leg& leg, bool ponder, int id, bool* searching, Millis budget, Millis stop) {
+#ifndef NO_BOOK
             return engine_search(leg, ponder, id, searching, budget, stop, *options, &book);
+#else
+            return engine_search(leg, ponder, id, searching, budget, stop, *options);
+#endif
         }, call, [](int id, int helpers) {
             if (thread_pool.get_max_thread_size(id) != helpers) thread_pool.set_max_thread_size(id, helpers);
         }, [&](int total_threads) {
@@ -356,6 +369,7 @@ inline int run(Options* options, const Event& log, const std::filesystem::path& 
 #endif
     log("ready", configuration, false);
     Learn learn, archive;
+#ifndef NO_BOOK
     if (!options->flipsight_no_new_book) {
         learn = [&](const FinishedMatch& loss) { generate_book(book, loss, log); };
         archive = [&](const FinishedMatch& match) {
@@ -363,6 +377,7 @@ inline int run(Options* options, const Event& log, const std::filesystem::path& 
             if (!lesson.lines.empty()) BookArchive(book, lesson.start).add(lesson);
         };
     }
+#endif
     int result = run_session(controller, call, stream, environment, log, [] { return interrupted != 0; }, {}, learn, archive,
         [&](bool held) { ager.hold(held); }, &disconnect.flag());
     std::signal(SIGINT, old_int);

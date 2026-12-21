@@ -160,13 +160,23 @@ const Commandline_option_info commandline_option_data[N_COMMANDLINE_OPTIONS] = {
     {ID_PLAY_LOSS,          {"-playloss"},                                      2, "<ratio> <max_loss>","Play with loss till <max_loss> with occurance ratio <ratio> (0.0 to 1.0) can't use with time allocated"},
     {ID_SOLVE_RANDOM,       {"-sr", "-solverandom"},                            2, "<n> <m>",           "Solve <n> boards (play randomly first <m> moves)"},
     {ID_LOGDIR,             {"-logdir"},                                        1, "<dir>",             "Save search log to file in <dir> (-logfile is prioritized)"},
+#ifndef NO_BOOK
     {ID_CONTEST_BOOK_DIR,   {"-contestbook"},                                   1, "<dir>",             "Enable contest book from <dir>, including recorded GGS moves"},
     {ID_NO_CONTEST_BOOK,    {"-nocontestbook"},                                 0, "",                  "Disable contest book, including recorded GGS moves"},
     {ID_CONTEST_RECORD,     {"-contestrecord"},                                 6, "<board> <n> <dir> <per_move_loss> <total_loss> <cut_empty>", "Generate contest book records"},
+#else
+    {ID_NONE, {"-contestbook"}, 1},
+    {ID_NONE, {"-nocontestbook"}, 0},
+    {ID_NONE, {"-contestrecord"}, 6},
+#endif
     {ID_RANDOM_SEED,        {"-seed", "-randomseed"},                          1, "<0..4294967295>",   "Set the deterministic seed for internal randomized choices"},
     {ID_MOVE_TIME,          {"-movetime", "-mt"},                               1, "<milliseconds>",    "Use fixed milliseconds for each move. -level and -time will be ignored"},
     {ID_FM_MPC_DIM0,        {"-fm-mpc-dim0"},                                   0, "",                  "Use Dim0 evaluation in non-end MPC searches for FM evaluation (default)"},
+#ifndef NO_BOOK
     {ID_CONTEST_RECORD_ADVERSARIAL, {"-contestrecordadv"},                     8, "<board> <n> <dir> <reply_margin> <reply_width> <engine_width> <cut_empty> <engine_parity>", "Generate adversarial contest book records"},
+#else
+    {ID_NONE, {"-contestrecordadv"}, 8},
+#endif
     {ID_SELF_PLAY_RANDOM_BOARD, {"-sfr", "-selfplayrandomboard"},               4, "<n> <black_score_min> <black_score_max> <n_moves>", "Self play <n> games from random boards generated in score range [<black_score_min>, <black_score_max>] at <n_moves> moves"},
     {ID_GENERATE_RANDOM_BOARD, {"-grb", "-genrandboard"},                       4, "<n> <black_score_min> <black_score_max> <n_moves>", "Generate <n> random boards in score range [<black_score_min>, <black_score_max>] at <n_moves> moves and output transcripts"},
     {ID_DEPTH_PROB_RANGE,   {"-dpr", "-depthprobrange"},                        4, "<m> <M> <depth> <prob>", "Set search depth/probability for move range [m, M] (prob: 74, 88, 93, 98, 99, 99.9, 99.99, 100). Can be used multiple times without overlap. Outside specified ranges, -level is used"},
@@ -186,8 +196,14 @@ const Commandline_option_info commandline_option_data[N_COMMANDLINE_OPTIONS] = {
     {ID_FLIPSIGHT_THREAD,   {"-fsthread"},                                     1, "<M>",               "Report M threads (1 to 4); start with 2M and grow per board (default: 4)"},
     {ID_FLIPSIGHT_LOGFILE,  {"-fslogfile", "-flipsightlogfile"},                1, "<file>",            "Save FlipSight session events to this file and the console"},
     {ID_FLIPSIGHT_LOGDIR,   {"-fslogdir", "-flipsightlogdir"},                  1, "<directory>",       "Set FlipSight log directory (default: flipsight/log beside executable)"},
+#ifndef NO_BOOK
     {ID_FLIPSIGHT_NO_BOOK,  {"-fsnobook"},                                     0, "",                  "Do not use the FlipSight contest book for moves"},
     {ID_FLIPSIGHT_BOOKDIR,  {"-fsbookdir"},                                    1, "<directory>",       "Set FlipSight contest book directory (default: resources/cbook beside executable)"},
     {ID_FLIPSIGHT_NO_NEW_BOOK, {"-fsnonewbook"},                                0, "",                  "Disable FlipSight contest book generation after losses"},
+#else
+    {ID_NONE, {"-fsnobook"}, 0},
+    {ID_NONE, {"-fsbookdir"}, 1},
+    {ID_NONE, {"-fsnonewbook"}, 0},
+#endif
 #endif
 };

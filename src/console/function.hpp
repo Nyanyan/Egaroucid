@@ -475,6 +475,7 @@ void print_self_play_game(const std::string &transcript_line, Board board, int p
     }
 }
 
+#ifndef NO_BOOK
 struct Contest_record_scored_move {
     int policy;
     int value;
@@ -1881,6 +1882,7 @@ void contest_record_commandline(std::vector<std::string> arg, Options *options) 
     }
     std::cerr << "contest record generation done " << n_generated << "/" << n_games << " in " << tim() - strt << " ms" << std::endl;
 }
+#endif
 
 void self_play(std::vector<std::string> arg, Options *options, State *state) {
     int n_games, n_random_moves;
