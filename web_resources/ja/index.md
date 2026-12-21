@@ -33,6 +33,10 @@ REPLACE_DOWNLOAD_BUTTON_HERE
         <td>[Egaroucid for Web](./web/)</td>
         <td>任意のWebブラウザ</td>
     </tr>
+    <tr>
+        <td>[Egaroucid Engine Library](./library/)</td>
+        <td>Windows MacOS Linux</td>
+    </tr>
     </table></div>
 
 

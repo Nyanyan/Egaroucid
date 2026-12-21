@@ -33,6 +33,10 @@ Completely free software. Egaroucid and Egaroucid for Console use the same (stro
         <td>[Egaroucid for Web](./web/)</td>
         <td>Any Web Browser</td>
     </tr>
+    <tr>
+        <td>[Egaroucid Engine Library](./library/)</td>
+        <td>Windows MacOS Linux</td>
+    </tr>
     </table></div>
 
 
