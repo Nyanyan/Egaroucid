@@ -178,6 +178,18 @@ def solve_file(ctx):
     require(kept.stdout.strip() == "f5" and "invalid board cell" in kept.stderr, "Invalid setboard changed history")
 
 
+def solve_random(ctx):
+    for moves in (0, 59):
+        result = engine(ctx, extra=["-sr", "1", str(moves)])
+        board, score = result.stdout.split()
+        require(len(board) == 64 and board.count("-") == 60 - moves and abs(int(score)) <= 64,
+                "Random board or score differs")
+    for count, moves in (("1", "60"), ("1", "-1"), ("0", "1"), ("1", "9x")):
+        result = ctx.run([ctx.application(), "-nobook", "-hash", "18", "-thread", "1", "-l", "1", "-sr", count, moves])
+        require(result.returncode != 0 and "[ERROR] -sr" in result.stderr and not result.stdout.strip(),
+                f"Invalid -sr {count} {moves} was not rejected")
+
+
 def selfplay(ctx):
     result = engine(ctx, extra=["-selfplay", "1", "0"])
     transcripts = result.stdout.splitlines()
@@ -265,6 +277,7 @@ CASES = [
     Case("ponder", "Thread changes/search with pondering", lambda ctx: threads(ctx, True)),
     Case("gtp", "Response framing, IDs, play, undo, search, errors", gtp),
     Case("solve-file", "Read and solve an exact endgame file", solve_file),
+    Case("solve-random", "Check random board count and move limits", solve_random),
     Case("selfplay", "Full game checked with independent Othello rules", selfplay),
     Case("book", "Load release book and return a legal move", book),
     Case("level-display", "Book, additional search, normal, custom and timed level labels", level_display),

@@ -11,6 +11,7 @@
 #pragma once
 #include <iostream>
 #include <array>
+#include <charconv>
 #include <chrono>
 #include <condition_variable>
 #include <deque>
@@ -2463,20 +2464,15 @@ void generate_random_board(std::vector<std::string> arg, Options *options, State
 
 void solve_random(std::vector<std::string> arg, Options *options, State *state) {
     int n_boards, n_random_moves;
-    if (arg.size() < 2) {
-        std::cerr << "[ERROR] [FATAL] please input arguments" << std::endl;
-        std::exit(1);
-    }
-    std::string str_n_boards = arg[0];
-    std::string str_n_random_moves = arg[1];
-    try{
-        n_boards = std::stoi(str_n_boards);
-        n_random_moves = std::stoi(str_n_random_moves);
-    } catch (const std::invalid_argument& e) {
-        std::cout << str_n_boards << " " << str_n_random_moves << " invalid argument" << std::endl;
-        std::exit(1);
-    } catch (const std::out_of_range& e) {
-        std::cout << str_n_boards << " " << str_n_random_moves << " out of range" << std::endl;
+    auto parse_count = [](const std::string& text, int& count) {
+        const char* end = text.data() + text.size();
+        const auto result = std::from_chars(text.data(), end, count);
+        return result.ec == std::errc{} && result.ptr == end;
+    };
+    // The generated board must still have a legal move after the random prefix.
+    if (arg.size() != 2 || !parse_count(arg[0], n_boards) || n_boards <= 0 ||
+            !parse_count(arg[1], n_random_moves) || n_random_moves < 0 || n_random_moves >= HW2 - 4) {
+        std::cerr << "[ERROR] -sr requires a positive board count and 0 to " << HW2 - 5 << " random moves" << std::endl;
         std::exit(1);
     }
     std::cerr << n_boards << " boards with " << n_random_moves << " random moves" << std::endl;
