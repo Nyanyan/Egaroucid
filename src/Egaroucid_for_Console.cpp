@@ -21,6 +21,10 @@ static const char ggs3_stack_reserve[] = " /stack:67108864";
 
 #include "console/console_all.hpp"
 
+#ifdef EGAROUCID_MSVC_PGO
+#include <pgobootrun.h>
+#endif
+
 
 void init_console(Options options, std::string binary_path) {
 #if USE_PATTERN_EVAL_AUTO
@@ -124,6 +128,10 @@ int main(int argc, char* argv[]) {
     }
     print_special_commandline_options(commandline_options);
     init_console(options, binary_path);
+#ifdef EGAROUCID_MSVC_PGO
+    // Save and reset startup counters so loading the evaluation tables does not dominate search training.
+    PgoAutoSweep(L"startup");
+#endif
     execute_special_tasks(options); // tuning etc.
     execute_special_commandline_tasks(commandline_options, &options, &state); // solve problems etc.
     Board_info board;

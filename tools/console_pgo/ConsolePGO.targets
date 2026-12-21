@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <PgoPositions>$(MSBuildThisFileDirectory)positions.txt</PgoPositions>
+    <PgoDatabase>$(IntDir)console.pgd</PgoDatabase>
+    <PgoTrainer>$([MSBuild]::NormalizePath('$(ProjectDir)', '$(OutDir)', '$(TargetName)_train.exe'))</PgoTrainer>
+    <PgoCountersDir>$([MSBuild]::NormalizeDirectory('$(ProjectDir)', '$(IntDir)'))</PgoCountersDir>
+    <PgoTools>$(VCToolsInstallDir)bin\Hostx64\x64</PgoTools>
+  </PropertyGroup>
+  <PropertyGroup Condition="$(Configuration.StartsWith('AVX512'))">
+    <PgoSde Condition="'$(PgoSde)'=='' And Exists('$(ProjectDir)build_Egaroucid_for_Console\IntelSDE\sde.exe')">$(ProjectDir)build_Egaroucid_for_Console\IntelSDE\sde.exe</PgoSde>
+    <PgoRunner Condition="'$(PgoSde)'!=''">&quot;$(PgoSde)&quot; -skx -- </PgoRunner>
+  </PropertyGroup>
+
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+      <WarningLevel>Level3</WarningLevel>
+      <ConformanceMode>true</ConformanceMode>
+      <SDLCheck>true</SDLCheck>
+      <PreprocessorDefinitions>EGAROUCID_MSVC_PGO;NDEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <Optimization>MaxSpeed</Optimization>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <InlineFunctionExpansion>AnySuitable</InlineFunctionExpansion>
+      <FavorSizeOrSpeed>Size</FavorSizeOrSpeed>
+      <OmitFramePointers>true</OmitFramePointers>
+      <EnableFiberSafeOptimizations>true</EnableFiberSafeOptimizations>
+      <WholeProgramOptimization>true</WholeProgramOptimization>
+    </ClCompile>
+    <Link>
+      <SubSystem>Console</SubSystem>
+      <AdditionalDependencies>pgobootrun.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <EnableCOMDATFolding>true</EnableCOMDATFolding>
+      <OptimizeReferences>true</OptimizeReferences>
+      <LinkTimeCodeGeneration>UseLinkTimeCodeGeneration</LinkTimeCodeGeneration>
+      <AdditionalOptions>/USEPROFILE:PGD=&quot;$(PgoDatabase)&quot; %(AdditionalOptions)</AdditionalOptions>
+    </Link>
+  </ItemDefinitionGroup>
+
+  <Target Name="CleanConsolePGO" BeforeTargets="Clean">
+    <ItemGroup>
+      <_PgoFiles Include="$(IntDir)console!*.pgc;$(IntDir)console-startup!*.pgc;$(PgoDatabase);$(IntDir)trainer.pdb;$(IntDir)training.log;$(PgoTrainer)" />
+    </ItemGroup>
+    <Delete Files="@(_PgoFiles)" />
+  </Target>
+
+  <!-- Use the same /GL objects for both links. The trainer needs bin/resources beside it. -->
+  <ItemGroup>
+    <_PgoModel Include="$(OutDir)resources\eval.egev2;$(OutDir)resources\eval_move_ordering_end.egev" />
+    <_PgoModel Include="$(OutDir)resources\offset0_16.egev2;$(OutDir)resources\decay_half16.egev2" />
+  </ItemGroup>
+  <Target Name="TrainConsolePGO" BeforeTargets="Link" Condition="'$(DesignTimeBuild)'!='true'"
+          Inputs="@(Link);$(MSBuildProjectFullPath);$(MSBuildThisFileFullPath);$(PgoPositions);@(_PgoModel)"
+          Outputs="$(TargetPath);$(PgoDatabase)">
+    <Error Condition="!Exists('$(PgoPositions)')" Text="Missing PGO positions: $(PgoPositions)" />
+    <CallTarget Targets="CleanConsolePGO" />
+    <Message Importance="High" Text="PGO 1/3: $(Configuration) - instrumenting" />
+    <Link Sources="@(Link)" OutputFile="$(PgoTrainer)" SubSystem="Console"
+          AdditionalDependencies="%(Link.AdditionalDependencies)"
+          AdditionalLibraryDirectories="%(Link.AdditionalLibraryDirectories)"
+          EnableCOMDATFolding="%(Link.EnableCOMDATFolding)" OptimizeReferences="%(Link.OptimizeReferences)"
+          SuppressStartupBanner="true" TargetMachine="%(Link.TargetMachine)"
+          TypeLibraryResourceID="%(Link.TypeLibraryResourceID)"
+          RandomizedBaseAddress="%(Link.RandomizedBaseAddress)" DataExecutionPrevention="%(Link.DataExecutionPrevention)"
+          GenerateManifest="$(GenerateManifest)" ManifestEmbed="$(EmbedManifest)"
+          GenerateDebugInformation="%(Link.GenerateDebugInformation)" ProgramDatabaseFile="$(IntDir)trainer.pdb"
+          LinkTimeCodeGeneration="UseLinkTimeCodeGeneration" LinkIncremental="false"
+          AdditionalOptions="/GENPROFILE:PGD=&quot;$(PgoDatabase)&quot;"
+          ToolExe="$(LinkToolExe)" ToolPath="$(LinkToolPath)" TrackFileAccess="false" />
+    <Message Importance="High" Text="PGO 2/3: $(Configuration) - training at level 15 $(PgoRunner)" />
+    <Message Importance="High" Condition="$(Configuration.StartsWith('AVX512')) And '$(PgoRunner)'==''"
+             Text="Training natively requires AVX-512. On other CPUs set PgoSde to the path of Intel SDE (see tools/console_pgo/README.md)." />
+    <Exec Command="set &quot;PATH=$(PgoTools);%PATH%&quot;&#xD;&#xA;$(PgoRunner)&quot;$(PgoTrainer)&quot; -nobook -thread 1 -hash 18 -seed 1 -level 15 -solve &quot;$(PgoPositions)&quot; -logfile training.log"
+          WorkingDirectory="$(IntDir)" EnvironmentVariables="VCPROFILE_PATH=$(PgoCountersDir)"
+          ConsoleToMSBuild="true" StandardOutputImportance="High">
+      <Output TaskParameter="ConsoleOutput" ItemName="_PgoOutput" />
+    </Exec>
+    <ItemGroup>
+      <_PgoCounters Include="$(PgoCountersDir)console!*.pgc" />
+      <_PgoStartup Include="$(PgoCountersDir)console-startup!*.pgc" />
+    </ItemGroup>
+    <PropertyGroup>
+      <_PgoResults>@(_PgoOutput)</_PgoResults>
+    </PropertyGroup>
+    <Error Condition="'@(_PgoCounters)'=='' Or '@(_PgoStartup)'=='' Or !$([System.Text.RegularExpressions.Regex]::IsMatch('$(_PgoResults)', 'total [1-9][0-9]* nodes'))"
+           Text="Missing PGO search result or profile counters. Check $(IntDir)training.log." />
+    <!-- /USEPROFILE automatically merges console!*.pgc from the database directory. -->
+    <Delete Files="$(PgoTrainer);@(_PgoStartup)" />
+    <PropertyGroup Condition="'@(_PgoOutput)'!=''">
+      <Link_MinimalRebuildFromTracking>false</Link_MinimalRebuildFromTracking>
+    </PropertyGroup>
+    <Message Importance="High" Text="PGO 3/3: $(Configuration) - optimizing with $(PgoDatabase)" />
+  </Target>
+</Project>
