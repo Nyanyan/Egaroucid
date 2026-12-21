@@ -19,6 +19,7 @@
 #include <unordered_map>
 #include "ybwc_idle_profile.hpp"
 #include "ybwc_cost.hpp"
+#include "pv_mo_acc95_config.hpp"
 #if EGAROUCID_YBWC_SPIN_US > 0
 #include <chrono>
 #if defined(__i386__) || defined(__x86_64__) || defined(_M_X64) || defined(_M_IX86)
@@ -45,6 +46,16 @@ void reset_unavailable_task(bool *start_flag) {
     while (!*start_flag);
 }
 
+#if EGAROUCID_PV_MO_ACC95
+// Intrusive, caller-owned tickets. done is the executor's final access.
+struct Pv_mo_par_task {
+    void (*run)(void *) noexcept = nullptr;
+    void *context = nullptr;
+    thread_id_t id = THREAD_ID_NONE;
+    Pv_mo_par_task *next = nullptr;
+    std::atomic<bool> done{false};
+};
+#endif
 class Thread_pool {
     private:
         mutable std::mutex mtx;
@@ -53,6 +64,16 @@ class Thread_pool {
         std::atomic<int> n_idle;
         std::deque<std::pair<thread_id_t, std::function<void()>>> tasks{};
         std::vector<std::thread> threads;
+#if EGAROUCID_PV_MO_ACC95
+        Pv_mo_par_task *pv_tasks = nullptr;
+        bool pv_queue_empty() const { return pv_tasks == nullptr; } // mtx held
+        void execute_pv_task(Pv_mo_par_task *ticket) noexcept {
+            const auto id = ticket->id;
+            ticket->run(ticket->context);
+            if (id != THREAD_ID_NONE) n_using_thread[id].fetch_sub(1, std::memory_order_relaxed);
+            ticket->done.store(true, std::memory_order_release);
+        }
+#endif
         std::condition_variable condition;
 
         // Network clients rebalance quotas while searches are running.
@@ -70,6 +91,34 @@ class Thread_pool {
         //std::atomic<int> n_using_tasks;
 
     public:
+#if EGAROUCID_PV_MO_ACC95
+        bool push_pv_task(Pv_mo_par_task *ticket) {
+            std::lock_guard<std::mutex> lock(mtx);
+            const auto id = ticket->id;
+            if (!running || !claim_idle_worker(id, THREAD_SIZE_INF)) return false;
+            ticket->next = pv_tasks;
+            pv_tasks = ticket;
+            idle_work_epoch.fetch_add(1, std::memory_order_release);
+            condition.notify_one();
+            return true;
+        }
+        // Only help this batch. Executing unrelated split tasks could create
+        // a dependency on the stack frame that is waiting for this batch.
+        bool help_pv_task(void *context) noexcept {
+            Pv_mo_par_task *ticket;
+            {
+                std::lock_guard<std::mutex> lock(mtx);
+                auto **link = &pv_tasks;
+                while (*link && (*link)->context != context) link = &(*link)->next;
+                if (!*link) return false;
+                ticket = *link;
+                *link = ticket->next;
+                n_idle.fetch_add(1, std::memory_order_relaxed); // undo reservation
+            }
+            execute_pv_task(ticket);
+            return true;
+        }
+#endif
         void set_thread(int new_n_thread) {
             {
                 std::lock_guard<std::mutex> lock(mtx);
@@ -402,6 +451,9 @@ class Thread_pool {
         void worker() {
             thread_id_t id;
             std::function<void()> task;
+#if EGAROUCID_PV_MO_ACC95
+            Pv_mo_par_task *pv_task = nullptr;
+#endif
             for (;;) {
                 {
                     std::unique_lock<std::mutex> lock(mtx);
@@ -409,7 +461,11 @@ class Thread_pool {
 #if EGAROUCID_YBWC_SPIN_US > 0
                     auto spin_until = std::chrono::steady_clock::now() + std::chrono::microseconds(EGAROUCID_YBWC_SPIN_US);
 #endif
-                    while (tasks.empty() && running) {
+                    while (tasks.empty()
+#if EGAROUCID_PV_MO_ACC95
+                        && pv_queue_empty()
+#endif
+                        && running) {
                         bool (*work)() = idle_work.load(std::memory_order_acquire);
                         const uint32_t epoch = idle_work_epoch.load(std::memory_order_acquire);
                         if (work != nullptr) {
@@ -440,7 +496,11 @@ class Thread_pool {
 #endif
                             }
                             lock.lock();
-                            if (!tasks.empty() || !running || idle_work_epoch.load(std::memory_order_acquire) != epoch) {
+                            if (!tasks.empty()
+#if EGAROUCID_PV_MO_ACC95
+                                || !pv_queue_empty()
+#endif
+                                || !running || idle_work_epoch.load(std::memory_order_acquire) != epoch) {
 #if EGAROUCID_YBWC_COST_STATS
                                 ybwc_cost_slept = false;
                                 ybwc_cost_spun = true;
@@ -453,7 +513,11 @@ class Thread_pool {
 #if EGAROUCID_YBWC_COST_STATS
                         bool entered_wait = false;
                         condition.wait(lock, [&] {
-                            const bool ready = !tasks.empty() || !running ||
+                            const bool ready = !tasks.empty()
+#if EGAROUCID_PV_MO_ACC95
+                                || !pv_queue_empty()
+#endif
+                                || !running ||
                                 idle_work_epoch.load(std::memory_order_acquire) != epoch;
                             // A false predicate enters condition_variable::wait.
                             // A ready first check must preserve the prior mode.
@@ -466,19 +530,40 @@ class Thread_pool {
                         }
 #else
                         condition.wait(lock, [&] {
-                            return !tasks.empty() || !running || idle_work_epoch.load(std::memory_order_acquire) != epoch;
+                            return !tasks.empty()
+#if EGAROUCID_PV_MO_ACC95
+                                || !pv_queue_empty()
+#endif
+                                || !running || idle_work_epoch.load(std::memory_order_acquire) != epoch;
                         });
 #endif
                     }
-                    if (!running && tasks.empty()) {
+                    if (!running && tasks.empty()
+#if EGAROUCID_PV_MO_ACC95
+                        && pv_queue_empty()
+#endif
+                    ) {
                         return;
                     }
+#if EGAROUCID_PV_MO_ACC95
+                    if (pv_tasks) {
+                        pv_task = pv_tasks;
+                        pv_tasks = pv_task->next;
+                    } else
+#endif
                     if (!tasks.empty()) {
                         id = tasks.front().first;
                         task = std::move(tasks.front().second);
                         tasks.pop_front();
                     }
                 }
+#if EGAROUCID_PV_MO_ACC95
+                if (pv_task) {
+                    execute_pv_task(pv_task);
+                    pv_task = nullptr;
+                    continue;
+                }
+#endif
                 if (task) {
                     task();
                     if (id != THREAD_ID_NONE) {

@@ -257,6 +257,15 @@ inline void print_build_info(std::ostream &os) {
 #if EGAROUCID_NNUE_PACKED_W128_SUM
     os << "build experiment EGAROUCID_NNUE_PACKED_W128_SUM=1" << std::endl;
 #endif
+#if EGAROUCID_PV_MO_ACC95
+    os << "build experiment EGAROUCID_PV_MO_ACC95=" << EGAROUCID_PV_MO_ACC95 << std::endl;
+    os << "build experiment EGAROUCID_PV_MO_ACC95_PRESET=" << EGAROUCID_PV_MO_ACC95_PRESET << std::endl;
+#endif
+#if EGAROUCID_PV_MO_ACC95 && EGAROUCID_PV_MO_ACC95_PRESET == 51
+    os << "build experiment EGAROUCID_PV_MO_P51=1" << std::endl;
+#else
+    os << "build experiment EGAROUCID_PV_MO_P51=0" << std::endl;
+#endif
     os << "build flags";
     BUILD_INFO_PRINT_MACRO(os, EGAROUCID_NNUE_W128_VPDPBUSD);
     BUILD_INFO_PRINT_MACRO(os, EGAROUCID_MPC_ERR_LUT);

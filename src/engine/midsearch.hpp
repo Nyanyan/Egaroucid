@@ -31,6 +31,7 @@
 #include "stability_cutoff.hpp"
 #include "endsearch.hpp"
 #include "midsearch_nws.hpp"
+#include "pv_mo_acc95.hpp"
 #include "book.hpp"
 
 inline int aspiration_search(Search *search, int alpha, int beta, int predicted_value, const int depth, const bool skipped, uint64_t legal, const bool is_end_search, Search_node_type node_type, const Search_cancellation_context &cancellation);
@@ -338,8 +339,17 @@ int nega_scout_node(Search *search, int alpha, int beta, const int depth, const 
 #endif
     MO_STATS_PREPARE(move_list, canput, moves);
     PV_STATS_PREPARE(move_list, canput, moves, tt_kind);
+#if EGAROUCID_PV_MO_ACC95
+#if EGAROUCID_PV_MO_ACC95_METRICS
+    Pv_acc95_observation acc95_observation(search,depth,is_end_search,is_pv_node(node_type),canput);
+#endif
+    const bool par_ordered = is_pv_node(node_type) && pv_mo_acc95_order(search, move_list, canput, moves, depth, is_end_search, cancellation);
+#endif
     bool serial_searched = false;
     if (tt_moves_idx0 != -1 && move_list[tt_moves_idx0].flip.flip && !pv_ordering_demote_tt(depth, tt_kind, is_pv_node(node_type))
+#if EGAROUCID_PV_MO_ACC95
+        && !par_ordered
+#endif
 #ifdef EGAROUCID_PV_MO_SCORED
         && pv_scored_tt_first(search, depth, is_end_search, is_pv_node(node_type), moves[0])
 #endif
@@ -352,6 +362,9 @@ int nega_scout_node(Search *search, int alpha, int beta, const int depth, const 
         MO_STATS_AFTER(move_list[tt_moves_idx0].flip.pos, g);
         PV_STATS_AFTER(0, g, alpha);
         PV_STATS_CHILD(move_list[tt_moves_idx0].flip.pos, g);
+#if EGAROUCID_PV_MO_ACC95 && EGAROUCID_PV_MO_ACC95_METRICS
+    acc95_observation.child(0,g,first_alpha,first_beta);
+#endif
         if (v < g) {
             v = g;
             best_move = move_list[tt_moves_idx0].flip.pos;
@@ -365,7 +378,13 @@ int nega_scout_node(Search *search, int alpha, int beta, const int depth, const 
     }
     if (alpha < beta) {
         PV_STATS_ORDERING_WINDOW(alpha, beta);
+#if EGAROUCID_PV_MO_ACC95
+        if (!par_ordered)
+#endif
         move_list_evaluate_pv(search, move_list, canput, moves, tt_kind, depth, alpha, beta, is_end_search, cancellation.current, is_pv_node(node_type));
+#if EGAROUCID_PV_MO_ACC95 && EGAROUCID_PV_MO_ACC95_METRICS
+        acc95_observation.order(move_list,canput,serial_searched?moves[0]:MOVE_UNDEFINED);
+#endif
         PV_STATS_SCORE(move_list, canput);
         MO_STATS_SCORED(move_list, canput);
 #if USE_YBWC_NEGASCOUT
@@ -381,6 +400,9 @@ int nega_scout_node(Search *search, int alpha, int beta, const int depth, const 
                     MO_STATS_AFTER(move_list[0].flip.pos, g);
                     PV_STATS_AFTER(0, g, alpha);
                     PV_STATS_CHILD(move_list[0].flip.pos, g);
+#if EGAROUCID_PV_MO_ACC95 && EGAROUCID_PV_MO_ACC95_METRICS
+    acc95_observation.child(0,g,first_alpha,first_beta);
+#endif
                     move_list[0].flip.flip = 0;
                     if (v < g) {
                         v = g;
@@ -420,6 +442,9 @@ int nega_scout_node(Search *search, int alpha, int beta, const int depth, const 
                     }
                 search->undo(&move_list[move_idx].flip);
                 PV_STATS_CHILD(move_list[move_idx].flip.pos, g);
+#if EGAROUCID_PV_MO_ACC95 && EGAROUCID_PV_MO_ACC95_METRICS
+    acc95_observation.child(0,g,first_alpha,first_beta);
+#endif
                 MO_STATS_AFTER(move_list[move_idx].flip.pos, g);
                 if (v < g) {
                     v = g;
@@ -450,6 +475,9 @@ int nega_scout_node(Search *search, int alpha, int beta, const int depth, const 
     ) {
         transposition_table.reg(search, hash_code, depth, first_alpha, first_beta, v, best_move, search->n_nodes - tt_first_n_nodes);
     }
+#if EGAROUCID_PV_MO_ACC95 && EGAROUCID_PV_MO_ACC95_METRICS
+    acc95_observation.finish(best_move,v,first_alpha,first_beta,pv_par_searching(cancellation));
+#endif
     return PV_STATS_FINAL(MO_STATS_RESULT(v), best_move);
 }
 
@@ -690,6 +718,9 @@ std::pair<int, int> first_nega_scout_legal(Search *search, int alpha, int beta, 
         }
     }
     uint32_t hash_code = search->board.hash();
+#if EGAROUCID_PV_MO_ACC95 && EGAROUCID_PV_MO_ACC95_METRICS
+    Pv_acc95_observation acc95_root_observation(search,depth,is_end_search,true,pop_count_ull(legal));
+#endif
     if (alpha < beta && legal) {
         const int canput = pop_count_ull(legal);
         // std::vector<Flip_value> move_list(canput);
@@ -712,7 +743,14 @@ std::pair<int, int> first_nega_scout_legal(Search *search, int alpha, int beta, 
 #endif
         PV_STATS_ORDERING_WINDOW(alpha, beta);
         PV_STATS_PREPARE(move_list, canput, moves, tt_kind);
+#if EGAROUCID_PV_MO_ACC95
+        const Search_cancellation_context par_cancel{searching, nullptr};
+        if (!pv_mo_acc95_order(search, move_list, canput, moves, depth, is_end_search, par_cancel))
+#endif
         move_list_evaluate_pv(search, move_list, canput, moves, tt_kind, depth, alpha, beta, is_end_search, searching);
+#if EGAROUCID_PV_MO_ACC95 && EGAROUCID_PV_MO_ACC95_METRICS
+        acc95_root_observation.order(move_list,canput);
+#endif
         PV_STATS_SCORE(move_list, canput);
         apply_lazy_smp_root_order_bias(search, move_list, canput, depth, is_end_search);
 #if USE_YBWC_NEGASCOUT
@@ -802,6 +840,9 @@ std::pair<int, int> first_nega_scout_legal(Search *search, int alpha, int beta, 
     ) {
         transposition_table.reg(search, hash_code, depth, first_alpha, beta, v, best_move, search->n_nodes - tt_first_n_nodes);
     }
+#if EGAROUCID_PV_MO_ACC95 && EGAROUCID_PV_MO_ACC95_METRICS
+    acc95_root_observation.finish(best_move,v,first_alpha,beta,search_cancellation_load(searching)&&global_searching);
+#endif
     (void)PV_STATS_FINAL(v, best_move);
     return std::make_pair(search_score_to_disc(v), best_move);
 #if EGAROUCID_GGS3_SCREEN_NODE_BUDGET_ENABLED

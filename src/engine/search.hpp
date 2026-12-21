@@ -489,6 +489,9 @@ class Search {
 #endif
         Eval_search eval;
         bool use_multi_thread;
+#if EGAROUCID_PV_MO_ACC95
+        bool pv_acc95_probe_search = false;
+#endif
         thread_id_t thread_id;
 #if USE_SEARCH_STATISTICS
         uint64_t n_nodes_discs[HW2];
