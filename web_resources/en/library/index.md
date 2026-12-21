@@ -40,7 +40,7 @@ To build without opening book support, add <code>-DNO_BOOK=ON</code> when config
 
 <code class="code_block">cmake -S . -B build_lib -DBUILD_ENGINE_LIB=ON -DBUILD_CONSOLE=OFF -DBUILD_GUI=OFF -DNO_BOOK=ON</code>
 
-By default, <code>egaroucid_global_init</code> tries to load <code>book.egbk3</code> even if you later set <code>use_book = 0</code> for a search. With <code>NO_BOOK=ON</code>, initialization skips the file entirely, so you can omit it from your distribution. Searches ignore <code>use_book</code> and <code>book_accuracy_level</code>. The evaluation files <code>eval.egev2</code> and <code>eval_move_ordering_end.egev</code> are still required.
+By default, <code>egaroucid_global_init</code> tries to load <code>book.egbk3</code> even if you later set <code>use_book = 0</code> for a search. With <code>NO_BOOK=ON</code>, initialization skips the file entirely, so you can omit it from your distribution. Searches ignore <code>use_book</code> and <code>book_accuracy_level</code>. The default evaluation settings still require <code>eval.egev2</code>, <code>eval_move_ordering_end.egev</code>, <code>offset0_16.egev2</code>, and <code>decay_half16.egev2</code>.
 
 If you only want to build the library:
 <code class="code_block">cmake --build build_lib --config Release --target egaroucid</code>

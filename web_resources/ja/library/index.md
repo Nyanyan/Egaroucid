@@ -40,7 +40,7 @@ cd Egaroucid</code>
 
 <code class="code_block">cmake -S . -B build_lib -DBUILD_ENGINE_LIB=ON -DBUILD_CONSOLE=OFF -DBUILD_GUI=OFF -DNO_BOOK=ON</code>
 
-通常のビルドでは、探索時に <code>use_book = 0</code> を指定しても、初期化時に <code>egaroucid_global_init</code> が <code>book.egbk3</code> の読み込みを試みます。<code>NO_BOOK=ON</code> ではこのファイルは不要で、初期化時にもアクセスしません。探索時の <code>use_book</code> と <code>book_accuracy_level</code> は無視されます。評価ファイル <code>eval.egev2</code> と <code>eval_move_ordering_end.egev</code> は引き続き必要です。
+通常のビルドでは、探索時に <code>use_book = 0</code> を指定しても、初期化時に <code>egaroucid_global_init</code> が <code>book.egbk3</code> の読み込みを試みます。<code>NO_BOOK=ON</code> ではこのファイルは不要で、初期化時にもアクセスしません。探索時の <code>use_book</code> と <code>book_accuracy_level</code> は無視されます。既定の評価設定では、<code>eval.egev2</code>、<code>eval_move_ordering_end.egev</code>、<code>offset0_16.egev2</code>、<code>decay_half16.egev2</code> の4ファイルが引き続き必要です。
 
 ライブラリだけをビルドする場合:
 <code class="code_block">cmake --build build_lib --config Release --target egaroucid</code>
