@@ -191,57 +191,32 @@ inline bool etc(Search *search, Flip_value move_list[], int canput, int depth, i
     return false;
 }
 
-/*
-    @brief Enhanced Transposition Cutoff (ETC) for NWS
-
-    @param hash_level_failed    hash level used when failed
-    @param hash_level           new hash level
-    @return hash resized?
-*/
-inline bool etc_nws(Search *search, std::vector<Flip_value> &move_list, int depth, int alpha, int *v, int *n_etc_done) {
-    *n_etc_done = 0;
-    int l, u;
-    for (Flip_value &flip_value: move_list) {
-        l = -SEARCH_SCORE_MAX;
-        u = SEARCH_SCORE_MAX;
-        search->move_noeval(&flip_value.flip);
-            if (transposition_table.has_node_any_level_get_bounds(search, search->board.hash(), depth - 1, &l, &u)) {
-                flip_value.value = W_NWS_TT_BONUS;
-            }
-        search->undo_noeval(&flip_value.flip);
-        if (alpha < -u) { // fail high at parent node
-            *v = -u;
-            return true;
-        }
-        if (-alpha <= l) { // fail high at child node
-            if (*v < -l)
-                *v = -l;
-            flip_value.flip.flip = 0ULL; // make this move invalid
-            flip_value.value = -INF;
-            ++(*n_etc_done);
-        }
-    }
-    return false;
-}
-
-
-/*
-    @brief Enhanced Transposition Cutoff (ETC) for NWS
-
-    @param hash_level_failed    hash level used when failed
-    @param hash_level           new hash level
-    @return hash resized?
-*/
+// Enhanced Transposition Cutoff (ETC) for NWS. Both overloads use the same probe order.
 inline bool etc_nws(Search *search, Flip_value move_list[], int canput, int depth, int alpha, int *v, int *n_etc_done) {
     *n_etc_done = 0;
     int l, u;
+#if EGAROUCID_ETC_CHILD_PREFETCH && USE_CLUSTERED_TT && USE_SIMD
+    uint32_t hashes[MAX_N_BRANCHES];
+    const bool prefetch = depth >= 8 && canput >= 4 && canput <= MAX_N_BRANCHES;
+    if (prefetch) {
+        for (int i = 0; i < canput; ++i) {
+            hashes[i] = search->board.move_copy(&move_list[i].flip).hash();
+            transposition_table.prefetch_child(hashes[i]);
+        }
+    }
+#endif
     for (int i = 0; i < canput; ++i) {
         l = -SEARCH_SCORE_MAX;
         u = SEARCH_SCORE_MAX;
         search->move_noeval(&move_list[i].flip);
-            if (transposition_table.has_node_any_level_get_bounds(search, search->board.hash(), depth - 1, &l, &u)) {
-                move_list[i].value = W_NWS_TT_BONUS;
-            }
+#if EGAROUCID_ETC_CHILD_PREFETCH && USE_CLUSTERED_TT && USE_SIMD
+        const uint32_t hash = prefetch ? hashes[i] : search->board.hash();
+#else
+        const uint32_t hash = search->board.hash();
+#endif
+        if (transposition_table.has_node_any_level_get_bounds(search, hash, depth - 1, &l, &u)) {
+            move_list[i].value = W_NWS_TT_BONUS;
+        }
         search->undo_noeval(&move_list[i].flip);
         if (alpha < -u) { // fail high at parent node
             *v = -u;
@@ -256,4 +231,8 @@ inline bool etc_nws(Search *search, Flip_value move_list[], int canput, int dept
         }
     }
     return false;
+}
+
+inline bool etc_nws(Search *search, std::vector<Flip_value> &move_list, int depth, int alpha, int *v, int *n_etc_done) {
+    return etc_nws(search, move_list.data(), static_cast<int>(move_list.size()), depth, alpha, v, n_etc_done);
 }

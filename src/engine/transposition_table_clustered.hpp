@@ -56,24 +56,44 @@ class Transposition_table {
         return node.player.load(std::memory_order_relaxed) == board.player
             && node.opponent.load(std::memory_order_relaxed) == board.opponent;
     }
+#if EGAROUCID_W7_TT_GET_COMPACT4
+    [[gnu::noinline]] bool w7_small_probe(Clustered_hash_bucket &b, const Board &board) {
+        for (int i = 0; i < lane_count; ++i) if (same_board(b.lanes[i], board)) return true;
+        return false;
+    }
+    [[gnu::always_inline]] bool possible_hit(Clustered_hash_bucket &b, const Board &board) {
+        // Keep both relaxed atomic loads and the exact pre-lock predicate.
+        // Never touch an opponent word on a player mismatch.
+        if (lane_count != 4) [[unlikely]] return w7_small_probe(b, board);
+        return same_board(b.lanes[0], board) || same_board(b.lanes[1], board)
+            || same_board(b.lanes[2], board) || same_board(b.lanes[3], board);
+    }
+#else
     bool possible_hit(Clustered_hash_bucket &b, const Board &board) {
         for (int i = 0; i < lane_count; ++i) if (same_board(b.lanes[i], board)) return true;
         return false;
     }
-    // Select a whole record. Never combine bounds from different depths or
-    // probability levels. An incomparable deeper/selective record may coexist
-    // with a shallower/exact one, so a query must examine every matching lane.
+#endif
+    // Strict comparisons keep the first lane on ties.
+    static bool better(Hash_data &data, Hash_data *best) {
+        return !best || data.get_level_no_importance() > best->get_level_no_importance()
+            || (data.get_level_no_importance() == best->get_level_no_importance()
+                && data.get_window_width() < best->get_window_width());
+    }
+    // A deeper selective record may coexist with a shallower exact one.
+    // Report valid hits before the bounds filters. Both fields are unsigned,
+    // so every valid hit also meets the ordering probe's (0, 0) requirement.
+    template<class OnHit = std::nullptr_t>
     Hash_data *find(Clustered_hash_bucket &b, const Board &board, int depth,
-                   uint_fast8_t mpc, bool nonexact) {
+                   uint_fast8_t mpc, bool nonexact, OnHit on_hit = nullptr) {
         Hash_data *best = nullptr;
         for (int i = 0; i < lane_count; ++i) {
             auto &node = b.lanes[i];
-            if (!same_board(node, board) || !node.data.get_importance()
-                || !node.data.has_usable_bounds(depth, mpc)) continue;
+            if (!same_board(node, board) || !node.data.get_importance()) continue;
+            if constexpr (!std::is_same_v<OnHit, std::nullptr_t>) on_hit(node.data);
+            if (!node.data.has_usable_bounds(depth, mpc)) continue;
             if (!nonexact && node.data.get_window_width() != 0) continue;
-            if (!best || node.data.get_level_no_importance() > best->get_level_no_importance()
-                || (node.data.get_level_no_importance() == best->get_level_no_importance()
-                    && node.data.get_window_width() < best->get_window_width())) best = &node.data;
+            if (better(node.data, best)) best = &node.data;
         }
         return best;
     }
@@ -216,15 +236,36 @@ public:
     // nodes: nodes used by the search that found the value (used only by EGAROUCID_TT_COST_REPLACEMENT)
     void reg(const Search *s, uint32_t h, int d, int a, int b, int v, int p, uint64_t nodes) { store(s, h, d, a, b, v, p, false, nodes); }
     void reg_overwrite(const Search *s, uint32_t h, int d, int a, int b, int v, int p, uint64_t nodes) { store(s, h, d, a, b, v, p, true, nodes); }
+#if EGAROUCID_W7_TT_GET_COMPACT4
+    [[gnu::always_inline]]
+#endif
     void get(const Search *s, uint32_t h, int d, int *l, int *u, uint_fast8_t moves[]) {
         auto &b = bucket(h);
         if (!possible_hit(b, s->board)) return;
+#if EGAROUCID_W7_TT_GET_COMPACT4
+        w7_get_hit(b, s, d, l, u, moves);
+    }
+private:
+    [[gnu::noinline]] void w7_get_hit(Clustered_hash_bucket &b, const Search *s, int d,
+            int *l, int *u, uint_fast8_t moves[]) {
+#endif
         std::lock_guard lock(b.lanes[0].lock);
+#if EGAROUCID_TT_SINGLE_SCAN
+        Hash_data *ordering = nullptr;
+        auto *usable = find(b, s->board, d, s->mpc_level, s->can_use_tt_nonexact_bounds(),
+            [&](Hash_data &hit) { if (better(hit, ordering)) ordering = &hit; });
+        if (ordering) ordering->get_moves(moves);
+        if (s->can_use_tt_eval_bounds() && usable) usable->get_bounds(l, u);
+#else
         if (auto *data = find(b, s->board, 0, 0, true)) data->get_moves(moves);
         if (s->can_use_tt_eval_bounds()) {
             if (auto *data = find(b, s->board, d, s->mpc_level, s->can_use_tt_nonexact_bounds())) data->get_bounds(l, u);
         }
+#endif
     }
+#if EGAROUCID_W7_TT_GET_COMPACT4
+public:
+#endif
     bool get_bounds(const Search *s, uint32_t h, int d, int *l, int *u) {
         if (!s->can_use_tt_eval_bounds()) return false;
         return bounds(s->board, h, d, s->mpc_level, s->can_use_tt_nonexact_bounds(), l, u);
@@ -332,10 +373,25 @@ public:
         auto &b = bucket(h);
         if (!possible_hit(b, s->board)) return false;
         std::lock_guard lock(b.lanes[0].lock);
+#if EGAROUCID_TT_SINGLE_SCAN
+        bool found = false;
+        auto *usable = find(b, s->board, d, s->mpc_level, s->can_use_tt_nonexact_bounds(),
+            [&](Hash_data &) { found = true; });
+        if (usable) usable->get_bounds(l, u);
+        return found;
+#else
         if (!find(b, s->board, 0, 0, true)) return false;
         if (auto *data = find(b, s->board, d, s->mpc_level, s->can_use_tt_nonexact_bounds())) data->get_bounds(l, u);
         return true;
+#endif
     }
+#if (EGAROUCID_NWS_CHILD_TT_PREFETCH || EGAROUCID_ETC_CHILD_PREFETCH) && USE_SIMD
+    // The first two lanes and the bucket lock share one 64-byte line.
+    void prefetch_child(uint32_t h) {
+        static_assert(alignof(Clustered_hash_bucket) % 64 == 0 && sizeof(Clustered_hash_node) * 2 == 64);
+        _mm_prefetch(reinterpret_cast<const char *>(&bucket(h)), _MM_HINT_T0);
+    }
+#endif
     void prefetch(uint32_t h) {
 #if USE_SIMD
         _mm_prefetch(reinterpret_cast<const char *>(&bucket(h)), _MM_HINT_T0);
