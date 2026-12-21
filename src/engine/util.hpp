@@ -17,8 +17,8 @@
 #include "search.hpp"
 
 std::pair<Board, int> convert_board_from_str(std::string board_str) {
-    Board board;
-    board_str.erase(std::remove_if(board_str.begin(), board_str.end(), ::isspace), board_str.end());
+    Board board(0, 0);
+    board_str.erase(std::remove_if(board_str.begin(), board_str.end(), [](unsigned char c) { return std::isspace(c); }), board_str.end());
     if (board_str.length() != HW2 + 1) {
         std::cerr << "[ERROR] invalid argument got length " << board_str.length() << " expected " << HW2 + 1 << std::endl;
         return std::make_pair(board, -1); // error

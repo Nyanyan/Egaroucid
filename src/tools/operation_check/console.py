@@ -142,6 +142,13 @@ def solve_file(ctx):
     bad = ctx.run([*base, "-solve", problem])
     require(bad.returncode != 0 and "line 2" in bad.stderr and bad.stdout.count("|") == 16,
             "Invalid problem line must stop the batch after the first result")
+    invalid = "?" + LAST_MOVE_BOARD[1:] + " B"
+    problem.write_text(invalid + "\n", encoding="ascii")
+    bad = ctx.run([*base, "-solve", problem])
+    require(bad.returncode != 0 and "invalid board cell 1" in bad.stderr and "a1" not in bad.stdout,
+            "Unknown cell treated as an empty square")
+    kept = engine(ctx, f"play f5\nsetboard {invalid}\ntranscript\nexit\n", allow_errors=True)
+    require(kept.stdout.strip() == "f5" and "invalid board cell" in kept.stderr, "Invalid setboard changed history")
 
 
 def selfplay(ctx):

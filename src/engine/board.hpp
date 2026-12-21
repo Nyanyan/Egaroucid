@@ -46,7 +46,7 @@ class Board {
         Board(uint64_t player_, uint64_t opponent_)
             : player(player_), opponent(opponent_) {}
         
-        Board(std::string board_str) {
+        Board(std::string board_str) : Board(0, 0) {
             from_str(board_str);
         }
     
@@ -538,26 +538,30 @@ class Board {
         }
 
         inline bool from_str(std::string board_str) { // returns OK: true NG: false
-            board_str.erase(std::remove_if(board_str.begin(), board_str.end(), ::isspace), board_str.end());
+            board_str.erase(std::remove_if(board_str.begin(), board_str.end(), [](unsigned char c) { return std::isspace(c); }), board_str.end());
             if (board_str.length() != HW2 + 1) {
                 std::cerr << "[ERROR] invalid argument got length " << board_str.length() << " expected " << HW2 + 1 << std::endl;
                 return false;
             }
-            player = 0ULL;
-            opponent = 0ULL;
+            uint64_t black = 0, white = 0;
             for (int i = 0; i < HW2; ++i) {
                 if (is_black_like_char(board_str[i])) {
-                    player |= 1ULL << (HW2_M1 - i);
+                    black |= 1ULL << (HW2_M1 - i);
                 } else if (is_white_like_char(board_str[i])) {
-                    opponent |= 1ULL << (HW2_M1 - i);
+                    white |= 1ULL << (HW2_M1 - i);
+                } else if (!is_vacant_like_char(board_str[i])) {
+                    std::cerr << "[ERROR] invalid board cell " << i + 1 << std::endl;
+                    return false;
                 }
             }
             if (is_white_like_char(board_str[HW2])) {
-                std::swap(player, opponent);
+                std::swap(black, white);
             } else if (!is_black_like_char(board_str[HW2])) {
                 std::cerr << "[ERROR] invalid player argument" << std::endl;
                 return false;
             }
+            player = black;
+            opponent = white;
             return true;
         }
 };
