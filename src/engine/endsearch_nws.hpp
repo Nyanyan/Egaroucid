@@ -394,6 +394,23 @@ inline LocalTTEntry *get_ltt(Board *board, uint32_t n_discs) {
     return lttable[HW2 - n_discs - END_FAST_DEPTH] + hash_bb(board);
 }
 
+#if EGAROUCID_ESC_SKIP
+// One byte replaces the pass flag. Recursive calls from the end solver
+// construct a fresh state from bool, consuming the ESC tag in one ply.
+class End_nws_entry {
+    enum State : uint8_t { normal, pass, checked } state;
+public:
+    constexpr End_nws_entry(bool passed) : state(passed ? pass : normal) {}
+    explicit constexpr End_nws_entry(Nws_node_hint h)
+        : state(h.is_after_pass() ? pass : h.esc_done() ? checked : normal) {}
+    constexpr operator bool() const { return state == pass; }
+    friend constexpr bool end_nws_needs_sc(End_nws_entry e) { return e.state == normal; }
+};
+#else
+using End_nws_entry = bool;
+inline constexpr bool end_nws_needs_sc(bool passed) { return !passed; }
+#endif
+
 /*
     @brief Get a final score with some empties (NWS)
 
@@ -406,7 +423,7 @@ inline LocalTTEntry *get_ltt(Board *board, uint32_t n_discs) {
     @param cancellation         linked flags for terminating this search
     @return the final score
 */
-int nega_alpha_end_simple_nws(Search *search, int alpha, const bool skipped, uint64_t legal, const Search_cancellation_context &cancellation) {
+int nega_alpha_end_simple_nws(Search *search, int alpha, const End_nws_entry skipped, uint64_t legal, const Search_cancellation_context &cancellation) {
     if (end_nws_cancellation_requested(search, cancellation)) {
         return SCORE_UNDEFINED;
     }
@@ -420,7 +437,7 @@ int nega_alpha_end_simple_nws(Search *search, int alpha, const bool skipped, uin
     ++search->n_nodes_discs[search->n_discs];
 #endif
 #if USE_END_SC
-    if (!skipped) {
+    if (end_nws_needs_sc(skipped)) {
         int stab_res = stability_cut_nws(search, alpha);
         if (stab_res != SCORE_UNDEFINED) {
             return MO_STATS_RESULT(stab_res);
@@ -645,7 +662,7 @@ int nega_alpha_end_simple_nws(Search *search, int alpha, const bool skipped, uin
     @param cancellation         linked flags for terminating this search
     @return the final score
 */
-int nega_alpha_end_nws(Search *search, int alpha, const bool skipped, uint64_t legal, const Search_cancellation_context &cancellation) {
+int nega_alpha_end_nws(Search *search, int alpha, const End_nws_entry skipped, uint64_t legal, const Search_cancellation_context &cancellation) {
     if (end_nws_cancellation_requested(search, cancellation)) {
         return SCORE_UNDEFINED;
     }
@@ -659,7 +676,7 @@ int nega_alpha_end_nws(Search *search, int alpha, const bool skipped, uint64_t l
         ++search->n_nodes_discs[search->n_discs];
     #endif
     #if USE_END_SC
-        if (!skipped) {
+        if (end_nws_needs_sc(skipped)) {
             int stab_res = stability_cut_nws(search, alpha);
             if (stab_res != SCORE_UNDEFINED) {
                 return MO_STATS_RESULT(stab_res);

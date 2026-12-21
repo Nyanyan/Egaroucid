@@ -423,7 +423,13 @@ inline int ybwc_split_nws(Search *search, int parent_alpha, const int depth, con
             const Nws_node_hint task_node_hint = Nws_node_hint::no_static_eval();
 #endif
             const std::size_t task_slot = parallel_tasks.reserve_slot();
-            auto search_task = std::bind(&ybwc_do_task_nws, search->board.player, search->board.opponent, search->n_discs, search->parity, search->mpc_level, search->is_presearch, search->use_dim0_mpc_eval, search->thread_id, search->mid_split_task_limit, parent_alpha, depth, task_node_hint, legal, is_end_search, policy, move_idx, cancellation, search->mpc_probe_nesting, search->in_end_mpc_probe, search->move_ordering_policy);
+            auto search_task = std::bind(&ybwc_do_task_nws, search->board.player, search->board.opponent, search->n_discs, search->parity, search->mpc_level, search->is_presearch, search->use_dim0_mpc_eval, search->thread_id, search->mid_split_task_limit, parent_alpha, depth,
+#if EGAROUCID_ESC_SKIP
+                node_hint.esc_done() ? node_hint : task_node_hint,
+#else
+                task_node_hint,
+#endif
+                legal, is_end_search, policy, move_idx, cancellation, search->mpc_probe_nesting, search->in_end_mpc_probe, search->move_ordering_policy);
             auto completion_task = [search_task = std::move(search_task), completion_group = &parallel_tasks, task_slot]() noexcept {
                 try {
                     completion_group->publish(task_slot, search_task());

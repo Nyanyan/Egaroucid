@@ -132,6 +132,16 @@ class Nws_node_hint {
             return result;
         }
 
+#if EGAROUCID_ESC_SKIP
+        // Endgame moves never cache a static evaluation. This tag follows the
+        // move through sorting and split publication. It is NOT a pass.
+        static constexpr int sc_checked = -SEARCH_SCORE_INF;
+        static constexpr Nws_node_hint end_child(int tag) {
+            return tag == sc_checked ? Nws_node_hint(sc_checked) : no_static_eval();
+        }
+        constexpr bool esc_done() const { return value == sc_checked; }
+#endif
+
         constexpr bool is_after_pass() const {
             return value == SEARCH_SCORE_INF;
         }
@@ -1020,9 +1030,20 @@ static_assert(sizeof(Flip_value) == 32);
 #endif
 #endif
 
+inline Nws_node_hint tt_nws_hint(const Flip_value &move, bool is_end_search) {
+#if EGAROUCID_ESC_SKIP
+    if (is_end_search) return Nws_node_hint::end_child(move.static_eval);
+#endif
+    return Nws_node_hint::no_static_eval();
+}
+
 inline Nws_node_hint child_nws_hint(const Flip_value &move, const bool is_end_search) {
     const auto hint = is_end_search
+#if EGAROUCID_ESC_SKIP
+        ? Nws_node_hint::end_child(move.static_eval)
+#else
         ? Nws_node_hint::no_static_eval()
+#endif
         : Nws_node_hint::from_optional_static_eval(move.static_eval);
 #if EGAROUCID_YBWC_PREDICT && EGAROUCID_YBWC_ALL_SPLIT_PARENT
     return hint.with_expected(move.expected_node);

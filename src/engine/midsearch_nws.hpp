@@ -465,7 +465,13 @@ int nega_alpha_ordering_nws(Search *search, int alpha, const int depth, const Nw
     }
     if (is_end_search) {
         if (depth <= MID_TO_END_DEPTH_MPC || (search->mpc_level == MPC_100_LEVEL && depth <= MID_TO_END_DEPTH)) {
-            return search_end_nws(search, alpha, node_hint.is_after_pass(), legal, cancellation);
+            return search_end_nws(search, alpha,
+#if EGAROUCID_ESC_SKIP
+                End_nws_entry(node_hint),
+#else
+                node_hint.is_after_pass(),
+#endif
+                legal, cancellation);
         }
     } else {
         if (depth <= MID_SIMPLE_ORDERING_DEPTH) {
@@ -483,7 +489,11 @@ int nega_alpha_ordering_nws(Search *search, int alpha, const int depth, const Nw
     ++search->n_nodes_discs[search->n_discs];
 #endif
 #if USE_END_SC
-    if (is_end_search && !node_hint.is_after_pass()) {
+    if (is_end_search && !node_hint.is_after_pass()
+#if EGAROUCID_ESC_SKIP
+        && !node_hint.esc_done()
+#endif
+    ) {
         int stab_res = search_stability_cut_nws(search, alpha);
         if (stab_res != SEARCH_SCORE_UNDEFINED) {
             return MO_STATS_RESULT(stab_res);
@@ -536,7 +546,11 @@ int nega_alpha_ordering_nws(Search *search, int alpha, const int depth, const Nw
     int n_etc_done = 0;
 #if USE_MID_ETC
     if (depth >= MID_ETC_DEPTH_NWS) {
-        if (etc_nws(search, move_list, canput, depth, alpha, &v, &n_etc_done)) {
+        if (etc_nws(search, move_list, canput, depth, alpha, &v, &n_etc_done
+#if EGAROUCID_END_ESC
+            , is_end_search
+#endif
+        )) {
             return MO_STATS_RESULT(v);
         }
     }
@@ -639,7 +653,12 @@ int nega_alpha_ordering_nws(Search *search, int alpha, const int depth, const Nw
     if (!early_done && tt_moves_idx0 != -1 && move_list[tt_moves_idx0].flip.flip) {
         MO_STATS_BEFORE();
         search->move(&move_list[tt_moves_idx0].flip);
-            g = -nega_alpha_ordering_nws(search, -alpha - 1, depth - 1, Nws_node_hint::no_static_eval().with_expected(
+            g = -nega_alpha_ordering_nws(search, -alpha - 1, depth - 1,
+#if EGAROUCID_ESC_SKIP
+                tt_nws_hint(move_list[tt_moves_idx0], is_end_search).with_expected(
+#else
+                Nws_node_hint::no_static_eval().with_expected(
+#endif
                 nws_child_prediction(
 #if EGAROUCID_YBWC_PREDICT
                     expected,
@@ -673,9 +692,9 @@ int nega_alpha_ordering_nws(Search *search, int alpha, const int depth, const Nw
                     MO_STATS_BEFORE();
                     search->move(&move_list[i].flip);
 #if EGAROUCID_YBWC_PREDICT && EGAROUCID_YBWC_ALL_SPLIT_PARENT
-                    const auto tt2_hint = Nws_node_hint::no_static_eval().with_expected(nws_child_prediction(expected, false));
+                    const auto tt2_hint = tt_nws_hint(move_list[i], is_end_search).with_expected(nws_child_prediction(expected, false));
 #else
-                    const auto tt2_hint = Nws_node_hint::no_static_eval();
+                    const auto tt2_hint = tt_nws_hint(move_list[i], is_end_search);
 #endif
                     g = -nega_alpha_ordering_nws(search, -alpha - 1, depth - 1,
                         tt2_hint, move_list[i].n_legal, is_end_search, cancellation);
