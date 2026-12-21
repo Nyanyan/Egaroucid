@@ -355,6 +355,25 @@ class Gui_probe {
             bool failed = false;
             auto imported = import_any_format_processing("f5d6c3d3", {History_elem{}}, History_elem{}, &failed);
             require(!failed && imported.history.back().board == history.back().board, "Automatic format detection differs");
+            Game_information info{};
+            info.black_player_name = U"Alpha";
+            info.memo = U"継続テスト";
+            auto continuation = import_any_format_processing("e3", history, history.back(), &failed);
+            require(!failed && continuation.format == TEXT_INPUT_FORMAT_TRANSCRIPT_FROM_THIS_POSITION, "Expected continuation");
+            apply_text_import(graph, info, std::move(continuation));
+            require(graph.nodes[0].size() == 6 && info.black_player_name == U"Alpha" && info.memo == U"継続テスト",
+                "Continuation discarded game information");
+            const auto main_end = graph.nodes[0].back().board;
+            const auto alternative = import_transcript_processing(history, history.back(), "c6", &failed);
+            require(!failed, "Invalid branch fixture");
+            graph.branch = GRAPH_MODE_INSPECT;
+            graph.nodes[1] = {alternative.back()};
+            auto branch = import_any_format_processing("b2", graph.nodes[1], alternative.back(), &failed);
+            require(!failed, "Branch continuation failed");
+            apply_text_import(graph, info, std::move(branch));
+            require(graph.branch == GRAPH_MODE_INSPECT && graph.nodes[1].size() == 2 &&
+                graph.nodes[0].size() == 6 && graph.nodes[0].back().board == main_end &&
+                graph.nodes[0].front().board.n_discs() == 4, "Branch import replaced the main line");
             import_transcript_processing({History_elem{}}, History_elem{}, "a1", &failed);
             require(failed, "Illegal transcript accepted");
             const std::string board_text = history.back().board.to_str(history.back().player);

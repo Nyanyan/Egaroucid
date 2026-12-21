@@ -33,17 +33,23 @@ inline bool load_game_from_json(
     const std::string& subfolder
 );
 
+inline void apply_text_import(Graph_resources& graph, Game_information& info, Game_import_t&& game) {
+    // A continuation already includes the current branch up to the selected position.
+    if (game.format != TEXT_INPUT_FORMAT_TRANSCRIPT_FROM_THIS_POSITION) {
+        graph.init();
+        info.init();
+    }
+    graph.nodes[graph.branch] = std::move(game.history);
+}
+
 class Import_text : public App::Scene {
 private:
     Button back_button;
     Button import_button;
     bool done;
     std::string text;
-    std::vector<History_elem> n_history;
     std::vector<History_elem> history_until_now;
-    bool imported_from_position;
     TextAreaEditState text_area;
-    int text_input_format;
     Game_import_t imported_game;
 
 public:
@@ -52,8 +58,6 @@ public:
         back_button.init(GO_BACK_BUTTON_BACK_SX, GO_BACK_BUTTON_SY, GO_BACK_BUTTON_WIDTH, GO_BACK_BUTTON_HEIGHT, GO_BACK_BUTTON_RADIUS, language.get("common", "back"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
         import_button.init(GO_BACK_BUTTON_GO_SX, GO_BACK_BUTTON_SY, GO_BACK_BUTTON_WIDTH, GO_BACK_BUTTON_HEIGHT, GO_BACK_BUTTON_RADIUS, language.get("in_out", "import"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);done = false;
         import_button.disable();
-        imported_from_position = false;
-        text_input_format = TEXT_INPUT_FORMAT_NONE;
         text.clear();
         for (History_elem history_elem : getData().graph_resources.nodes[getData().graph_resources.branch]) {
             if (getData().history_elem.board.n_discs() >= history_elem.board.n_discs()) {
@@ -120,7 +124,6 @@ public:
         if (imported_game.format != TEXT_INPUT_FORMAT_NONE && text.size()) {
             import_button.enable();
             if (import_button.clicked() || KeyEnter.pressed()) {
-                n_history = imported_game.history;
                 go_to_main_scene();
             }
         } else {
@@ -133,14 +136,7 @@ public:
     }
 
     void go_to_main_scene() {
-        if (!imported_from_position) {
-            getData().graph_resources.init();
-            getData().graph_resources.nodes[0] = n_history;
-            getData().graph_resources.n_discs = getData().graph_resources.nodes[0].back().board.n_discs();
-            getData().game_information.init();
-        } else {
-            getData().graph_resources.nodes[getData().graph_resources.branch] = n_history;
-        }
+        apply_text_import(getData().graph_resources, getData().game_information, std::move(imported_game));
         std::string opening_name, n_opening_name;
         for (int i = 0; i < (int)getData().graph_resources.nodes[getData().graph_resources.branch].size(); ++i) {
             n_opening_name.clear();
