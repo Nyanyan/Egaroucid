@@ -44,6 +44,7 @@ REPLACE_DOWNLOAD_BUTTON_HERE
 
 ## 対戦実績
 
+- オセロAI大会 3位 @[Generic Game Server](https://skatgame.net/mburo/ggs/) (2026/12/20)
 - オセロAI大会 3位 @[Generic Game Server](https://skatgame.net/mburo/ggs/) (2026/06/27)
 - オセロAI大会 準優勝 @[Generic Game Server](https://skatgame.net/mburo/ggs/) (2025/11/01)
 - オセロAI大会 優勝 @[Generic Game Server](https://skatgame.net/mburo/ggs/) (2024/12/08)
