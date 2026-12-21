@@ -10,6 +10,15 @@
 #include <iostream>
 #include <fstream>
 #include "engine/engine_all.hpp"
+
+#if EGAROUCID_GGS3_PROFILE && defined(__clang__) && defined(__MINGW32__) && !defined(EGAROUCID_MIN_STACK_RESERVE)
+// LLVM-MinGW defaults to 1 MiB. Reserve the 64 MiB required by
+// check_thread_stack_reserve even when no --stack option is passed.
+// Define EGAROUCID_MIN_STACK_RESERVE to manage the reserve at link time.
+[[gnu::used, gnu::section(".drectve")]]
+static const char ggs3_stack_reserve[] = " /stack:67108864";
+#endif
+
 #include "console/console_all.hpp"
 
 
@@ -108,6 +117,8 @@ int main(int argc, char* argv[]) {
             std::cerr << "ggs 3min build = false" << std::endl;
         #endif
         print_build_info(std::cerr);
+    } else if (find_commandline_option(commandline_options, ID_VERSION)) {
+        print_build_info(std::cout);
     }
     print_special_commandline_options(commandline_options);
     init_console(options, binary_path);

@@ -20,25 +20,93 @@
     and gather on other cores. Auto falls back to gather if probing is unavailable.
     -DHAS_32_BIT_OS     : 32bit environment
     -DEGAROUCID_SCORE_SCALE=1|2|4 : search units per disc (default 1)
-    -DIS_GGS_3MIN       : 3-minute GGS profile (requires IS_GGS_TOURNAMENT)
+    -DIS_GGS_TOURNAMENT -DIS_GGS_3MIN : 3-minute tournament defaults, including INCLUDE_GGS.
+                         Each -D switch accepts 1 (on) or 0 (off).
     -DEGAROUCID_LARGE_PAGES : transposition table and evaluation tables in 2 MiB large pages
                               (Windows, needs "Lock pages in memory", see large_pages.hpp)
 */
 
 #pragma once
 
+// The 2026-12-19 GGS profile needs both switches. A lone 3MIN must
+// also leave the existing 3-minute ponder and endgame paths disabled.
+#ifndef IS_GGS_3MIN
+    #define IS_GGS_3MIN 0
+#endif
+#if defined(IS_GGS_TOURNAMENT) && IS_GGS_TOURNAMENT && IS_GGS_3MIN
+    #define EGAROUCID_GGS3_PROFILE 1
+#else
+    #define EGAROUCID_GGS3_PROFILE 0
+    #if IS_GGS_3MIN
+        #undef IS_GGS_3MIN
+        #define IS_GGS_3MIN 0
+    #endif
+#endif
+
+#if EGAROUCID_GGS3_PROFILE
+    // These switches are tested with #ifdef downstream. Translate explicit
+    // -D...=0 overrides to absence before any dependent defaults are set.
+    #ifndef INCLUDE_GGS
+        #define INCLUDE_GGS 1
+    #elif !INCLUDE_GGS
+        #undef INCLUDE_GGS
+    #endif
+    #ifndef EGAROUCID_NNUE
+        #define EGAROUCID_NNUE 1
+    #elif !EGAROUCID_NNUE
+        #undef EGAROUCID_NNUE
+    #endif
+    #ifndef EGAROUCID_LARGE_PAGES
+        #define EGAROUCID_LARGE_PAGES 1
+    #elif !EGAROUCID_LARGE_PAGES
+        #undef EGAROUCID_LARGE_PAGES
+    #endif
+
+    #ifdef EGAROUCID_NNUE
+        #ifndef EGAROUCID_NNUE_SCOPE
+            #define EGAROUCID_NNUE_SCOPE 1
+        #endif
+        #ifndef EGAROUCID_NNUE_LAZY
+            #define EGAROUCID_NNUE_LAZY 6
+        #endif
+        #ifndef EGAROUCID_NNUE_LAZY_MPC
+            #define EGAROUCID_NNUE_LAZY_MPC 6
+        #endif
+        #ifndef EGAROUCID_NNUE_PACKED_W128_SUM
+            #define EGAROUCID_NNUE_PACKED_W128_SUM 1
+        #endif
+        #ifndef EGAROUCID_NNUE_W128_VPDPBUSD
+            #define EGAROUCID_NNUE_W128_VPDPBUSD 1
+        #endif
+    #endif
+
+    #ifndef EGAROUCID_LOOKAHEAD_PASS_FIX
+        #define EGAROUCID_LOOKAHEAD_PASS_FIX 1
+    #endif
+    #ifndef EGAROUCID_GGS3_MID_EXTRA_MSEC
+        #define EGAROUCID_GGS3_MID_EXTRA_MSEC 5000
+    #endif
+    #ifndef EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP
+        #define EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP 1
+    #endif
+    #ifndef EGAROUCID_GGS3_MID_88_FIRST
+        #define EGAROUCID_GGS3_MID_88_FIRST 1
+    #endif
+#endif
+
 #ifndef EGAROUCID_W7_END6_REUSE_NOINLINE
-#define EGAROUCID_W7_END6_REUSE_NOINLINE 0
+#define EGAROUCID_W7_END6_REUSE_NOINLINE EGAROUCID_GGS3_PROFILE
 #endif
 static_assert(EGAROUCID_W7_END6_REUSE_NOINLINE == 0 || EGAROUCID_W7_END6_REUSE_NOINLINE == 1);
 
 #ifndef EGAROUCID_W7_TT_GET_COMPACT4
-#define EGAROUCID_W7_TT_GET_COMPACT4 0
+#define EGAROUCID_W7_TT_GET_COMPACT4 EGAROUCID_GGS3_PROFILE
 #endif
 static_assert(EGAROUCID_W7_TT_GET_COMPACT4 == 0 || EGAROUCID_W7_TT_GET_COMPACT4 == 1);
 
+
 #ifndef EGAROUCID_SKIP_SINGLE_AND_PASS
-#define EGAROUCID_SKIP_SINGLE_AND_PASS 0
+#define EGAROUCID_SKIP_SINGLE_AND_PASS EGAROUCID_GGS3_PROFILE
 #endif
 // Half width in discs. Zero preserves the ordinary root aspiration window.
 #ifndef EGAROUCID_EXACT100_ASPIRATION
@@ -50,42 +118,41 @@ static_assert(EGAROUCID_W7_TT_GET_COMPACT4 == 0 || EGAROUCID_W7_TT_GET_COMPACT4 
 static_assert(EGAROUCID_SKIP_SINGLE_AND_PASS == 0 || EGAROUCID_SKIP_SINGLE_AND_PASS == 1);
 static_assert(0 <= EGAROUCID_EXACT100_ASPIRATION && EGAROUCID_EXACT100_ASPIRATION <= 64);
 static_assert(EGAROUCID_EXACT100_STEP == 0 || EGAROUCID_EXACT100_STEP == 1);
-
 #ifndef EGAROUCID_NNUE_W128_VPDPBUSD
 #define EGAROUCID_NNUE_W128_VPDPBUSD 0
 #endif
 static_assert(EGAROUCID_NNUE_W128_VPDPBUSD == 0 || EGAROUCID_NNUE_W128_VPDPBUSD == 1);
 
 #ifndef EGAROUCID_MPC_ERR_LUT
-#define EGAROUCID_MPC_ERR_LUT 0
+#define EGAROUCID_MPC_ERR_LUT EGAROUCID_GGS3_PROFILE
 #endif
 static_assert(EGAROUCID_MPC_ERR_LUT == 0 || EGAROUCID_MPC_ERR_LUT == 1);
 
 #ifndef EGAROUCID_END_LAST4_ISOLATED_SKIP
-#define EGAROUCID_END_LAST4_ISOLATED_SKIP 0
+#define EGAROUCID_END_LAST4_ISOLATED_SKIP EGAROUCID_GGS3_PROFILE
 #endif
 static_assert(EGAROUCID_END_LAST4_ISOLATED_SKIP == 0 || EGAROUCID_END_LAST4_ISOLATED_SKIP == 1);
 
 #ifndef EGAROUCID_NWS_CHILD_TT_PREFETCH
-#define EGAROUCID_NWS_CHILD_TT_PREFETCH 0
+#define EGAROUCID_NWS_CHILD_TT_PREFETCH EGAROUCID_GGS3_PROFILE
 #endif
 static_assert(EGAROUCID_NWS_CHILD_TT_PREFETCH == 0 || EGAROUCID_NWS_CHILD_TT_PREFETCH == 1);
 
 #ifndef EGAROUCID_TT_SINGLE_SCAN
-#define EGAROUCID_TT_SINGLE_SCAN 0
+#define EGAROUCID_TT_SINGLE_SCAN EGAROUCID_GGS3_PROFILE
 #endif
 static_assert(EGAROUCID_TT_SINGLE_SCAN == 0 || EGAROUCID_TT_SINGLE_SCAN == 1);
 
 #ifndef EGAROUCID_ETC_CHILD_PREFETCH
-#define EGAROUCID_ETC_CHILD_PREFETCH 0
+#define EGAROUCID_ETC_CHILD_PREFETCH EGAROUCID_GGS3_PROFILE
 #endif
 static_assert(EGAROUCID_ETC_CHILD_PREFETCH == 0 || EGAROUCID_ETC_CHILD_PREFETCH == 1);
 
 #ifndef EGAROUCID_END_ESC
-#define EGAROUCID_END_ESC 0
+#define EGAROUCID_END_ESC EGAROUCID_GGS3_PROFILE
 #endif
 #ifndef EGAROUCID_END_ESC_SKIP_CHILD_SC
-#define EGAROUCID_END_ESC_SKIP_CHILD_SC 0
+#define EGAROUCID_END_ESC_SKIP_CHILD_SC EGAROUCID_GGS3_PROFILE
 #endif
 static_assert(EGAROUCID_END_ESC == 0 || EGAROUCID_END_ESC == 1);
 static_assert(EGAROUCID_END_ESC_SKIP_CHILD_SC == 0 || EGAROUCID_END_ESC_SKIP_CHILD_SC == 1);
@@ -101,13 +168,13 @@ static_assert(EGAROUCID_END_ESC_V2 == 0 || EGAROUCID_END_ESC_V2 == 1);
 static_assert(EGAROUCID_MPC_DEFER_SHALLOW == 0 || EGAROUCID_MPC_DEFER_SHALLOW == 1);
 
 #ifndef EGAROUCID_GGS3_CLOCK10S_V3
-#define EGAROUCID_GGS3_CLOCK10S_V3 0
+#define EGAROUCID_GGS3_CLOCK10S_V3 EGAROUCID_GGS3_PROFILE
 #endif
 static_assert(EGAROUCID_GGS3_CLOCK10S_V3 == 0 || EGAROUCID_GGS3_CLOCK10S_V3 == 1);
 #define EGAROUCID_GGS3_CLOCK10S_V3_ENABLED (IS_GGS_TOURNAMENT && IS_GGS_3MIN && EGAROUCID_GGS3_CLOCK10S_V3)
 
 #ifndef EGAROUCID_BOOK_EXIT_SURPLUS_CAP
-#define EGAROUCID_BOOK_EXIT_SURPLUS_CAP 0
+#define EGAROUCID_BOOK_EXIT_SURPLUS_CAP EGAROUCID_GGS3_PROFILE
 #endif
 static_assert(EGAROUCID_BOOK_EXIT_SURPLUS_CAP == 0 || EGAROUCID_BOOK_EXIT_SURPLUS_CAP == 1);
 
@@ -224,15 +291,6 @@ static_assert(EGAROUCID_MO_NNUE_CLOSE_DELTA >= 0);
     #define EGAROUCID_EVAL_DIR "resources/"
 #endif
 
-// Separate the 3-minute profile from other GGS tournament time controls.
-// Endgame selectivity limits are defined in ai.hpp for this profile.
-#ifndef IS_GGS_3MIN
-    #define IS_GGS_3MIN 0
-#endif
-#if IS_GGS_3MIN && !IS_GGS_TOURNAMENT
-    #error "IS_GGS_3MIN requires IS_GGS_TOURNAMENT"
-#endif
-
 // NNUE build: the 16-pattern NNUE that reads its first-layer rows with the pattern evaluation's indices
 // ("shared" version, reports/20261119_3_nnue_patterns16.md; 1-minute round robin in
 // reports/20261120_1_nnue16_search_positions_training.md) is the default since 2026-11-21 (the user's decision).
@@ -241,11 +299,26 @@ static_assert(EGAROUCID_MO_NNUE_CLOSE_DELTA >= 0);
 // EGAROUCID_NNUE_PATTERNS12 restores the 12-pattern NNUE; its weights are in bin/resources/unused/nnue12_20261104/
 // (copy them to bin/resources/ to run that build).
 #if defined(EGAROUCID_NNUE) && !defined(EGAROUCID_NNUE_PATTERNS12)
-    #ifndef EGAROUCID_NNUE_PATTERNS16
-        #define EGAROUCID_NNUE_PATTERNS16
-    #endif
-    #ifndef EGAROUCID_NNUE_REUSE16
-        #define EGAROUCID_NNUE_REUSE16
+    #if EGAROUCID_GGS3_PROFILE
+        #ifndef EGAROUCID_NNUE_PATTERNS16
+            #define EGAROUCID_NNUE_PATTERNS16 1
+        #elif !EGAROUCID_NNUE_PATTERNS16
+            #undef EGAROUCID_NNUE_PATTERNS16
+        #endif
+        #ifndef EGAROUCID_NNUE_REUSE16
+            #ifdef EGAROUCID_NNUE_PATTERNS16
+                #define EGAROUCID_NNUE_REUSE16 1
+            #endif
+        #elif !EGAROUCID_NNUE_REUSE16
+            #undef EGAROUCID_NNUE_REUSE16
+        #endif
+    #else
+        #ifndef EGAROUCID_NNUE_PATTERNS16
+            #define EGAROUCID_NNUE_PATTERNS16
+        #endif
+        #ifndef EGAROUCID_NNUE_REUSE16
+            #define EGAROUCID_NNUE_REUSE16
+        #endif
     #endif
 #endif
 #if defined(EGAROUCID_NNUE_PATTERNS12) && (defined(EGAROUCID_NNUE_PATTERNS16) || defined(EGAROUCID_NNUE_REUSE16))
