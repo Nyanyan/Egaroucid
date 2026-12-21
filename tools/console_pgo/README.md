@@ -1,5 +1,7 @@
 # Egaroucid for Console の PGO ビルド
 
+GUI 版の構成と使い方は [GUI 版の PGO ビルド](../msvc_pgo/README.md) を参照してください。
+
 Visual Studio で [Egaroucid_for_Console.sln](../../Egaroucid_for_Console.sln) を開き、プラットフォームを `x64` にして、次のいずれかの構成をビルドします。MSVC v143 の x64 ビルドツールと、通常の Console 版で使う `bin/resources` が必要です。
 
 | 構成 | 生成するファイル |
@@ -30,7 +32,7 @@ AVX-512 非対応の PC では、[Intel SDE の Windows 版](https://www.intel.c
 
 [positions.txt](positions.txt) の前半 8 局面は中盤、後半 8 局面は 13～18 マス空きの終盤です。`bin/problem` の `cold_endgame_2026-08-23_egrcd.txt`、`yomikiri_ggs.txt`、`accuracy_test/accuracy_test.jsonl` から選んでいます。レベル 15、1 スレッド、定石なし、ハッシュレベル 18、乱数シード 1 で探索します。
 
-[ConsolePGO.targets](ConsolePGO.targets) は同じ `/GL` オブジェクトを使って、最初に `/LTCG /GENPROFILE`、計測後に `/LTCG /USEPROFILE` でリンクします。評価ファイルの読み込みなどの初期化は [PgoAutoSweep](https://learn.microsoft.com/en-us/cpp/build/pgoautosweep?view=msvc-170) で探索と分け、探索のカウンターだけを取り込みます。
+[Console 版の設定](ConsolePGO.targets) を使い、[共通のビルド処理](../msvc_pgo/SearchPGO.targets) が同じ `/GL` オブジェクトを最初に `/LTCG /GENPROFILE`、計測後に `/LTCG /USEPROFILE` でリンクします。評価ファイルの読み込みなどの初期化は [PgoAutoSweep](https://learn.microsoft.com/en-us/cpp/build/pgoautosweep?view=msvc-170) で探索と分け、探索のカウンターだけを取り込みます。
 
 プロファイルとログは `build_Egaroucid_for_Console/x64/<構成名>/` に保存します。ハッシュレベル 18 のファイルがない場合、`training.log` に `can't open hash18.eghs` と記録され、エンジンが指定シードでハッシュを生成します。計測した関数と実行回数は次のコマンドで確認できます。
 

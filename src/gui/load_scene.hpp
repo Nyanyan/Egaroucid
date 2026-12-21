@@ -275,7 +275,7 @@ int init_resources_load(Resources* resources, Settings* settings, bool *stop_loa
     return ERR_OK;
 }
 
-int init_ai(Settings* settings, const Directories* directories, bool *stop_loading) {
+int init_search_engine(Settings* settings, const Directories* directories) {
 #if USE_PATTERN_EVAL_AUTO
     pattern_eval_cpu::initialize();
 #endif
@@ -329,6 +329,12 @@ int init_ai(Settings* settings, const Directories* directories, bool *stop_loadi
     if (!evaluate_init(directories->eval_file, directories->eval_mo_end_file, true)) {
         return ERR_LOAD_EVAL_FILE_NOT_IMPORTED;
     }
+    return ERR_OK;
+}
+
+int init_ai(Settings* settings, const Directories* directories, bool *stop_loading) {
+    const int code = init_search_engine(settings, directories);
+    if (code != ERR_OK) return code;
     xot_init(EXE_DIRECTORY_PATH + "resources/xot", true);
 #ifndef NO_BOOK
     if (!book_init(settings->book_file, true, stop_loading)) {

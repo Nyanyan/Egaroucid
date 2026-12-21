@@ -15,6 +15,11 @@ PROJECT_ROOT = SCRIPT_DIR.parent.parent.parent
 # プロジェクトファイル
 SOLUTION_FILE = PROJECT_ROOT / "Egaroucid.sln"
 VCXPROJ_FILE = PROJECT_ROOT / "Egaroucid.vcxproj"
+GUI_VARIANTS = (
+    "Generic", "SIMD", "SIMD_AMD", "AVX512", "AVX512_AMD",
+    "Generic_Portable", "SIMD_Portable", "SIMD_Portable_AMD",
+    "AVX512_Portable", "AVX512_Portable_AMD",
+)
 
 # Visual Studio のデフォルトインストールパス
 VS_PATHS = [
@@ -103,7 +108,8 @@ def build_project(configuration="Release", platform="x64", clean=False, verbose=
             print("\n✓ ビルド成功")
             
             # 出力ファイルの確認
-            output_file = PROJECT_ROOT / "bin" / "Egaroucid.exe"
+            suffix = f"_{configuration}" if configuration.endswith("_PGO") else ""
+            output_file = PROJECT_ROOT / "bin" / f"Egaroucid{suffix}.exe"
             if output_file.exists():
                 print(f"出力: {output_file}")
                 print(f"サイズ: {output_file.stat().st_size:,} bytes")
@@ -125,7 +131,7 @@ def main():
     
     parser.add_argument(
         "-c", "--configuration",
-        choices=["Debug", "Release", "SIMD", "SIMD_Portable", "AVX512", "AVX512_Portable", "Generic", "Generic_Portable"],
+        choices=["Debug", "Release", *GUI_VARIANTS, *(f"{v}_PGO" for v in GUI_VARIANTS)],
         default="Release",
         help="ビルド構成 (デフォルト: Release)"
     )

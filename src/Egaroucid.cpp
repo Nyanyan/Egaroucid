@@ -15,6 +15,10 @@
 #include "gui/gui_all.hpp"
 #include "tools/operation_check/gui_probe.hpp"
 
+#ifdef EGAROUCID_MSVC_PGO
+#include "gui/pgo_training.hpp"
+#endif
+
 /*
     @brief used for scaling
 */

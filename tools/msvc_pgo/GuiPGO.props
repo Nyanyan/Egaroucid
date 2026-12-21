@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <LinkIncremental>false</LinkIncremental>
+    <OutDir>bin\</OutDir>
+    <IntDir>Intermediate\$(ProjectName)\$(Configuration)\</IntDir>
+    <LocalDebuggerWorkingDirectory>$(ProjectDir)bin</LocalDebuggerWorkingDirectory>
+    <IncludePath>$(SIV3D_0_6_16IME)\include;$(SIV3D_0_6_16IME)\include\ThirdParty;$(IncludePath)</IncludePath>
+    <LibraryPath>$(SIV3D_0_6_16IME)\lib\Windows;$(LibraryPath)</LibraryPath>
+    <PgoName>gui</PgoName>
+    <PgoSettingsFile>$(MSBuildThisFileFullPath)</PgoSettingsFile>
+    <PgoPositions>$(ProjectDir)tools\console_pgo\positions.txt</PgoPositions>
+    <PgoArguments>&quot;$(PgoPositions)&quot; &quot;$(ProjectDir)bin\resources&quot; 2&gt;training.log</PgoArguments>
+    <!-- Only the instrumented image starts in the headless search driver. -->
+    <PgoTrainingEntry>mainCRTStartup</PgoTrainingEntry>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <WarningLevel>Level4</WarningLevel>
+      <PreprocessorDefinitions>_WINDOWS;_ENABLE_EXTENDED_ALIGNED_STORAGE;_SILENCE_CXX20_CISO646_REMOVED_WARNING;_SILENCE_ALL_CXX23_DEPRECATION_WARNINGS;_SILENCE_ALL_MS_EXT_DEPRECATION_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+      <LanguageStandard>stdcpplatest</LanguageStandard>
+      <DisableSpecificWarnings>26451;26812;%(DisableSpecificWarnings)</DisableSpecificWarnings>
+      <AdditionalOptions>/Zc:__cplusplus /source-charset:utf-8 %(AdditionalOptions)</AdditionalOptions>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <ForcedIncludeFiles>stdafx.h;%(ForcedIncludeFiles)</ForcedIncludeFiles>
+      <BuildStlModules>false</BuildStlModules>
+    </ClCompile>
+    <Link>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <SubSystem>Windows</SubSystem>
+      <!-- Keep Siv3D in both links. The final Windows link uses its default WinMain entry. -->
+      <ForceSymbolReferences>WinMain;%(ForceSymbolReferences)</ForceSymbolReferences>
+      <DelayLoadDLLs>advapi32.dll;crypt32.dll;dwmapi.dll;gdi32.dll;imm32.dll;ole32.dll;oleaut32.dll;opengl32.dll;shell32.dll;shlwapi.dll;user32.dll;winmm.dll;ws2_32.dll;%(DelayLoadDLLs)</DelayLoadDLLs>
+    </Link>
+    <PostBuildEvent>
+      <Command>xcopy /I /D /Y "LICENSE" "bin"</Command>
+    </PostBuildEvent>
+  </ItemDefinitionGroup>
+  <Target Name="PreparePortablePgoBook" AfterTargets="Build"
+          Condition="$(Configuration.Contains('_Portable')) And '$(NoBook)'!='true' And !Exists('$(OutDir)document\book.egbk3')">
+    <Copy SourceFiles="$(OutDir)resources\book.egbk3" DestinationFolder="$(OutDir)document" />
+  </Target>
+</Project>
