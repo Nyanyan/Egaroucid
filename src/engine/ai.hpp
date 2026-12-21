@@ -78,16 +78,22 @@ constexpr int PONDER_ENDSEARCH_PRESEARCH_OFFSET_TIMELIMIT = 4;
 // B1. Cap root iterations only. Descendants inherit the root level.
 constexpr int GGS3_EXACT_MAX_EMPTIES = 35;
 constexpr uint_fast8_t ai_endgame_max_mpc_level(int n_empties) {
-    return n_empties <= GGS3_EXACT_MAX_EMPTIES ? MPC_100_LEVEL : MPC_9999_LEVEL;
+    return IS_GGS_3MIN && n_empties > GGS3_EXACT_MAX_EMPTIES ? MPC_9999_LEVEL : MPC_100_LEVEL;
+}
+
+// The 3-minute profile uses only one of 99.99% and 100% at each root.
+// Other builds must honor either level, including explicit -depthprobrange requests.
+constexpr uint_fast8_t ai_endgame_root_mpc_level(int n_empties, uint_fast8_t level) {
+    return IS_GGS_3MIN && level >= MPC_9999_LEVEL ? ai_endgame_max_mpc_level(n_empties) : level;
 }
 
 constexpr uint_fast8_t ai_endgame_next_mpc_level(int n_empties, uint_fast8_t level) {
+    // Scheduled searches skip 99.99% in short endgames.
     return n_empties <= GGS3_EXACT_MAX_EMPTIES && level == MPC_999_LEVEL ? MPC_100_LEVEL : level + 1;
 }
 
 constexpr bool ai_endgame_mpc_level_allowed(int n_empties, uint_fast8_t mpc_level) {
-    return mpc_level <= ai_endgame_max_mpc_level(n_empties) &&
-        !(n_empties <= GGS3_EXACT_MAX_EMPTIES && mpc_level == MPC_9999_LEVEL);
+    return mpc_level < N_SELECTIVITY_LEVEL && ai_endgame_root_mpc_level(n_empties, mpc_level) == mpc_level;
 }
 
 // Start selective endgame search while enough of the move budget remains.
@@ -3114,12 +3120,9 @@ inline Search_result tree_search_legal(Board board, int alpha, int beta, int dep
     Search_result res;
     depth = std::min(HW2 - board.n_discs(), depth);
     bool is_end_search = (HW2 - board.n_discs() == depth);
-#if IS_GGS_3MIN
     if (is_end_search) {
-        if (depth <= GGS3_EXACT_MAX_EMPTIES && mpc_level == MPC_9999_LEVEL) mpc_level = MPC_100_LEVEL;
-        mpc_level = std::min(mpc_level, ai_endgame_max_mpc_level(HW2 - board.n_discs()));
+        mpc_level = ai_endgame_root_mpc_level(depth, mpc_level);
     }
-#endif
     bool use_time_limit = (time_limit != TIME_LIMIT_INF);
     std::vector<Clog_result> clogs;
     uint64_t clog_nodes = 0;
@@ -5800,8 +5803,7 @@ Analyze_result ai_analyze_depth(Board board, int depth, uint_fast8_t mpc_level, 
     depth = std::min(HW2 - board.n_discs(), depth);
     bool is_end_search = (HW2 - board.n_discs() == depth);
     if (is_end_search) {
-        if (depth <= GGS3_EXACT_MAX_EMPTIES && mpc_level == MPC_9999_LEVEL) mpc_level = MPC_100_LEVEL;
-        mpc_level = std::min(mpc_level, ai_endgame_max_mpc_level(depth));
+        mpc_level = ai_endgame_root_mpc_level(depth, mpc_level);
     }
     bool searching = true;
     std::vector<Clog_result> clogs;

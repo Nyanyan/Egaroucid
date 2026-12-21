@@ -2,8 +2,8 @@
     Egaroucid Project
 
     Regression tests for the main-search iteration order that Ponder follows
-    (ai_ponder_main_schedule). The 3-minute expectations were checked against
-    every main search at 36-50 empties in the 2026-10-05/06 GGS search logs.
+    (ai_ponder_main_schedule). The 3-minute profile ends at 99.99% for all
+    positions with 36 or more empties.
 
     Example:
         clang++ -O2 -mtune=native -march=native -pthread -std=c++20 \
@@ -61,14 +61,11 @@ std::string verified_midgame(int first_depth, int last_depth) {
     return text;
 }
 
-std::string endgame(int n_empties, const std::string &last_probability) {
-    const std::string probabilities[] = {"74", "88", "93", "98", "99", "99.9", "100"};
+std::string endgame(int n_empties) {
+    const std::string probabilities[] = {"74", "88", "93", "98", "99", "99.9", "99.99"};
     std::string text;
     for (const std::string &probability: probabilities) {
         text += ", end " + std::to_string(n_empties) + "@" + probability;
-        if (probability == last_probability) {
-            break;
-        }
     }
     return text;
 }
@@ -84,14 +81,14 @@ void require_schedule(int n_empties, const std::string &expected) {
 
 void test_3min_schedules() {
 #if IS_GGS_3MIN
-    require_schedule(50, midgame_prefix_through(29, true) + verified_midgame(30, 41) + ", mid 42@74" + endgame(50, "88"));
-    require_schedule(46, midgame_prefix_through(29, true) + verified_midgame(30, 37) + ", mid 38@74" + endgame(46, "93"));
+    require_schedule(50, midgame_prefix_through(29, true) + verified_midgame(30, 41) + ", mid 42@74" + endgame(50));
+    require_schedule(46, midgame_prefix_through(29, true) + verified_midgame(30, 37) + ", mid 38@74" + endgame(46));
     // 44-38 empties switch to the endgame search after depth 29 at 88%.
-    require_schedule(44, midgame_prefix_through(29, true) + endgame(44, "98"));
-    require_schedule(40, midgame_prefix_through(29, true) + endgame(40, "99.9"));
-    require_schedule(38, midgame_prefix_through(29, true) + endgame(38, "99.9"));
-    require_schedule(37, midgame_prefix_through(29, false) + endgame(37, "99.9"));
-    require_schedule(36, midgame_prefix_through(28, false) + endgame(36, "99.9"));
+    require_schedule(44, midgame_prefix_through(29, true) + endgame(44));
+    require_schedule(40, midgame_prefix_through(29, true) + endgame(40));
+    require_schedule(38, midgame_prefix_through(29, true) + endgame(38));
+    require_schedule(37, midgame_prefix_through(29, false) + endgame(37));
+    require_schedule(36, midgame_prefix_through(28, false) + endgame(36));
 #endif
 }
 

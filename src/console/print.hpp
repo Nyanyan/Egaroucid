@@ -158,7 +158,7 @@ void print_level_info() {
         std::cout << "|";
         std::string s;
         if (get_level_midsearch(level, 0))
-            s = std::to_string(level_definition[level].mid_lookahead) + " moves@" + std::to_string(SELECTIVITY_PERCENTAGE[level_definition[level].mid_mpc_level]) + "%";
+            s = std::to_string(level_definition[level].mid_lookahead) + " moves@" + probability_to_str(SELECTIVITY_PERCENTAGE[level_definition[level].mid_mpc_level]) + "%";
         else
             s = "None";
         std::cout << std::right << std::setw(LEVEL_MIDGAME_TAB_SIZE) << s;

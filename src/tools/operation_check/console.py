@@ -74,6 +74,26 @@ def endgame(ctx):
     require(result.stdout.splitlines() == ["a1 64"], "Explicit pass failed")
 
 
+def endgame_selectivity(ctx):
+    info = engine(ctx, extra=["-linfo"]).stdout
+    require("99.99%: *" in info and "100%: @" in info, "Missing distinct endgame probability labels")
+    rows = [line for line in info.splitlines() if line.lstrip().startswith("|")]
+    require(len(rows) == 61 and all(len(row) == len(rows[0]) for row in rows), "Misaligned level table")
+    require("1 moves@100%" in rows[1] and rows[-1].count("@") == 60, "Incorrect 100% level display")
+
+    # Two isolated legal moves keep a 36-empty exact search cheap. The ordinary
+    # build must reach 100% even above the 3-minute GGS profile's cutoff.
+    early = "BBBBBBW-" + "-" * 16 + "B" * 14 + "-" * 18 + "BBBBBBW-"
+    late = "B-BBW--B-BBWWWBB--WWWWWBBWBBWWBBWWBBWWBBWBBWB--BWWBBWBW-WWWWWWB-"
+    result = ctx.run([ctx.application(), "-noboard", "-noise", "-mode", "3", "-nobook",
+                      "-thread", "1", "-hash", "18", "-l", "60", "-dpr", "51", "60", "10", "99.99"],
+                     input=f"setboard {early} B\ngo\nanalyze\nsetboard {late} B\ngo\nanalyze\nexit\n")
+    require(result.returncode == 0, "Endgame search failed")
+    for label in ("36@100%", "10@99.99%"):
+        require(f"main end depth {label}" in result.stderr, f"Did not reach {label}")
+        require(result.stdout.count(label) == 3, f"Search, played and alternative depths must all show {label}")
+
+
 def threads(ctx, ponder=False):
     commands = "play f5\nchthread 3\ngo\nundo\nchthread 1\ngo\nchthread 0\nchthread abc\nchthread 2x\nchthread 2\nexit\n"
     result = engine(ctx, commands, ["-noise"] + (["-ponder"] if ponder else []), allow_errors=True)
@@ -198,6 +218,7 @@ CASES = [
     Case("illegal-moves", "Invalid moves roll back without changing history", illegal_moves),
     Case("search", "Legal quiet search results and all initial hints", search),
     Case("endgame", "Exact score, setboard/new, explicit pass", endgame),
+    Case("endgame-selectivity", "Fixed 100% and explicit 99.99% searches and analysis", endgame_selectivity),
     Case("threads", "Runtime thread changes and invalid counts", threads),
     Case("ponder", "Thread changes/search with pondering", lambda ctx: threads(ctx, True)),
     Case("gtp", "Response framing, IDs, play, undo, search, errors", gtp),

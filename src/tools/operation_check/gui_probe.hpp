@@ -231,7 +231,24 @@ class Gui_probe {
         require(data.graph_resources.nodes[0].size() == 1, "Initial graph missing");
         result[U"language"] = Unicode::Widen(data.settings.lang_name);
 
-        if (case_name == U"startup" || case_name == U"scenes") {
+        if (case_name == U"startup") {
+            std::array<bool, N_SELECTIVITY_LEVEL> used{}, displayed{};
+            for (int level = 1; level <= MAX_LEVEL; ++level) {
+                for (int ply = 0; ply < 60; ++ply) {
+                    bool mid;
+                    int depth;
+                    uint_fast8_t mpc;
+                    get_level(level, ply, &mid, &depth, &mpc);
+                    used[mpc] = true;
+                    require(get_level_use_mpc(level, ply) == (mpc != MPC_100_LEVEL), "MPC usage differs from level");
+                }
+            }
+            for (const auto &entry : graph_selectivities) {
+                displayed[entry.mpc_level] = true;
+            }
+            require(displayed == used && displayed[MPC_100_LEVEL], "Graph legend differs from fixed levels");
+            return;
+        } else if (case_name == U"scenes") {
             return;
         } else if (is_prediction_case()) {
             bool failed = false;

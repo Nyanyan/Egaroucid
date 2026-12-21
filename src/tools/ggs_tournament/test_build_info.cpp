@@ -79,8 +79,7 @@ void test_macro_values() {
 }
 
 void test_endgame_mpc_cap() {
-    require_equal(build_info_endgame_mpc_cap(),
-                  "1-35:100 36-40:99.9 41-42:99 43-44:98 45-48:93 49-60:88", "3-minute endgame cap");
+    require_equal(build_info_endgame_mpc_cap(), "1-35:100 36-60:99.99", "3-minute endgame cap");
 }
 
 void test_startup_lines() {
@@ -90,17 +89,26 @@ void test_startup_lines() {
     std::string line;
     std::vector<std::string> lines;
     while (std::getline(is, line)) {
+        if (line.starts_with("build pattern evaluation ") || line.starts_with("build experiment ")) {
+            continue;
+        }
         lines.push_back(line);
     }
     require(lines.size() == 6, "six build lines, got " + std::to_string(lines.size()));
     require_equal(lines[0], std::string("build commit ") + BUILD_INFO_COMMIT, "commit line");
     require(lines[1].rfind("build compiled ", 0) == 0 && lines[1].find(" compiler ") != std::string::npos, "compiled line");
-    require(lines[2].rfind("build flags INCLUDE_GGS=1 IS_GGS_TOURNAMENT=1 IS_GGS_3MIN=1 ", 0) == 0, "flags line: " + lines[2]);
+    require(lines[2].starts_with("build flags ") &&
+            lines[2].find(" INCLUDE_GGS=1 IS_GGS_TOURNAMENT=1 IS_GGS_3MIN=1 ") != std::string::npos, "flags line: " + lines[2]);
     require(lines[2].find(" EGAROUCID_GGS_SELFPLAY_RESOLVE=0") != std::string::npos, "selfplay flag: " + lines[2]);
+#if EGAROUCID_GGS3_CLOCK10S_V3_ENABLED
+    require(lines[3].starts_with("build ggs plan B-v2 weights_ms "), "plan line: " + lines[3]);
+    require(lines[3].find(" 36=1500 35=5800 ") != std::string::npos, "plan line: " + lines[3]);
+#else
     require(lines[3].find(" TIME_MANAGEMENT_GGS_PLAN_EARLY_ENDGAME_WEIGHT=7000.0") != std::string::npos, "plan line: " + lines[3]);
     require(lines[3].find(" TIME_MANAGEMENT_GGS_PLAN_32_TO_31_WEIGHT=2500.0") != std::string::npos, "plan line: " + lines[3]);
     require(lines[3].find(" TIME_MANAGEMENT_GGS_PLAN_30_TO_29_WEIGHT=1000.0") != std::string::npos, "plan line: " + lines[3]);
-    require_equal(lines[4], "build endgame mpc cap 1-35:100 36-40:99.9 41-42:99 43-44:98 45-48:93 49-60:88", "cap line");
+#endif
+    require_equal(lines[4], "build endgame mpc cap 1-35:100 36-60:99.99", "cap line");
     require(lines[5].find("[ERROR]") == std::string::npos, "no error marker");
 
     // The executable line names this test program and its own hash.

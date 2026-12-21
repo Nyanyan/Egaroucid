@@ -7,6 +7,10 @@
         clang++ -O2 -mtune=native -march=native -pthread -std=c++20 \
             -DIS_GGS_TOURNAMENT test_ggs_time_management.cpp \
             -o test_ggs_time_management.exe
+
+    To test the 3-minute selectivity limits with this suite's original clock
+    plan and without external evaluation weights, also pass -DIS_GGS_3MIN
+    -DEGAROUCID_GGS3_CLOCK10S_V3=0 -DEGAROUCID_NNUE=0 -DEGAROUCID_LARGE_PAGES=0.
 */
 
 #include <cmath>
@@ -643,15 +647,11 @@ Board board_with_empties(int n_empties) {
 }
 
 void test_3min_endgame_start_limits() {
-    const std::pair<uint_fast8_t, int> requirements[] = {
-        {MPC_74_LEVEL, 64}, {MPC_88_LEVEL, 64}, {MPC_93_LEVEL, 48},
-        {MPC_98_LEVEL, 44}, {MPC_99_LEVEL, 42}, {MPC_999_LEVEL, 40},
-        {MPC_100_LEVEL, 35},
-    };
-    for (const auto &[level, start_empties] : requirements) {
-        for (int empties = 1; empties <= 64; ++empties) {
+    for (int empties = 1; empties <= 60; ++empties) {
+        for (int level = 0; level < N_SELECTIVITY_LEVEL; ++level) {
 #if IS_GGS_3MIN
-            const bool expected = empties <= start_empties;
+            const bool expected = level <= MPC_999_LEVEL ||
+                level == (empties <= 35 ? MPC_100_LEVEL : MPC_9999_LEVEL);
 #else
             const bool expected = true;
 #endif
@@ -668,14 +668,14 @@ void test_3min_endgame_start_limits() {
     Ponder_elem elem;
     calc_flip(&elem.flip, &board, first_bit(&legal));
     elem.depth = 36;
-    elem.mpc_level = MPC_999_LEVEL;
+    elem.mpc_level = MPC_9999_LEVEL;
     elem.is_endgame_search = true;
     elem.is_complete_search = false;
     elem.count = 7;
     elem.value = 4;
     ai_get_value_until(board, &elem, tim() + 1000ULL, THREAD_ID_NONE);
     require_equal(elem.count, 7, "candidate search must not start forbidden MPC100% at 36 empties");
-    require_equal(elem.mpc_level, MPC_999_LEVEL, "candidate keeps its permitted 99.9-percent result");
+    require_equal(elem.mpc_level, MPC_9999_LEVEL, "candidate keeps its permitted 99.99-percent result");
 
     board = board_with_empties(36);
     AI_Time_Limit_Match_Context context;

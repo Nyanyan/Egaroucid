@@ -11,8 +11,10 @@
 #pragma once
 #include <Siv3D.hpp>
 #include <algorithm>
+#include <array>
 #include <vector>
 #include "./../../engine/board.hpp"
+#include "./../../engine/level.hpp"
 #include "language.hpp"
 #include "./const/gui_common.hpp"
 
@@ -24,28 +26,30 @@ constexpr Color graph_history_not_calculated_color = Color(200, 200, 200);
 constexpr Color graph_fork_not_calculated_color = Color(65, 65, 65);
 constexpr double graph_transparency = 1.0;
 
-constexpr Color color_selectivity[N_GRPAPH_COLOR_TYPES][N_SELECTIVITY_LEVEL] = {
-    {
-        Color(190, 46, 221),  // purple
-        Color(227, 78, 62),   // red
-        Color(240, 135, 20),  // oragne
-        Color(247, 143, 179), // pink
-        Color(82, 62, 212),   // blue
-        Color(255, 255, 255), // empty
-        Color(51, 161, 255)   // light blue
-    },
-    {
-        Color(245, 58, 58),  // red
-        Color(178, 28, 108), // dark purple
-        Color(214, 56, 248), // purple
-        Color(18, 4, 171),   // blue
-        Color(66, 109, 255), // light blue
-        Color(255, 255, 255), // empty
-        Color(44, 166, 167)  // cyan
-    }
+// Only the selectivities used by the fixed levels belong in the graph.
+struct Graph_selectivity {
+    int mpc_level;
+    Color colors[N_GRPAPH_COLOR_TYPES];
 };
 
-constexpr bool selectivity_used_display[N_SELECTIVITY_LEVEL] = {1, 1, 1, 1, 1, 0, 1};
+constexpr Graph_selectivity graph_selectivities[] = {
+    {MPC_74_LEVEL,  {Color(190, 46, 221),  Color(245, 58, 58)}},
+    {MPC_88_LEVEL,  {Color(227, 78, 62),   Color(178, 28, 108)}},
+    {MPC_93_LEVEL,  {Color(240, 135, 20),  Color(214, 56, 248)}},
+    {MPC_98_LEVEL,  {Color(247, 143, 179), Color(18, 4, 171)}},
+    {MPC_99_LEVEL,  {Color(82, 62, 212),   Color(66, 109, 255)}},
+    {MPC_100_LEVEL, {Color(51, 161, 255),  Color(44, 166, 167)}}
+};
+
+constexpr auto color_selectivity = [] {
+    std::array<std::array<Color, N_SELECTIVITY_LEVEL>, N_GRPAPH_COLOR_TYPES> colors{};
+    for (const auto &entry : graph_selectivities) {
+        for (int type = 0; type < N_GRPAPH_COLOR_TYPES; ++type) {
+            colors[type][entry.mpc_level] = entry.colors[type];
+        }
+    }
+    return colors;
+}();
 
 constexpr Color midsearch_color = Color(51, 51, 51);
 constexpr Color endsearch_color = Palette::White;
@@ -115,25 +119,18 @@ public:
         s3d::RoundRect round_rect{ sx + GRAPH_RECT_DX, sy + GRAPH_RECT_DY, GRAPH_RECT_WIDTH, GRAPH_RECT_HEIGHT, GRAPH_RECT_RADIUS };
         round_rect.drawFrame(GRAPH_RECT_THICKNESS, graph_rect_color);
         if (!show_endgame_error) { // search probability
-            int n_selectivity_level_displayed = 0;
-            for (int i = 0; i < N_SELECTIVITY_LEVEL; ++i) {
-                if (selectivity_used_display[i]) {
-                    ++n_selectivity_level_displayed;
-                }
-            }
+            constexpr int n_selectivity_level_displayed = std::size(graph_selectivities);
             int info_x = sx + GRAPH_RECT_DX + GRAPH_RECT_WIDTH / 2 - (LEVEL_PROB_WIDTH + LEVEL_INFO_WIDTH * n_selectivity_level_displayed) / 2;
             int info_y = sy + LEVEL_INFO_DY;
             Rect rect_prob{info_x, info_y, LEVEL_PROB_WIDTH, LEVEL_INFO_HEIGHT};
             rect_prob.draw(graph_color);
             font(language.get("info", "probability")).draw(font_size, Arg::center(info_x + LEVEL_PROB_WIDTH / 2, info_y + LEVEL_INFO_HEIGHT / 2), level_prob_color);
             info_x += LEVEL_PROB_WIDTH;
-            for (int i = 0; i < N_SELECTIVITY_LEVEL; ++i) {
-                if (selectivity_used_display[i]) {
-                    Rect rect_selectivity{ info_x, info_y, LEVEL_INFO_WIDTH, LEVEL_INFO_HEIGHT };
-                    rect_selectivity.draw(color_selectivity[color_type][i]);
-                    font(Format(SELECTIVITY_PERCENTAGE[i]) + U"%").draw(font_size, Arg::center(info_x + LEVEL_INFO_WIDTH / 2, info_y + LEVEL_INFO_HEIGHT / 2), level_info_color);
-                    info_x += LEVEL_INFO_WIDTH;
-                }
+            for (const auto &entry : graph_selectivities) {
+                Rect rect_selectivity{ info_x, info_y, LEVEL_INFO_WIDTH, LEVEL_INFO_HEIGHT };
+                rect_selectivity.draw(entry.colors[color_type]);
+                font(Format(SELECTIVITY_PERCENTAGE[entry.mpc_level]) + U"%").draw(font_size, Arg::center(info_x + LEVEL_INFO_WIDTH / 2, info_y + LEVEL_INFO_HEIGHT / 2), level_info_color);
+                info_x += LEVEL_INFO_WIDTH;
             }
         } else { // endgame error
             int endgame_error_black = 0, endgame_error_white = 0;

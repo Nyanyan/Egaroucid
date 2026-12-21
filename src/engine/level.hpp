@@ -322,24 +322,11 @@ void get_level(int level, int n_moves, bool *is_mid_search, int *depth, uint_fas
     @return use MPC (Multi-ProbCut)?
 */
 bool get_level_use_mpc(int level, int n_moves) {
-    level = std::clamp(level, 1, 60);
-    Level level_status = level_definition[level];
-    int n_empties = 60 - n_moves;
-    if (n_empties < level_status.complete0) {
-        return level_status.mid_mpc_level != MPC_100_LEVEL;
-    } else {
-        if (n_empties > level_status.complete1) {
-            return level_status.complete0_mpc_level != MPC_100_LEVEL;
-        } else if (n_empties > level_status.complete2) {
-            return level_status.complete1_mpc_level != MPC_100_LEVEL;
-        } else if (n_empties > level_status.complete3) {
-            return level_status.complete2_mpc_level != MPC_100_LEVEL;
-        } else if (n_empties > level_status.complete4) {
-            return level_status.complete3_mpc_level != MPC_100_LEVEL;
-        } else {
-            return level_status.complete4_mpc_level != MPC_100_LEVEL;
-        }
-    }
+    bool is_mid_search;
+    int depth;
+    uint_fast8_t mpc_level;
+    get_level(level, n_moves, &is_mid_search, &depth, &mpc_level);
+    return mpc_level != MPC_100_LEVEL;
 }
 
 /*
