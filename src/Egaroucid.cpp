@@ -128,8 +128,10 @@ void Main() {
                 logger_String = Unicode::Widen(log_line);
             }
             operation_check.log(logger_String);
-            if (scene_manager.get()->menu_elements.show_log || scene_manager.get()->window_state.loading) {
-                scene_manager.get()->fonts.font(logger_String).draw(12, Arg::bottomLeft(8, WINDOW_SIZE_Y - 5), scene_manager.get()->colors.white);
+            const auto& data = *scene_manager.get();
+            // The loader publishes menu settings when loading finishes.
+            if ((data.window_state.loading || data.menu_elements.show_log) && !data.fonts.font.isEmpty()) {
+                data.fonts.font(logger_String).draw(12, Arg::bottomLeft(8, WINDOW_SIZE_Y - 5), data.colors.white);
             }
         #endif
 

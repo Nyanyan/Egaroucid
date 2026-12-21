@@ -9,6 +9,7 @@
 */
 
 #pragma once
+#include <atomic>
 #include <iostream>
 #include <future>
 #include "./../engine/engine_all.hpp"
@@ -183,7 +184,9 @@ int check_update(const Directories* directories, String *new_version) {
     return UPDATE_CHECK_FAILED; // update check failed
 }
 
-int init_resources_load(Resources* resources, Settings* settings, bool *stop_loading) {
+// Siv3D creates mipmaps on the same graphics context used for drawing glyphs.
+// Finish creating textures on the scene thread before starting the worker.
+int init_gui_textures(Resources* resources) {
     // texture
     std::cerr << "loading textures (2)" << std::endl;
     Texture checkbox(Unicode::Widen(EXE_DIRECTORY_PATH + "resources/img/checked.png"), TextureDesc::Mipped);
@@ -224,14 +227,10 @@ int init_resources_load(Resources* resources, Settings* settings, bool *stop_loa
     resources->arrow_left = arrow_left;
     resources->pencil = pencil;
 
-    if (*stop_loading) {
-        return ERR_LOAD_TERMINATED;
-    }
-
     // language image
     std::cerr << "loading language images" << std::endl;
     std::vector<Texture> lang_img;
-    for (int i = 0; i < (int)resources->language_names.size() && !(*stop_loading); ++i) {
+    for (int i = 0; i < (int)resources->language_names.size(); ++i) {
         Texture limg(Unicode::Widen(EXE_DIRECTORY_PATH + "resources/languages/" + resources->language_names[i] + ".png"), TextureDesc::Mipped);
         if (limg.isEmpty()) {
             return ERR_LOAD_TEXTURE_NOT_LOADED;
@@ -239,7 +238,10 @@ int init_resources_load(Resources* resources, Settings* settings, bool *stop_loa
         lang_img.emplace_back(limg);
     }
     resources->lang_img = lang_img;
+    return ERR_OK;
+}
 
+int init_resources_load(const Settings* settings, const std::atomic_bool* stop_loading) {
     if (*stop_loading) {
         return ERR_LOAD_TERMINATED;
     }
@@ -332,9 +334,10 @@ int init_search_engine(Settings* settings, const Directories* directories) {
     return ERR_OK;
 }
 
-int init_ai(Settings* settings, const Directories* directories, bool *stop_loading) {
+int init_ai(Settings* settings, const Directories* directories, const std::atomic_bool* stop_loading) {
     const int code = init_search_engine(settings, directories);
     if (code != ERR_OK) return code;
+    if (*stop_loading) return ERR_LOAD_TERMINATED;
     xot_init(EXE_DIRECTORY_PATH + "resources/xot", true);
 #ifndef NO_BOOK
     if (!book_init(settings->book_file, true, stop_loading)) {
@@ -593,16 +596,18 @@ void load_openings_from_csv_files(Forced_openings* forced_openings, const std::s
     }
 }
 
-int load_app(Directories* directories, Resources* resources, Settings* settings, Forced_openings *forced_openings, Menu_elements *menu_elements, bool* update_found, String *new_version, bool *stop_loading) {
+int load_app(Directories* directories, Resources* resources, Settings* settings, Forced_openings *forced_openings, Menu_elements *menu_elements, std::atomic_bool* update_found, const std::atomic_bool* stop_loading) {
     // auto update check
     if (settings->auto_update_check) {
-        if (check_update(directories, new_version) == UPDATE_CHECK_UPDATE_FOUND) {
+        String new_version;
+        if (check_update(directories, &new_version) == UPDATE_CHECK_UPDATE_FOUND) {
             *update_found = true;
         }
     }
     // resources
-    int code = init_resources_load(resources, settings, stop_loading);
+    int code = init_resources_load(settings, stop_loading);
     if (code == ERR_OK) { // when resources initialized
+        if (*stop_loading) return ERR_LOAD_TERMINATED;
         // shortcut keys
         init_shortcut_keys(directories);
         // shortcut buttons
@@ -612,7 +617,9 @@ int load_app(Directories* directories, Resources* resources, Settings* settings,
         // settings -> menu elements
         menu_elements->init(settings, resources);
         // AI
+        if (*stop_loading) return ERR_LOAD_TERMINATED;
         code = init_ai(settings, directories, stop_loading);
+        if (*stop_loading) return ERR_LOAD_TERMINATED;
         // forced openings for AI
         std::string forced_openings_dir = directories->document_dir + "/forced_openings";
         String forced_openings_dir_wide = Unicode::Widen(forced_openings_dir);
@@ -676,15 +683,21 @@ private:
     bool load_failed;
     int load_code;
     String tips;
-    bool update_found;
-    std::future<int> load_future;
+    std::atomic_bool update_found{false};
     Button skip_button;
     Button update_button;
 #ifndef NO_BOOK
     Button book_ignore_button;
 #endif
-    String new_version;
-    bool stop_loading;
+    std::atomic_bool stop_loading{false};
+    std::future<int> load_future;
+
+    void cancel_loading() {
+        stop_loading = true;
+        if (load_future.valid()) {
+            load_future.get();
+        }
+    }
 
 public:
     Load(const InitData& init) : IScene{ init } {
@@ -694,19 +707,17 @@ public:
 #ifndef NO_BOOK
         book_ignore_button.init(BACK_BUTTON_SX, BACK_BUTTON_SY, BACK_BUTTON_WIDTH, BACK_BUTTON_HEIGHT, BACK_BUTTON_RADIUS, language.get("loading", "launch"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
 #endif
-        load_failed = false;
         tips = language.get_random("tips", "tips");
-        update_found = false;
-        stop_loading = false;
-        load_future = std::async(std::launch::async, load_app, &getData().directories, &getData().resources, &getData().settings, &getData().forced_openings, &getData().menu_elements, &update_found, &new_version, &stop_loading);
+        load_code = init_gui_textures(&getData().resources);
+        load_failed = load_code != ERR_OK;
+        if (!load_failed) {
+            load_future = std::async(std::launch::async, load_app, &getData().directories, &getData().resources, &getData().settings, &getData().forced_openings, &getData().menu_elements, &update_found, &stop_loading);
+        }
     }
 
     void update() override {
         if (System::GetUserActions() & UserAction::CloseButtonClicked) {
-            stop_loading = true;
-            if (load_future.valid()) {
-                load_future.get();
-            }
+            cancel_loading();
             changeScene(U"Close", SCENE_FADE_TIME);
             return;
         }
@@ -730,6 +741,7 @@ public:
                 } else {
                     System::LaunchBrowser(U"https://www.egaroucid.nyanyan.dev/en/download/");
                 }
+                cancel_loading();
                 changeScene(U"Close", SCENE_FADE_TIME);
                 return;
             }

@@ -9,6 +9,7 @@
 */
 
 #pragma once
+#include <atomic>
 #include <iostream>
 #include <future>
 #include "./../engine/engine_all.hpp"
@@ -650,7 +651,7 @@ void init_directories(Directories* directories) {
     directories->eval_mo_end_file = EXE_DIRECTORY_PATH + "resources/eval_move_ordering_end.egev";
 }
 
-int init_resources_silent_load(Resources* resources, Settings* settings, Fonts *fonts, bool *stop_loading) {
+int init_resources_silent_load(Resources* resources, Settings* settings, const std::atomic_bool* stop_loading) {
     // language json
     std::cerr << "loading language list" << std::endl;
     if (!language_name.init(resources->language_names)) {
@@ -673,17 +674,15 @@ int init_resources_silent_load(Resources* resources, Settings* settings, Fonts *
         }
     }
 
-    if (*stop_loading) {
-        return ERR_SILENT_LOAD_TERMINATED;
-    }
+    return ERR_OK;
+}
 
+// Run on the scene thread after the settings and language files are ready.
+// The log renderer uses these fonts and the same graphics context every frame.
+int init_splash_graphics(Resources* resources, const Settings* settings, Fonts* fonts) {
     // font
     std::cerr << "loading font" << std::endl;
     fonts->init(settings->lang_name);
-
-    if (*stop_loading) {
-        return ERR_SILENT_LOAD_TERMINATED;
-    }
 
     // textures
     std::cerr << "loading textures (1)" << std::endl;
@@ -695,12 +694,7 @@ int init_resources_silent_load(Resources* resources, Settings* settings, Fonts *
     resources->icon = icon;
     resources->logo = logo;
 
-    if (*stop_loading) {
-        return ERR_SILENT_LOAD_TERMINATED;
-    }
-
     return ERR_OK;
-
 }
 
 void init_user_settings(Settings* settings, User_settings *user_settings) {
@@ -712,11 +706,11 @@ void init_user_settings(Settings* settings, User_settings *user_settings) {
     user_settings->enable_recycle_bin = settings->enable_recycle_bin;
 }
 
-int silent_load(Directories* directories, Resources* resources, Settings* settings, User_settings *user_settings, Fonts *fonts, bool *stop_loading) {
+int silent_load(Directories* directories, Resources* resources, Settings* settings, User_settings *user_settings, const std::atomic_bool* stop_loading) {
     init_directories(directories);
     init_settings(directories, resources, settings);
     init_user_settings(settings, user_settings);
-    return init_resources_silent_load(resources, settings, fonts, stop_loading);
+    return init_resources_silent_load(resources, settings, stop_loading);
 }
 
 Size get_scaled_window_size(double window_scale) {
@@ -813,29 +807,43 @@ private:
     bool loading;
     bool loaded;
     int load_code;
-    bool stop_loading;
+    std::atomic_bool stop_loading{false};
     std::future<int> silent_load_future;
     Font err_font{ FontMethod::MSDF, FONT_DEFAULT_SIZE };
+
+    bool exit_if_requested() {
+        if (!(System::GetUserActions() & UserAction::CloseButtonClicked)) {
+            return false;
+        }
+        stop_loading = true;
+        if (silent_load_future.valid()) {
+            silent_load_future.get();
+        }
+        System::Exit();
+        return true;
+    }
+
 public:
     Silent_load(const InitData& init) : IScene{ init } {
         // set_scene_ime_enabled(false); // important for enabling IME after loading
-        stop_loading = false;
-        silent_load_future = std::async(std::launch::async, silent_load, &getData().directories, &getData().resources, &getData().settings, &getData().user_settings, &getData().fonts, &stop_loading);
+        silent_load_future = std::async(std::launch::async, silent_load, &getData().directories, &getData().resources, &getData().settings, &getData().user_settings, &stop_loading);
         loading = true;
         loaded = false;
     }
 
+    // Siv3D skips update() during the initial fade. Close requests last one frame.
+    void updateFadeIn(double) override {
+        exit_if_requested();
+    }
+
     void update() override {
-        if (System::GetUserActions() & UserAction::CloseButtonClicked) {
-            stop_loading = true;
-            if (silent_load_future.valid()) {
-                silent_load_future.get();
-            }
-            System::Exit();
-        }
+        if (exit_if_requested()) return;
         if (loading) {
             if (silent_load_future.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
                 load_code = silent_load_future.get();
+                if (load_code == ERR_OK) {
+                    load_code = init_splash_graphics(&getData().resources, &getData().settings, &getData().fonts);
+                }
                 loaded = load_code == ERR_OK;
                 if (loaded) {
                     apply_saved_window_settings(getData().settings, &getData().window_state);

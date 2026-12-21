@@ -303,7 +303,7 @@ class Book {
             @param file                 book file (.egbk file)
             @return book completely imported?
         */
-        bool init(std::string file, bool show_log, bool *stop_loading) {
+        bool init(std::string file, bool show_log, const std::atomic_bool* stop_loading) {
             delete_all();
             // The format is determined with the header.
             // A broken egbk3 / egbk2 book must not be read as egbk format, which has no header (garbage would be imported).
@@ -353,7 +353,7 @@ class Book {
             return (unsigned char)header[9];
         }
 
-        inline bool import_book_extension_determination(std::string file, int level, bool *stop) {
+        inline bool import_book_extension_determination(std::string file, int level, const std::atomic_bool* stop) {
             bool result = false;
             std::vector<std::string> lst;
             auto offset = std::string::size_type(0);
@@ -393,12 +393,12 @@ class Book {
         }
 
         inline bool import_book_extension_determination(std::string file, int level) {
-            bool stop = false;
+            const std::atomic_bool stop{false};
             return import_book_extension_determination(file, level, &stop);
         }
 
         inline bool import_book_extension_determination(std::string file) {
-            bool stop = false;
+            const std::atomic_bool stop{false};
             return import_book_extension_determination(file, LEVEL_UNDEFINED, &stop);
         }
 
@@ -425,7 +425,7 @@ class Book {
             This thread reads the file and worker threads register boards.
             If the book does not fit in the memory, std::bad_alloc is thrown after all worker threads finished.
         */
-        inline bool import_egbk3_parallel(FILE* fp, uint32_t n_boards, bool show_log, bool *stop_loading) {
+        inline bool import_egbk3_parallel(FILE* fp, uint32_t n_boards, bool show_log, const std::atomic_bool* stop_loading) {
             constexpr uint32_t n_chunk = 65536;
             constexpr size_t n_bytes_per_board = 25;
 
@@ -584,7 +584,7 @@ class Book {
             @param file                 book file (.egbk3 file)
             @return book completely imported?
         */
-        inline bool import_file_egbk3(std::string file, bool show_log, bool *stop_loading) {
+        inline bool import_file_egbk3(std::string file, bool show_log, const std::atomic_bool* stop_loading) {
             uint64_t strt = tim();
             if (show_log) {
                 std::cerr << "importing " << file << std::endl;
@@ -648,7 +648,7 @@ class Book {
         }
 
         inline bool import_file_egbk3(std::string file, bool show_log) {
-            bool stop_loading = false;
+            const std::atomic_bool stop_loading{false};
             return import_file_egbk3(file, show_log, &stop_loading);
         }
 
@@ -658,7 +658,7 @@ class Book {
             @param file                 book file (.egbk2 file)
             @return book completely imported?
         */
-        inline bool import_file_egbk2(std::string file, bool show_log, bool *stop_loading) {
+        inline bool import_file_egbk2(std::string file, bool show_log, const std::atomic_bool* stop_loading) {
             if (show_log) {
                 std::cerr << "importing " << file << std::endl;
             }
@@ -802,7 +802,7 @@ class Book {
         }
 
         inline bool import_file_egbk2(std::string file, bool show_log) {
-            bool stop_loading = false;
+            const std::atomic_bool stop_loading{false};
             return import_file_egbk2(file, show_log, &stop_loading);
         }
 
@@ -814,7 +814,7 @@ class Book {
             @param file                 book file (.egbk file)
             @return book completely imported?
         */
-        inline bool import_file_egbk(std::string file, int level, bool show_log, bool *stop_loading) {
+        inline bool import_file_egbk(std::string file, int level, bool show_log, const std::atomic_bool* stop_loading) {
             if (show_log)
                 std::cerr << "importing " << file << std::endl;
             FILE* fp;
@@ -917,7 +917,7 @@ class Book {
         }
 
         inline bool import_file_egbk(std::string file, int level, bool show_log) {
-            bool stop_loading = false;
+            const std::atomic_bool stop_loading{false};
             return import_file_egbk(file, level, show_log, &stop_loading);
         }
 
@@ -927,7 +927,7 @@ class Book {
             @param file                 book file (.dat file)
             @return book completely imported?
         */
-        inline bool import_file_edax(std::string file, bool show_log, bool *stop) {
+        inline bool import_file_edax(std::string file, bool show_log, const std::atomic_bool* stop) {
             if (show_log) {
                 std::cerr << "importing " << file << std::endl;
             }
@@ -3654,11 +3654,11 @@ Book book;
 bool book_init(std::string file, bool show_log) {
     //book_hash_init(show_log);
     book_hash_init_rand();
-    bool stop_loading = false;
+    const std::atomic_bool stop_loading{false};
     return book.init(file, show_log, &stop_loading);
 }
 
-bool book_init(std::string file, bool show_log, bool *stop_loading) {
+bool book_init(std::string file, bool show_log, const std::atomic_bool* stop_loading) {
     //book_hash_init(show_log);
     book_hash_init_rand();
     return book.init(file, show_log, stop_loading);
