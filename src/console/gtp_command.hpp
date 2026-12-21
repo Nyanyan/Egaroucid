@@ -140,6 +140,19 @@ void gtp_komi(int id) {
     std::cout << gtp_head(id) << GTP_ENDL;
 }
 
+Board gtp_position_for(const Board_info& board, int player) {
+    Board position = board.board;
+    if (player != board.player) position.pass();
+    return position;
+}
+
+void gtp_record_position(Board_info& board, const Board& position, int next_player) {
+    board.board = position;
+    board.player = next_player;
+    board.boards.emplace_back(position);
+    board.players.emplace_back(next_player);
+}
+
 void gtp_play(int id, std::string arg, Board_info *board) {
     std::string color, coord;
     uint_fast8_t policy;
@@ -169,68 +182,47 @@ void gtp_play(int id, std::string arg, Board_info *board) {
         std::cout << gtp_error_head(id) << " " << "illegal move " << color << " " << coord << " " << (int)player << " " << (int)policy << GTP_ENDL;
         return;
     }
-    if (player != board->player) {
-        board->board.pass();
-        board->player ^= 1;
-    }
+    Board position = gtp_position_for(*board, player);
     if (policy == GTP_POLICY_PASS) {
-        board->board.pass();
-        board->player ^= 1;
+        position.pass();
+        board->board = position;
+        board->player = player ^ 1;
     } else{
         Flip flip;
-        if ((board->board.get_legal() & (1ULL << policy)) == 0ULL) { // occupied cells are also rejected
+        if ((position.get_legal() & (1ULL << policy)) == 0ULL) { // occupied cells are also rejected
             std::cout << gtp_error_head(id) << " " << "illegal move" << GTP_ENDL;
             return;
         }
-        calc_flip(&flip, &board->board, policy);
-        board->board.move_board(&flip);
-        board->player ^= 1;
-        board->boards.emplace_back(board->board.copy());
-        board->players.emplace_back(board->player);
-        //if (board->board.get_legal() == 0ULL) {
-        //    board->board.pass();
-        //    board->player ^= 1;
-        //}
+        calc_flip(&flip, &position, policy);
+        position.move_board(&flip);
+        gtp_record_position(*board, position, player ^ 1);
     }
     std::cout << gtp_head(id) << GTP_ENDL;
 }
 
-void gtp_genmove(int id, std::string arg, Board_info *board, State *state, Options *options) {
-    uint_fast8_t player = GTP_PLAYER_UNDEFINED;
-    try{
-        player = check_color(arg);
-    } catch (const std::invalid_argument& e) {
-        player = GTP_PLAYER_UNDEFINED;
-    } catch (const std::out_of_range& e) {
-        player = GTP_PLAYER_UNDEFINED;
-    }
+void gtp_genmove(int id, std::string arg, Board_info *board, Options *options, bool play_move) {
+    const int player = check_color(arg);
     if (player != BLACK && player != WHITE) {
         std::cout << gtp_error_head(id) << " " << "illegal color" << GTP_ENDL;
         return;
     }
-    if (player != board->player) {
-        board->board.pass();
-        board->player ^= 1;
-    }
-    if (board->board.get_legal() == 0ULL) {
+    Board position = gtp_position_for(*board, player);
+    const uint64_t legal = position.get_legal();
+    if (legal == 0ULL) {
         std::cout << gtp_head(id) << " PASS" << GTP_ENDL;
         return;
     }
-    int policy = ai_with_settings(board->board, options, true, options->show_log).policy;
-    if (!is_valid_policy(policy) || (board->board.get_legal() & (1ULL << policy)) == 0ULL) { // search stopped etc.
+    int policy = ai_with_settings(position, options, true, options->show_log).policy;
+    if (!is_valid_policy(policy) || (legal & (1ULL << policy)) == 0ULL) { // search stopped etc.
         std::cout << gtp_error_head(id) << " " << "no move found" << GTP_ENDL;
         return;
     }
-    Flip flip;
-    calc_flip(&flip, &board->board, policy);
-    board->board.move_board(&flip);
-    board->player ^= 1;
-    board->boards.emplace_back(board->board.copy());
-    board->players.emplace_back(board->player);
-    //if (board->board.get_legal() == 0ULL) {
-    //    board->board.pass();
-    //    board->player ^= 1;
-    //}
+    if (play_move) {
+        Flip flip;
+        calc_flip(&flip, &position, policy);
+        position.move_board(&flip);
+        gtp_record_position(*board, position, player ^ 1);
+    }
     std::cout << gtp_head(id) << " " << gtp_idx_to_coord(policy) << GTP_ENDL;
 }
 
@@ -360,31 +352,6 @@ void gtp_undo(int id, Board_info *board) {
     std::cout << gtp_head(id) << GTP_ENDL;
 }
 
-void gtp_reg_genmove(int id, std::string arg, Board_info *board, State *state, Options *options) {
-    uint_fast8_t player = GTP_PLAYER_UNDEFINED;
-    try{
-        player = check_color(arg);
-    } catch (const std::invalid_argument& e) {
-        player = GTP_PLAYER_UNDEFINED;
-    } catch (const std::out_of_range& e) {
-        player = GTP_PLAYER_UNDEFINED;
-    }
-    if (player != BLACK && player != WHITE) {
-        std::cout << gtp_error_head(id) << " " << "illegal color" << GTP_ENDL;
-        return;
-    }
-    if (player != board->player) {
-        board->board.pass();
-        board->player ^= 1;
-    }
-    if (board->board.get_legal() == 0ULL) {
-        std::cout << gtp_head(id) << " PASS" << GTP_ENDL;
-        return;
-    }
-    int policy = ai_with_settings(board->board, options, true, options->show_log).policy;
-    std::cout << gtp_head(id) << " " << gtp_idx_to_coord(policy) << GTP_ENDL;
-}
-
 void gtp_list_games(int id) {
     std::cout << gtp_head(id) << " " << GTP_RULE_ID << GTP_ENDL;
 }
@@ -447,7 +414,7 @@ void gtp_check_command(Board_info *board, State *state, Options *options) {
             gtp_play(id, arg, board);
             break;
         case GTP_CMD_ID_GENMOVE:
-            gtp_genmove(id, arg, board, state, options);
+            gtp_genmove(id, arg, board, options, true);
             break;
         case GTP_CMD_ID_RULES_GAME_ID:
             gtp_rules_game_id(id);
@@ -474,7 +441,7 @@ void gtp_check_command(Board_info *board, State *state, Options *options) {
             gtp_undo(id, board);
             break;
         case GTP_CMD_ID_REG_GENMOVE:
-            gtp_reg_genmove(id, arg, board, state, options);
+            gtp_genmove(id, arg, board, options, false);
             break;
         case GTP_CMD_ID_LIST_GAMES:
             gtp_list_games(id);

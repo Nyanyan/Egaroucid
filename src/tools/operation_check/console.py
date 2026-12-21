@@ -103,11 +103,7 @@ def threads(ctx, ponder=False):
     require(len(moves) == 2 and all(move in Board().replay("f5").legal() for move in moves), "Search failed after thread change")
 
 
-def gtp(ctx):
-    commands = ["protocol_version", "name", "known_command genmove", "known_command nonsense",
-                "gogui-rules_legal_moves", "play black F5", "gogui-rules_side_to_move",
-                "gogui-rules_legal_moves", "undo", "gogui-rules_legal_moves", "clear_board",
-                "genmove black", "clear_board", "play black A1", "gogui-rules_legal_moves", "quit"]
+def gtp_responses(ctx, commands):
     result = engine(ctx, "".join(f"{i} {command}\n" for i, command in enumerate(commands, 1)), ["-gtp"])
     responses = re.split(r"\n\s*\n", result.stdout.strip())
     require(len(responses) == len(commands), "GTP response framing/count differs")
@@ -118,6 +114,15 @@ def gtp(ctx):
         require(int(match[2]) not in parsed, "Duplicate GTP response ID")
         parsed[int(match[2])] = (match[1], match[3].strip())
     require(set(parsed) == set(range(1, len(commands) + 1)), "Missing GTP response ID")
+    return parsed
+
+
+def gtp(ctx):
+    commands = ["protocol_version", "name", "known_command genmove", "known_command nonsense",
+                "gogui-rules_legal_moves", "play black F5", "gogui-rules_side_to_move",
+                "gogui-rules_legal_moves", "undo", "gogui-rules_legal_moves", "clear_board",
+                "genmove black", "clear_board", "play black A1", "gogui-rules_legal_moves", "quit"]
+    parsed = gtp_responses(ctx, commands)
     require(all(status == ("?" if i == 14 else "=") for i, (status, _) in parsed.items()), "Unexpected GTP status")
     require(parsed[1][1] == "2.0" and "Egaroucid" in parsed[2][1], "GTP identity differs")
     require(parsed[3][1] == "true" and parsed[4][1] == "false", "known_command differs")
@@ -126,6 +131,14 @@ def gtp(ctx):
     require(parsed[7][1] == "white", "GTP side-to-move did not change")
     require(set(parsed[8][1].lower().split()) == Board().replay("f5").legal(), "GTP move/flip differs")
     require(parsed[12][1].lower() in Board().legal(), "GTP genmove illegal")
+    side, legal = "gogui-rules_side_to_move", "gogui-rules_legal_moves"
+    replies = gtp_responses(ctx, ["play w a1", side, legal, "clear_board", "reg_genmove white", side, legal, "undo", "quit"])
+    require(replies[1][0] == "?" and replies[5][0] == "=" and replies[5][1] in {"D6", "E3", "C5", "F4"},
+            "Unexpected GTP rejection or candidate")
+    for i in (2, 6):
+        require(replies[i] == ("=", "black") and set(replies[i + 1][1].lower().split()) == Board().legal(),
+                "GTP rejection or candidate query changed the side or legal moves")
+    require(replies[8][0] == "?", "GTP candidate query appended history")
 
 
 def solve_file(ctx):
