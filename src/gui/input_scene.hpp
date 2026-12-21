@@ -165,6 +165,12 @@ namespace operation_check { template<class> class Observed_scene; }
 class Import_othello_quest : public App::Scene {
     template<class> friend class operation_check::Observed_scene;
 private:
+    // Older language packs only have the generic import labels.
+    static String quest_text(const char* key, const String& fallback) {
+        const String label = language.get("in_out", std::string("othello_quest_") + key);
+        return label == U"?" ? fallback : label;
+    }
+
     static constexpr int GAMES_PER_PAGE = 5;
     static constexpr int OQ_TABLE_X = 24;
     static constexpr int OQ_TABLE_Y = 112;
@@ -264,9 +270,9 @@ public:
         back_button.init(GO_BACK_BUTTON_BACK_SX, GO_BACK_BUTTON_SY, GO_BACK_BUTTON_WIDTH, GO_BACK_BUTTON_HEIGHT, GO_BACK_BUTTON_RADIUS, language.get("common", "back"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
         save_button.init(GO_BACK_BUTTON_GO_SX, GO_BACK_BUTTON_SY, GO_BACK_BUTTON_WIDTH, GO_BACK_BUTTON_HEIGHT, GO_BACK_BUTTON_RADIUS, language.get("in_out", "save_to_game_library"), 23, getData().fonts.font, getData().colors.white, getData().colors.black);
         save_button.disable();
-        search_button.init(X_CENTER + 245, 70, 105, 34, 10, U"Search", 17, getData().fonts.font, getData().colors.white, getData().colors.black);
-        select_all_button.init(22, 18, 120, 30, 8, U"Select all", 14, getData().fonts.font, getData().colors.white, getData().colors.black);
-        refresh_button.init(156, 18, 100, 30, 8, U"Refresh", 14, getData().fonts.font, getData().colors.white, getData().colors.black);
+        search_button.init(X_CENTER + 245, 70, 105, 34, 10, language.get("common", "search"), 17, getData().fonts.font, getData().colors.white, getData().colors.black);
+        select_all_button.init(22, 18, 120, 30, 8, language.get("in_out", "game_library_select_all"), 14, getData().fonts.font, getData().colors.white, getData().colors.black);
+        refresh_button.init(156, 18, 100, 30, 8, quest_text("refresh", U"Refresh"), 14, getData().fonts.font, getData().colors.white, getData().colors.black);
 
         username_area.active = true;
         current_page = 0;
@@ -283,9 +289,9 @@ public:
 
         Radio_button_element radio_button_elem;
         mode_radio.init();
-        radio_button_elem.init(X_CENTER - 125, 132, getData().fonts.font, 17, U"5 min", true);
+        radio_button_elem.init(X_CENTER - 125, 132, getData().fonts.font, 17, quest_text("five_minutes", U"5 min"), true);
         mode_radio.push(radio_button_elem);
-        radio_button_elem.init(X_CENTER - 25, 132, getData().fonts.font, 17, U"1 min", false);
+        radio_button_elem.init(X_CENTER - 25, 132, getData().fonts.font, 17, quest_text("one_minute", U"1 min"), false);
         mode_radio.push(radio_button_elem);
         radio_button_elem.init(X_CENTER + 75, 132, getData().fonts.font, 17, U"XOT", false);
         mode_radio.push(radio_button_elem);
@@ -394,13 +400,13 @@ private:
     void start_search(bool force_refresh = false) {
         String account_text = remove_oq_account_whitespace(username_area.text);
         if (account_text.empty()) {
-            set_user_status(U"Input an Othello Quest user name.");
+            set_user_status(quest_text("input_name", U"Input an Othello Quest user name."));
             return;
         }
 
         const String invalid_char = first_invalid_oq_account_char(account_text);
         if (!invalid_char.empty()) {
-            set_user_status(U"Invalid character \"" + invalid_char + U"\". Please correct it.");
+            set_user_status(Fmt(quest_text("invalid_char", U"Invalid character \"{}\". Please correct it."))(invalid_char));
             return;
         }
 
@@ -432,7 +438,7 @@ private:
         last_click_time = 0;
         next_prefetch_idx = 0;
         list_loading = true;
-        set_system_status(force_refresh ? U"Refreshing game list..." : U"Loading game list...");
+        set_system_status(force_refresh ? quest_text("refreshing", U"Refreshing game list...") : quest_text("loading_list", U"Loading game list..."));
         list_task = SimpleHTTP::GetAsync(Unicode::Widen(build_list_url()), oq_headers());
     }
 
@@ -440,15 +446,15 @@ private:
         if (list_loading && list_task && list_task.isReady()) {
             list_loading = false;
             if (!list_task.getResponse().isOK()) {
-                set_user_status(U"Failed to load game list.");
+                set_user_status(quest_text("load_error", U"Failed to load game list."));
             } else {
                 JSON json = list_task.getAsJSON();
                 if (!parse_game_list(json)) {
-                    set_user_status(U"Failed to parse game list.");
+                    set_user_status(quest_text("parse_error", U"Failed to parse game list."));
                 } else if (games.empty()) {
-                    set_user_status(U"No games found.");
+                    set_user_status(quest_text("no_games", U"No games found."));
                 } else {
-                    set_system_status(U"Loading details 1-" + Format(std::min(GAMES_PER_PAGE, (int)games.size())) + U"...");
+                    set_system_status(quest_text("loading_details", U"Loading details ") + U"1-" + Format(std::min(GAMES_PER_PAGE, (int)games.size())) + U"...");
                     start_next_detail_batch();
                 }
             }
@@ -480,7 +486,7 @@ private:
                 start_next_detail_batch();
             } else if (!games.empty()) {
                 if (!user_status_message) {
-                    status_message = U"All details loaded.";
+                    status_message = quest_text("loaded", U"All details loaded.");
                 }
                 write_cache();
             }
@@ -489,7 +495,7 @@ private:
 
     void start_next_detail_batch() {
         if (next_prefetch_idx >= (int)games.size()) {
-            set_system_status(U"All details loaded.");
+            set_system_status(quest_text("loaded", U"All details loaded."));
             return;
         }
         const int batch_start = next_prefetch_idx;
@@ -505,7 +511,7 @@ private:
             detail_tasks.emplace_back(std::move(detail_task));
         }
         next_prefetch_idx = batch_end;
-        set_system_status(U"Loading details " + Format(batch_start + 1) + U"-" + Format(batch_end) + U"...");
+        set_system_status(quest_text("loading_details", U"Loading details ") + Format(batch_start + 1) + U"-" + Format(batch_end) + U"...");
         write_cache();
     }
 
@@ -696,7 +702,7 @@ private:
             write_cache();
         }
 
-        getData().fonts.font(U"Page " + Format(current_page + 1) + U" / " + Format(n_pages) + U"   " + Format(games.size()) + U" games").draw(12, Arg::center(X_CENTER, table_y + header_h / 2), getData().colors.white);
+        getData().fonts.font(Fmt(quest_text("page", U"Page {} / {}   {} games"))(current_page + 1, n_pages, games.size())).draw(12, Arg::center(X_CENTER, table_y + header_h / 2), getData().colors.white);
         getData().fonts.font(status_message).draw(11, table_x, table_y - 17, ColorF(getData().colors.white, 0.85));
 
         const int start_idx = current_page * GAMES_PER_PAGE;
@@ -803,7 +809,7 @@ private:
         }
 
         const bool all_selected = (int)selected_indices.size() == (int)games.size();
-        select_all_button.str = all_selected ? U"Deselect all" : U"Select all";
+        select_all_button.str = language.get("in_out", all_selected ? "game_library_deselect_all" : "game_library_select_all");
         select_all_button.font_size = update_font_size_overfull(select_all_button.font, select_all_button.str, 14, select_all_button.rect.h, select_all_button.rect.w);
         select_all_button.draw();
         if (select_all_button.clicked()) {
@@ -850,7 +856,7 @@ private:
     }
 
     void draw_mode_buttons(bool compact, int y) {
-        const Array<String> labels = { U"5 min", U"1 min", U"XOT" };
+        const Array<String> labels = { quest_text("five_minutes", U"5 min"), quest_text("one_minute", U"1 min"), U"XOT" };
         const int button_w = compact ? 86 : 105;
         const int button_h = compact ? 30 : 34;
         const int button_gap = compact ? 8 : 10;
@@ -953,11 +959,11 @@ private:
         String user = searched_user_label(game);
         String summary;
         if (game.detail_state == Detail_state::Loading) {
-            summary = user + U" loading";
+            summary = user + quest_text("loading", U" loading");
         } else if (game.detail_state == Detail_state::Failed) {
-            summary = user + U" failed to load";
+            summary = user + quest_text("failed", U" failed to load");
         } else if (game.detail_state != Detail_state::Ready || game.black_score == GAME_DISCS_UNDEFINED || game.white_score == GAME_DISCS_UNDEFINED) {
-            summary = user + U" queued";
+            summary = user + quest_text("queued", U" queued");
         } else {
             int user_score = 0;
             int opponent_score = 0;
@@ -969,19 +975,21 @@ private:
                 opponent_score = game.black_score;
             }
             if (user_score == opponent_score) {
-                summary = user + U" draw";
+                summary = user + quest_text("draw", U" draw");
             } else {
                 const bool user_won = user_score > opponent_score;
                 const String reason = result_reason(game);
                 if (reason.empty()) {
-                    summary = user + (user_won ? U" won by " : U" loss by ") + Format(std::abs(user_score - opponent_score));
+                    const String pattern = user_won ? quest_text("win_score", U" won by {}") : quest_text("loss_score", U" loss by {}");
+                    summary = user + Fmt(pattern)(std::abs(user_score - opponent_score));
                 } else {
-                    summary = user + (user_won ? U" won by " : U" loss by ") + reason;
+                    const String pattern = user_won ? quest_text("win_reason", U" won by {}") : quest_text("loss_reason", U" loss by {}");
+                    summary = user + Fmt(pattern)(reason);
                 }
             }
         }
         if (game.friend_match) {
-            summary += U"   friend match";
+            summary += quest_text("friend", U"   friend match");
         }
         return summary;
     }
@@ -1011,13 +1019,13 @@ private:
     static String result_reason(const Oq_game& game) {
         const String raw_upper = game.status_raw.uppercased();
         if (raw_upper.includes(U"RESIGN")) {
-            return U"resign";
+            return quest_text("resign", U"resign");
         }
         if (raw_upper.includes(U"TIMEUP") || raw_upper.includes(U"TIMEOUT")) {
-            return U"timeout";
+            return quest_text("timeout", U"timeout");
         }
         if (raw_upper.includes(U"DISCONNECT")) {
-            return U"disconnect";
+            return quest_text("disconnect", U"disconnect");
         }
         return U"";
     }
@@ -1073,9 +1081,9 @@ private:
     void save_selected_game_to_library() {
         if (!can_save_any_selected()) {
             if (selected_count() == 0) {
-                set_user_status(U"Select a game to save.");
+                set_user_status(quest_text("select_game", U"Select a game to save."));
             } else {
-                set_user_status(U"Selected game details are still loading.");
+                set_user_status(quest_text("wait", U"Selected game details are still loading."));
             }
             write_cache();
             return;
@@ -1105,7 +1113,7 @@ private:
         }
         if (save_request.pending_games.empty()) {
             save_request.init();
-            set_user_status(U"Selected game details are still loading.");
+            set_user_status(quest_text("wait", U"Selected game details are still loading."));
             write_cache();
             return;
         }
@@ -1274,7 +1282,7 @@ private:
             selection_anchor_idx = selected_idx;
         }
         if (status_message.empty()) {
-            status_message = games.empty() ? U"No games found." : U"Loaded from cache.";
+            status_message = games.empty() ? quest_text("no_games", U"No games found.") : quest_text("cached", U"Loaded from cache.");
         }
         getData().user_settings.othello_quest_username = searched_username;
         getData().user_settings.othello_quest_mode = searched_mode;
@@ -1364,12 +1372,12 @@ private:
 
     static String mode_label(int mode) {
         if (mode == 1) {
-            return U"1 min";
+            return quest_text("one_minute", U"1 min");
         }
         if (mode == 2) {
             return U"XOT";
         }
-        return U"5 min";
+        return quest_text("five_minutes", U"5 min");
     }
 
     static void fill_player_summary(JSON player, String* name, String* rating, String* rank, String* id = nullptr) {
@@ -1413,9 +1421,9 @@ private:
 
     static String rank_label(int rank) {
         if (rank >= 0) {
-            return Format(rank + 1) + U"D";
+            return Format(rank + 1) + quest_text("dan", U"D");
         }
-        return Format(-rank) + U"K";
+        return Format(-rank) + quest_text("kyu", U"K");
     }
 
     static String player_label(const String& name, const String& rating, const String& rank) {
