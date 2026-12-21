@@ -3,6 +3,14 @@ import os
 import shutil
 import sys
 import re
+from html import escape
+from pathlib import Path
+from check_translation_notices import check_translation_notices
+
+
+check_translation_notices(Path(__file__).absolute().parent)
+
+
 from PIL import Image
 import requests
 from packaging import version
@@ -24,6 +32,15 @@ CONSOLE_ALL_VERSION_IDENTIFIER = 'REPLACE_CONSOLE_ALL_VERSION_HERE'
 
 MAX_IMG_SIZE = 600
 
+GUI_TAG_PATTERN = re.compile(r'^v(\d+\.\d+\.\d+)$')
+CONSOLE_TAG_PATTERN = re.compile(r'^console_v(\d+\.\d+\.\d+)$')
+
+
+def get_tag_version(tag_name, tag_pattern):
+    match = tag_pattern.fullmatch(tag_name)
+    if not match:
+        return None
+    return version.parse(match.group(1))
 
 
 # GitHubのリリース情報を取得（全ページ）
@@ -57,14 +74,14 @@ console_tags = []
 gui_tags = []
 
 for tag_name in tag_to_date.keys():
-    if tag_name.startswith('console_v'):
+    if get_tag_version(tag_name, CONSOLE_TAG_PATTERN) is not None:
         console_tags.append(tag_name)
-    elif tag_name.startswith('v'):
+    elif get_tag_version(tag_name, GUI_TAG_PATTERN) is not None:
         gui_tags.append(tag_name)
 
 # バージョン順にソート
-console_tags.sort(key=lambda x: version.parse(x.replace('console_v', '')), reverse=True)
-gui_tags.sort(key=lambda x: version.parse(x.replace('v', '')), reverse=True)
+console_tags.sort(key=lambda x: get_tag_version(x, CONSOLE_TAG_PATTERN), reverse=True)
+gui_tags.sort(key=lambda x: get_tag_version(x, GUI_TAG_PATTERN), reverse=True)
 print(f"Console tags found: {len(console_tags)}")
 print(f"GUI tags found: {len(gui_tags)}")
 
@@ -152,7 +169,10 @@ with open(elements_dir + '/head.html', 'r', encoding='utf-8') as f:
 with open(elements_dir + '/head2.html', 'r', encoding='utf-8') as f:
     head2 = f.read()
 
-menu = '<div class="menu_bar">\n'
+menu = '<nav class="menu_bar">\n'
+menu += '<input id="menu_toggle" class="menu_toggle" type="checkbox" aria-label="Toggle navigation menu">\n'
+menu += '<label class="menu_toggle_button" for="menu_toggle">&#9776;</label>\n'
+menu += '<div class="menu_items">\n'
 #menu += '<a class="menu_a" href="' + main_page_url + elements_dir + '"><img class="bar_icon" src="https://raw.githubusercontent.com/Nyanyan/Nyanyan.github.io/master/img/favicon.jpg"></a>\n'
 with open(elements_dir + '/menu_elements.txt', encoding='utf-8') as f:
     menu_elems = f.read().splitlines()
@@ -169,6 +189,42 @@ for text, link in menu_elems:
     else:
         menu += '<div class="menu_button"><a class="menu_a" href="' + link + '" target="_blank" el=”noopener noreferrer”>' + text + '</div></a>\n'
 menu += '</div>\n'
+menu += '</nav>\n'
+menu += '''<script>
+(function() {
+    function updateMenuLayout() {
+        var menuBars = document.querySelectorAll('.menu_bar');
+        for (var i = 0; i < menuBars.length; ++i) {
+            var menuBar = menuBars[i];
+            var menuItems = menuBar.querySelector('.menu_items');
+            var menuToggle = menuBar.querySelector('.menu_toggle');
+            if (!menuItems || !menuToggle) {
+                continue;
+            }
+            menuBar.classList.remove('menu_compact');
+            menuItems.style.display = 'flex';
+            var needCompact = menuItems.scrollWidth > menuBar.clientWidth;
+            menuItems.style.display = '';
+            if (needCompact) {
+                menuBar.classList.add('menu_compact');
+            } else {
+                menuToggle.checked = false;
+            }
+        }
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', updateMenuLayout);
+    } else {
+        updateMenuLayout();
+    }
+    window.addEventListener('resize', updateMenuLayout);
+    window.addEventListener('load', updateMenuLayout);
+    if (document.fonts && document.fonts.ready) {
+        document.fonts.ready.then(updateMenuLayout);
+    }
+})();
+</script>\n'''
 
 with open(elements_dir + '/tweet.html', 'r', encoding='utf-8') as f:
     tweet = f.read()
@@ -224,8 +280,8 @@ tex_js = ''' <link rel="stylesheet"
         src="https://cdn.jsdelivr.net/npm/katex@0.16.25/dist/contrib/auto-render.min.js"
         onload="renderMathInElement(document.body, {
         delimiters: [
-            {left: '$', right: '$', display: false},
-            {left: '$$', right: '$$', display: true}
+            {left: '$$', right: '$$', display: true},
+            {left: '$', right: '$', display: false}
         ]
         });"></script>
 <script defer
@@ -274,6 +330,50 @@ def judge_raw_html(html_elem):
     # ignore img, input, br
     return count
 
+
+def convert_markdown_links(elem):
+    result = []
+    last_end = 0
+    for match in re.finditer(r'\[(.+?)\]\(', elem):
+        if match.start() < last_end:
+            continue
+        url_start = match.end()
+        if elem[url_start:url_start + 1] == '<':
+            url_end = elem.find('>', url_start + 1)
+            if url_end == -1 or elem[url_end + 1:url_end + 2] != ')':
+                continue
+            url = elem[url_start + 1:url_end]
+            link_end = url_end + 2
+        else:
+            depth = 1
+            url_end = url_start
+            while url_end < len(elem):
+                char = elem[url_end]
+                if char == '\\':
+                    url_end += 2
+                    continue
+                if char == '(':
+                    depth += 1
+                elif char == ')':
+                    depth -= 1
+                    if depth == 0:
+                        break
+                url_end += 1
+            if depth:
+                continue
+            url = elem[url_start:url_end].strip()
+            link_end = url_end + 1
+        url = re.sub(r'\\([\\()<>])', r'\1', url)
+        if url.startswith(('.', '#')):
+            html_link = link21 + escape(url, quote=True) + link22 + match.group(1) + link23
+        else:
+            html_link = link1 + escape(url, quote=True) + link2 + match.group(1) + link3
+        result.append(elem[last_end:match.start()] + html_link)
+        last_end = link_end
+    result.append(elem[last_end:])
+    return ''.join(result)
+
+
 def create_html(dr):
     noenglish = False
     try:
@@ -304,21 +404,99 @@ def create_html(dr):
         page_title = f.readline()
     with open(dr + '/index.md', 'r', encoding='utf-8') as f:
         md = f.read()
+    # Some editors may save UTF-8 with BOM. Remove it so heading parsing works.
+    if md.startswith('\ufeff'):
+        md = md[1:]
     #page_title = ''
     need_table_of_contents = md.find('INSERT_TABLE_OF_CONTENTS_HERE') != -1
     table_of_contents = []
     md_split = md.splitlines()
     raw_html = 0
+    code_block_depth = 0
+    fenced_code_marker = ''
+    protected_fragments = {}
+
+    def protect_fragment(fragment):
+        placeholder = f'\0FRAGMENT{len(protected_fragments)}\0'
+        protected_fragments[placeholder] = fragment
+        return placeholder
+
+    math_delimiter = re.compile(r'(?<!\\)\$\$')
+    math_or_code = re.compile(r'```.+?```|<code\b[^>]*>.*?</code>|(?<!\\)\$\$')
+
+    def protect_display_math(elem, line_index):
+        nonlocal need_tex_js
+        cursor = 0
+        next_line_index = line_index + 1
+        while (opening := math_or_code.search(elem, cursor)) is not None:
+            if opening.group() != '$$':
+                cursor = opening.end()
+                continue
+            closing = math_delimiter.search(elem, opening.end())
+            last_index = next_line_index - 1
+            if closing:
+                math = elem[opening.start():closing.end()]
+                suffix = elem[closing.end():]
+            else:
+                math_lines = [elem[opening.start():]]
+                for last_index in range(next_line_index, len(md_split)):
+                    next_line = md_split[last_index]
+                    closing = math_delimiter.search(next_line)
+                    if closing:
+                        math_lines.append(next_line[:closing.end()])
+                        suffix = next_line[closing.end():]
+                        break
+                    math_lines.append(next_line)
+                if not closing:
+                    break
+                math = '\n'.join(math_lines)
+            placeholder = protect_fragment(escape(math, quote=False))
+            elem = elem[:opening.start()] + placeholder + suffix
+            for consumed_index in range(next_line_index, last_index + 1):
+                md_split[consumed_index] = ''
+            next_line_index = last_index + 1
+            cursor = opening.start() + len(placeholder)
+            need_tex_js = True
+        return elem
+
     last_h3_title = ''
     bullet_list_depth = 0
     for i, elem in enumerate(md_split):
         original_elem = elem
+        if fenced_code_marker:
+            closing_fence = re.fullmatch(r'(`{3,})[ \t]*', elem.strip())
+            if closing_fence and len(closing_fence.group(1)) >= len(fenced_code_marker):
+                md_split[i] = '</code>'
+                fenced_code_marker = ''
+            else:
+                md_split[i] = protect_fragment(escape(original_elem, quote=False) + '\n')
+            continue
+        in_code_block = code_block_depth > 0
         leading_spaces = len(original_elem) - len(original_elem.lstrip(' '))
-        while elem and (elem[0] == ' ' or elem[0] == '\t'):
-            elem = elem[1:]
+        if not in_code_block:
+            while elem and (elem[0] == ' ' or elem[0] == '\t'):
+                elem = elem[1:]
+            opening_fence = re.fullmatch(r'(`{3,})[^`]*', elem)
+            if opening_fence:
+                if bullet_list_depth > 0:
+                    md_split[i - 1] += ''.join('\n</ul>' for _ in range(bullet_list_depth))
+                    raw_html -= bullet_list_depth
+                    bullet_list_depth = 0
+                fenced_code_marker = opening_fence.group(1)
+                md_split[i] = '<code class="code_block">'
+                continue
+        # Keep each display equation in one text node for KaTeX auto-render.
+        if not in_code_block and not re.search(r'<code\b', elem):
+            elem = protect_display_math(elem, i)
+        # Protect code before interpreting HTML, Markdown, and replacement markers.
+        elem = re.sub(r'```(.+?)```', lambda match: protect_fragment(
+            '<code>' + escape(match.group(1), quote=False) + '</code>'), elem)
         html_elems = re.findall('\<.+?\>', elem)
         for html_elem in html_elems:
             raw_html += judge_raw_html(html_elem)
+        code_block_depth += len(re.findall(r'<code\b[^>]*class=["\'][^"\']*\bcode_block\b[^"\']*["\'][^>]*>', elem))
+        code_block_depth -= len(re.findall(r'</code>', elem))
+        code_block_depth = max(0, code_block_depth)
         # download button
         if 'REPLACE_DOWNLOAD_BUTTON_HERE' in elem:
             elem = elem.replace('REPLACE_DOWNLOAD_BUTTON_HERE', download_button)
@@ -350,24 +528,12 @@ def create_html(dr):
         elif elem[:5] == '#### ':
             elem = '<h4>' + elem[5:] + '</h4>'
         # links
-        links = re.findall('\[.+?\]\(.+?\)', elem)
-        for link in links:
-            text, url = link[1:-1].split('](')
-            if url[0] != '.':
-                html_link = link1 + url + link2 + text + link3
-            else:
-                html_link = link21 + url + link22 + text + link23
-            elem = elem.replace(link, html_link)
+        elem = convert_markdown_links(elem)
         # bold
         bolds = re.findall('\*\*.+?\*\*', elem)
         for bold in bolds:
             html_bold = '<b>' + bold[2:-2] + '</b>'
             elem = elem.replace(bold, html_bold)
-        # code
-        codes = re.findall('```.+?```', elem)
-        for code in codes:
-            html_code = '<code>' + code[3:-3] + '</code>'
-            elem = elem.replace(code, html_code)
         # bullet list
         if elem[:2] == '- ':
             target_depth = leading_spaces // 2 + 1
@@ -387,7 +553,7 @@ def create_html(dr):
                 raw_html -= bullet_list_depth
                 bullet_list_depth = 0
         # paragraph
-        if raw_html == 0 and len(elem):
+        if raw_html == 0 and len(elem) and not in_code_block:
             elem = '<p>' + elem + '</p>'
         # img
         if elem[:4] == '<img':
@@ -405,6 +571,8 @@ def create_html(dr):
                 elem = '<img width="' + str(img_width) + '" height="' + str(img_height) + '"' + elem[4:]
         # modify data
         md_split[i] = elem
+    if fenced_code_marker:
+        md_split.append('</code>')
     if bullet_list_depth > 0 and md_split:
         md_split[-1] += ''.join('\n</ul>' for _ in range(bullet_list_depth))
         raw_html -= bullet_list_depth
@@ -430,7 +598,10 @@ def create_html(dr):
     og_image = '<meta property="og:image" content="' + this_page_url + '/img/eyecatch.png" />\n'
     html += '<p></p>\n'
     html += '<div class="util_wrapper">'
-    html += tweet.replace('DATA_URL', this_page_url).replace('DATA_TEXT', page_title) + ' \n'
+    # A page can use a plain share link without loading a social widget.
+    page_tweet_path = Path(dr) / 'tweet.html'
+    page_tweet = page_tweet_path.read_text(encoding='utf-8') if page_tweet_path.is_file() else tweet
+    html += page_tweet.replace('DATA_URL', this_page_url).replace('DATA_TEXT', page_title) + ' \n'
     if not noenglish:
         for lang_dr, lang_name in langs:
             original_lang = dr.split('/')[0]
@@ -465,19 +636,33 @@ def create_html(dr):
             last_empty = False
     html += '<p></p>\n'
     html += '</div>\n'
+    for placeholder, fragment in protected_fragments.items():
+        html = html.replace(placeholder, fragment)
     out_dr = 'generated/' + dr
     if not os.path.exists(out_dr):
         os.mkdir(out_dr)
     with open(out_dr + '/index.html', 'w', encoding='utf-8') as f:
         f.write(head + alternate + og_image + additional_head + head_title + head2 + menu + html + foot)
     shutil.copy(css_file, out_dr + '/style.css')
-    if os.path.exists(dr + '/img'):
-        img_files = glob.glob(dr + '/img/**')
-        os.mkdir(out_dr + '/img')
-        for file in img_files:
-            resized_img = convert_img(file)
-            file_name = file.split('\\')[-1]
-            resized_img.save(out_dr + '/img/' + file_name)
+    src_img_dir = os.path.join(dr, 'img')
+    if os.path.isdir(src_img_dir):
+        dst_img_dir = os.path.join(out_dr, 'img')
+        os.makedirs(dst_img_dir, exist_ok=True)
+        for root, _, files in os.walk(src_img_dir):
+            relative_root = os.path.relpath(root, src_img_dir)
+            if relative_root == '.':
+                dst_root = dst_img_dir
+            else:
+                dst_root = os.path.join(dst_img_dir, relative_root)
+                os.makedirs(dst_root, exist_ok=True)
+            for file_name in files:
+                src_file = os.path.join(root, file_name)
+                dst_file = os.path.join(dst_root, file_name)
+                try:
+                    resized_img = convert_img(src_file)
+                    resized_img.save(dst_file)
+                except OSError:
+                    shutil.copy(src_file, dst_file)
     try:
         with open(dr + '/additional_files.txt', 'r', encoding='utf-8') as f:
             additional_files_file_str = f.read().splitlines()

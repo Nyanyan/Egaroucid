@@ -9,15 +9,24 @@
 */
 
 #pragma once
+#include <algorithm>
 #include <iostream>
 #include <future>
 #include <functional>
+#include <iomanip>
+#include <sstream>
+#include <unordered_set>
 #include "./../engine/engine_all.hpp"
 #include "function/function_all.hpp"
 
 constexpr int PLAYING_MODE_NONE = -1;
 constexpr int PLAYING_MODE_PLAYING = 0;
 constexpr int PLAYING_MODE_ANALYZING = 1;
+
+constexpr int FORCED_OPENING_STATUS_NONE = 0;
+constexpr int FORCED_OPENING_STATUS_ACTIVE = 1;
+constexpr int FORCED_OPENING_STATUS_OUT = 2;
+constexpr int FORCED_OPENING_STATUS_FINISHED = 3;
 
 void draw_empty_board(Fonts fonts, Colors colors, bool monochrome, bool show_coordinate = true) {
     String coord_x = U"abcdefgh";
@@ -44,7 +53,6 @@ void draw_empty_board(Fonts fonts, Colors colors, bool monochrome, bool show_coo
 
 void draw_board(Fonts fonts, Colors colors, History_elem history_elem, bool monochrome, bool show_coordinate = true) {
     draw_empty_board(fonts, colors, monochrome, show_coordinate);
-    Flip flip;
     int board_arr[HW2];
     history_elem.board.translate_to_arr(board_arr, history_elem.player);
     for (int cell = 0; cell < HW2; ++cell) {
@@ -104,7 +112,60 @@ void draw_transcript_board(Fonts fonts, Colors colors, History_elem history_elem
     }
 }
 
-void draw_info(Colors colors, History_elem history_elem, Fonts fonts, Menu_elements menu_elements, bool pausing_in_pass, std::string principal_variation, bool forced_opening_found, int playing_mode) {
+String format_elapsed_time_msec(int64_t msec) {
+    if (msec < 0) {
+        msec = 0;
+    }
+    int64_t total_seconds = msec / 1000;
+    int64_t hours = total_seconds / 3600;
+    int64_t minutes = (total_seconds % 3600) / 60;
+    int64_t seconds = total_seconds % 60;
+    std::ostringstream oss;
+    oss << std::setfill('0') << std::setw(2) << hours
+        << ":" << std::setw(2) << minutes
+        << ":" << std::setw(2) << seconds;
+    return Unicode::Widen(oss.str());
+}
+
+void draw_elapsed_time_pair(const Fonts& fonts, const int font_size, const int y, const int64_t black_time_msec, const int64_t white_time_msec, bool black_time_limit_reached = false, bool white_time_limit_reached = false) {
+    constexpr int TIMER_LEFT_OFFSET = 95;
+    constexpr int TIMER_RIGHT_OFFSET = 95;
+    constexpr uint64_t TIMER_LIMIT_BLINK_INTERVAL_MSEC = 500;
+    String black_time = format_elapsed_time_msec(black_time_msec);
+    String white_time = format_elapsed_time_msec(white_time_msec);
+    const bool show_limit_reached_text = (Time::GetMillisec() / TIMER_LIMIT_BLINK_INTERVAL_MSEC) % 2 == 0;
+    if (!black_time_limit_reached || show_limit_reached_text) {
+        fonts.font(black_time).draw(font_size, Arg::center(INFO_SX + INFO_WIDTH / 2 - TIMER_LEFT_OFFSET, y), Palette::White);
+    }
+    if (!white_time_limit_reached || show_limit_reached_text) {
+        fonts.font(white_time).draw(font_size, Arg::center(INFO_SX + INFO_WIDTH / 2 + TIMER_RIGHT_OFFSET, y), Palette::White);
+    }
+}
+
+String get_forced_opening_status_text(int forced_opening_status) {
+    switch (forced_opening_status) {
+    case FORCED_OPENING_STATUS_ACTIVE:
+        return language.get("info", "forced");
+    case FORCED_OPENING_STATUS_OUT:
+        return language.get("info", "forced_out");
+    case FORCED_OPENING_STATUS_FINISHED:
+        return language.get("info", "forced_finished");
+    default:
+        return U"";
+    }
+}
+
+String join_info_status_text(const String& lhs, const String& rhs) {
+    if (lhs.isEmpty()) {
+        return rhs;
+    }
+    if (rhs.isEmpty()) {
+        return lhs;
+    }
+    return lhs + U" " + rhs;
+}
+
+void draw_info(Colors colors, History_elem history_elem, Fonts fonts, Menu_elements menu_elements, bool pausing_in_pass, std::string principal_variation, int forced_opening_status, int playing_mode, int64_t black_time_msec = -1, int64_t white_time_msec = -1, bool black_time_limit_reached = false, bool white_time_limit_reached = false) {
     s3d::RoundRect round_rect{ INFO_SX, INFO_SY, INFO_WIDTH, INFO_HEIGHT, INFO_RECT_RADIUS };
     round_rect.drawFrame(INFO_RECT_THICKNESS, colors.white);
     // 1st line
@@ -132,14 +193,43 @@ void draw_info(Colors colors, History_elem history_elem, Fonts fonts, Menu_eleme
     } else {
         moves_line = language.get("info", "game_end");
     }
-    fonts.font(moves_line).draw(15, Arg::topCenter(INFO_SX + INFO_WIDTH / 2, INFO_SY + dy));
-    dy += 23;
-    // 2nd line
-    String opening_info = language.get("info", "opening_name") + U": ";
-    if (menu_elements.show_opening_name) {
-        opening_info += Unicode::FromUTF8(history_elem.opening_name);
+    int moves_line_font_size = 15;
+    double moves_line_max_width = INFO_WIDTH - 16;
+    if (menu_elements.show_timer && playing_mode != PLAYING_MODE_NONE) {
+        moves_line_max_width = std::max(40.0, (double)(TIMER_RESET_BUTTON_SX - (TIMER_START_BUTTON_SX + TIMER_CONTROL_BUTTON_WIDTH) - 18));
     }
-    fonts.font(opening_info).draw(12, Arg::topCenter(INFO_SX + INFO_WIDTH / 2, INFO_SY + dy));
+    while (moves_line_font_size > 10 && fonts.font(moves_line).region(moves_line_font_size, Vec2{ 0, 0 }).w > moves_line_max_width) {
+        --moves_line_font_size;
+    }
+    fonts.font(moves_line).draw(moves_line_font_size, Arg::topCenter(INFO_SX + INFO_WIDTH / 2, INFO_SY + dy));
+    dy += 23;
+    if (black_time_msec < 0) {
+        black_time_msec = history_elem.black_time_msec;
+    }
+    if (white_time_msec < 0) {
+        white_time_msec = history_elem.white_time_msec;
+    }
+    const bool show_timer = menu_elements.show_timer && !menu_elements.show_ai_focus;
+    const int timer_limit_min = std::clamp(menu_elements.timer_time_limit_min, TIMER_TIME_LIMIT_MIN, TIMER_TIME_LIMIT_MAX);
+    const int64_t timer_limit_msec = timer_limit_min <= TIMER_TIME_LIMIT_NONE ? 0 : static_cast<int64_t>(timer_limit_min) * 60 * 1000;
+    if (timer_limit_msec > 0) {
+        black_time_limit_reached = black_time_limit_reached || black_time_msec >= timer_limit_msec;
+        white_time_limit_reached = white_time_limit_reached || white_time_msec >= timer_limit_msec;
+        black_time_msec = std::max<int64_t>(0, timer_limit_msec - black_time_msec);
+        white_time_msec = std::max<int64_t>(0, timer_limit_msec - white_time_msec);
+    }
+    const bool show_pv = menu_elements.show_principal_variation;
+    const bool show_timer_on_line4 = show_timer;
+    const bool show_level_on_line4 = !show_timer_on_line4;
+    const String forced_status_text = get_forced_opening_status_text(forced_opening_status);
+    const String search_status_text = global_searching ? U"" : language.get("info", "calculation_stopped");
+    const String line4_status_text = join_info_status_text(forced_status_text, search_status_text);
+    const bool has_line4_status_text = !line4_status_text.isEmpty();
+    // 2nd line
+    if (menu_elements.show_opening_name) {
+        String opening_info = language.get("info", "opening_name") + U": " + Unicode::FromUTF8(history_elem.opening_name);
+        fonts.font(opening_info).draw(12, Arg::topCenter(INFO_SX + INFO_WIDTH / 2, INFO_SY + dy));
+    }
     if (menu_elements.show_ai_focus) {
         dy += 24;
     } else {
@@ -195,42 +285,54 @@ void draw_info(Colors colors, History_elem history_elem, Fonts fonts, Menu_eleme
         Line{ rright - width / 2, up, rright - width, up }.draw(linewidth, colors.red);
         Line{ rright - width / 2, up + height, rright - width, up + height }.draw(linewidth, colors.red);
         fonts.font(language.get("info", "bad_point")).draw(12, Arg::center(rright - width / 2, up + height / 2));
-        String level_info = language.get("common", "level") + U" " + Format(menu_elements.level);
-        bool is_forced = menu_elements.force_specified_openings && forced_opening_found;
-        if (is_forced) {
-            fonts.font(level_info).draw(11, Arg::center(INFO_SX + INFO_WIDTH / 2, up + height / 4));
-            fonts.font(language.get("info", "forced")).draw(11, Arg::center(INFO_SX + INFO_WIDTH / 2, up + height * 3 / 4));
+        if (show_level_on_line4) {
+            String level_info = language.get("common", "level") + U" " + Format(menu_elements.level);
+            if (has_line4_status_text) {
+                fonts.font(level_info).draw(11, Arg::center(INFO_SX + INFO_WIDTH / 2, up + height / 4));
+                fonts.font(line4_status_text).draw(11, Arg::center(INFO_SX + INFO_WIDTH / 2, up + height * 3 / 4));
+            } else {
+                fonts.font(level_info).draw(12, Arg::center(INFO_SX + INFO_WIDTH / 2, up + height / 2));
+            }
         } else {
-            fonts.font(level_info).draw(12, Arg::center(INFO_SX + INFO_WIDTH / 2, up + height / 2));
+            draw_elapsed_time_pair(fonts, 11, static_cast<int>(up + height / 2), black_time_msec, white_time_msec, black_time_limit_reached, white_time_limit_reached);
+            if (has_line4_status_text) {
+                fonts.font(line4_status_text).draw(11, Arg::center(INFO_SX + INFO_WIDTH / 2, up + height / 2));
+            }
         }
         dy += 23;
     } else {
         // Normal Mode
-        String level_info = language.get("common", "level") + U" " + Format(menu_elements.level) + U" (";
-        if (menu_elements.level <= LIGHT_LEVEL) {
-            level_info += language.get("info", "light");
-        } else if (menu_elements.level <= STANDARD_MAX_LEVEL) {
-            level_info += language.get("info", "standard");
-        } else if (menu_elements.level <= PRAGMATIC_MAX_LEVEL) {
-            level_info += language.get("info", "pragmatic");
-        } else if (menu_elements.level <= ACCURATE_MAX_LEVEL) {
-            level_info += language.get("info", "accurate");
+        if (show_level_on_line4) {
+            String level_info = language.get("common", "level") + U" " + Format(menu_elements.level) + U" (";
+            if (menu_elements.level <= LIGHT_LEVEL) {
+                level_info += language.get("info", "light");
+            } else if (menu_elements.level <= STANDARD_MAX_LEVEL) {
+                level_info += language.get("info", "standard");
+            } else if (menu_elements.level <= PRAGMATIC_MAX_LEVEL) {
+                level_info += language.get("info", "pragmatic");
+            } else if (menu_elements.level <= ACCURATE_MAX_LEVEL) {
+                level_info += language.get("info", "accurate");
+            } else {
+                level_info += language.get("info", "danger");
+            }
+            level_info += U")";
+            if (has_line4_status_text) {
+                level_info += U" " + line4_status_text;
+            }
+            fonts.font(level_info).draw(12, Arg::topCenter(INFO_SX + INFO_WIDTH / 2, INFO_SY + dy));
         } else {
-            level_info += language.get("info", "danger");
+            draw_elapsed_time_pair(fonts, 12, INFO_SY + dy + 8, black_time_msec, white_time_msec, black_time_limit_reached, white_time_limit_reached);
+            if (has_line4_status_text) {
+                fonts.font(line4_status_text).draw(11, Arg::center(INFO_SX + INFO_WIDTH / 2, INFO_SY + dy + 8));
+            }
         }
-        level_info += U")";
-        bool is_forced = menu_elements.force_specified_openings && forced_opening_found;
-        if (is_forced) {
-            level_info += U" " + language.get("info", "forced");
-        }
-        fonts.font(level_info).draw(12, Arg::topCenter(INFO_SX + INFO_WIDTH / 2, INFO_SY + dy));
         dy += 18;
     }
     // 5th line
-    String pv_info = language.get("info", "principal_variation") + U": ";
-    String pv_info2 = U"";
-    bool use_second_line = false;
-    if (menu_elements.show_principal_variation) {
+    if (show_pv) {
+        String pv_info = language.get("info", "principal_variation") + U": ";
+        String pv_info2 = U"";
+        bool use_second_line = false;
         if (principal_variation.size() > 15 * 2) { // 15 moves and more?
             int center = principal_variation.size() / 2 / 2 * 2;
             if (center > 18 * 2) {
@@ -244,12 +346,32 @@ void draw_info(Colors colors, History_elem history_elem, Fonts fonts, Menu_eleme
         } else {
             pv_info += Unicode::Widen(principal_variation);
         }
-    }
-    if (use_second_line) {
-        fonts.font(pv_info).draw(11, Arg::topCenter(INFO_SX + INFO_WIDTH / 2, INFO_SY + dy));
-        fonts.font(pv_info2).draw(11, Arg::topCenter(INFO_SX + INFO_WIDTH / 2, INFO_SY + dy + 12));
-    } else {
-        fonts.font(pv_info).draw(13, Arg::center(INFO_SX + INFO_WIDTH / 2, ((INFO_SY + dy) + (INFO_SY + INFO_HEIGHT - INFO_RECT_THICKNESS / 2)) / 2));
+        if (use_second_line) {
+            fonts.font(pv_info).draw(11, Arg::topCenter(INFO_SX + INFO_WIDTH / 2, INFO_SY + dy));
+            fonts.font(pv_info2).draw(11, Arg::topCenter(INFO_SX + INFO_WIDTH / 2, INFO_SY + dy + 12));
+        } else {
+            fonts.font(pv_info).draw(13, Arg::center(INFO_SX + INFO_WIDTH / 2, ((INFO_SY + dy) + (INFO_SY + INFO_HEIGHT - INFO_RECT_THICKNESS / 2)) / 2));
+        }
+    } else if (show_timer) {
+        String level_info;
+        if (menu_elements.show_ai_focus) {
+            level_info = language.get("common", "level") + U" " + Format(menu_elements.level);
+        } else {
+            level_info = language.get("common", "level") + U" " + Format(menu_elements.level) + U" (";
+            if (menu_elements.level <= LIGHT_LEVEL) {
+                level_info += language.get("info", "light");
+            } else if (menu_elements.level <= STANDARD_MAX_LEVEL) {
+                level_info += language.get("info", "standard");
+            } else if (menu_elements.level <= PRAGMATIC_MAX_LEVEL) {
+                level_info += language.get("info", "pragmatic");
+            } else if (menu_elements.level <= ACCURATE_MAX_LEVEL) {
+                level_info += language.get("info", "accurate");
+            } else {
+                level_info += language.get("info", "danger");
+            }
+            level_info += U")";
+        }
+        fonts.font(level_info).draw(13, Arg::center(INFO_SX + INFO_WIDTH / 2, ((INFO_SY + dy) + (INFO_SY + INFO_HEIGHT - INFO_RECT_THICKNESS / 2)) / 2));
     }
 }
 
@@ -260,6 +382,8 @@ struct ExplorerDrawResult {
     bool folderDoubleClicked = false;
     String clickedFolder;
     bool importClicked = false;
+    bool gameClicked = false;
+    int clickedGameIndex = -1;
     bool gameDoubleClicked = false;
     int importIndex = -1;
     bool deleteClicked = false;
@@ -268,6 +392,7 @@ struct ExplorerDrawResult {
     int editIndex = -1;
     bool upButtonClicked = false;
     bool parentFolderDoubleClicked = false;  // New: parent folder navigation
+    bool backgroundClicked = false;
     
     bool drop_completed = false;
     bool drag_started = false;
@@ -335,12 +460,55 @@ struct ExplorerClickState {
 struct ExplorerFolderInlineConfig {
     bool renaming = false;
     int folder_index = -1;
-    TextAreaEditState* text_area = nullptr;
+    TextEditState* text_area = nullptr;
     Button* back_button = nullptr;
     Button* ok_button = nullptr;
     std::function<void()> on_cancel;
     std::function<bool(const String&)> on_commit;
 };
+
+inline void draw_explorer_selection_highlight(const Rect& rect, const Color& base_color) {
+    rect.draw(ColorF(base_color, 0.18)).drawFrame(2, Palette::Cyan);
+}
+
+inline void draw_explorer_selection_highlights_foreground(
+    Scroll_manager& scroll_manager,
+    bool has_parent,
+    int folder_count,
+    int item_count,
+    const std::unordered_set<int>& selected_folder_indices,
+    const std::unordered_set<int>& selected_item_indices,
+    int list_x,
+    int list_top,
+    int list_width,
+    int item_height,
+    int visible_row_count,
+    const Color& base_color
+) {
+    const int strt_idx_int = scroll_manager.get_strt_idx_int();
+    const int parent_offset = has_parent ? 1 : 0;
+    const int total_rows = parent_offset + folder_count + item_count;
+    const int visible_end = std::min(total_rows, strt_idx_int + visible_row_count);
+    for (int row = strt_idx_int; row < visible_end; ++row) {
+        if (row < parent_offset) {
+            continue;
+        }
+        const int item_idx = row - parent_offset;
+        bool selected = false;
+        if (item_idx < folder_count) {
+            selected = selected_folder_indices.count(item_idx) != 0;
+        } else {
+            selected = selected_item_indices.count(item_idx - folder_count) != 0;
+        }
+        if (selected) {
+            const int display_row = row - strt_idx_int;
+            draw_explorer_selection_highlight(
+                Rect(list_x, list_top + display_row * item_height, list_width, item_height),
+                base_color
+            );
+        }
+    }
+}
 
 // Helper function to handle drag drop detection
 template <class FontsT, class ColorsT, class ResourcesT, class LanguageT>
@@ -356,10 +524,20 @@ inline ExplorerDrawResult handle_drag_drop(
 ) {
     ExplorerDrawResult res;
     
+    const bool has_drag_candidate = drag_state.dragged_game_index >= 0 || !drag_state.dragged_folder_name.empty();
+    const bool released_after_drag_candidate =
+        drag_state.mouse_just_released &&
+        has_drag_candidate &&
+        (drag_state.drag_start_pos.x != 0 || drag_state.drag_start_pos.y != 0) &&
+        drag_state.drag_start_pos.distanceFrom(drag_state.current_mouse_pos) > ExplorerDragState::DRAG_THRESHOLD;
+    const bool completing_drag = drag_state.mouse_just_released && (drag_state.is_dragging || released_after_drag_candidate);
+
     // Handle drag end (mouse release)
-    if (drag_state.is_dragging && !MouseL.pressed()) {
+    if (completing_drag) {
+        const bool dropping_game = drag_state.is_dragging_game || drag_state.dragged_game_index >= 0;
+        const bool dropping_folder = drag_state.is_dragging_folder || (!drag_state.dragged_folder_name.empty() && drag_state.dragged_game_index < 0);
         drag_state.is_dragging = false;
-        
+
         // Check if we're dropping on parent folder first
         bool dropped_on_parent = false;
         if (has_parent) {
@@ -391,7 +569,7 @@ inline ExplorerDrawResult handle_drag_drop(
                     if (folder_rect.contains(drag_state.current_mouse_pos)) {
                         String candidate_target = folders_display[folder_idx];
                         // Don't allow dropping a folder on itself
-                        if (drag_state.is_dragging_folder && drag_state.dragged_folder_name == candidate_target) {
+                        if (dropping_folder && drag_state.dragged_folder_name == candidate_target) {
                             continue;
                         }
                         dropped_on_folder = true;
@@ -403,30 +581,20 @@ inline ExplorerDrawResult handle_drag_drop(
         }
         
         if (dropped_on_parent) {
-            if (drag_state.is_dragging_game) {
-                std::cerr << "Moving game " << drag_state.dragged_game_index << " to parent folder" << std::endl;
-            } else if (drag_state.is_dragging_folder) {
-                std::cerr << "Moving folder '" << drag_state.dragged_folder_name.narrow() << "' to parent folder" << std::endl;
-            }
             res.drop_completed = true;
             res.drop_on_parent = true;
-            res.is_dragging_game = drag_state.is_dragging_game;
-            res.is_dragging_folder = drag_state.is_dragging_folder;
+            res.is_dragging_game = dropping_game;
+            res.is_dragging_folder = dropping_folder;
             res.dragged_game_index = drag_state.dragged_game_index;
             res.dragged_folder_name = drag_state.dragged_folder_name;
         } else if (dropped_on_folder) {
-            if (drag_state.is_dragging_game) {
-                std::cerr << "Moving game " << drag_state.dragged_game_index << " to folder '" << target_folder.narrow() << "'" << std::endl;
-            } else if (drag_state.is_dragging_folder) {
-                std::cerr << "Moving folder '" << drag_state.dragged_folder_name.narrow() << "' to folder '" << target_folder.narrow() << "'" << std::endl;
-            }
             res.drop_completed = true;
             res.drop_target_folder = target_folder;
-            res.is_dragging_game = drag_state.is_dragging_game;
-            res.is_dragging_folder = drag_state.is_dragging_folder;
+            res.is_dragging_game = dropping_game;
+            res.is_dragging_folder = dropping_folder;
             res.dragged_game_index = drag_state.dragged_game_index;
             res.dragged_folder_name = drag_state.dragged_folder_name;
-        } else if (drag_state.is_dragging_game && games_count > 0) {
+        } else if (dropping_game && games_count > 0) {
             int first_item_row = (has_parent ? 1 : 0) + static_cast<int>(folders_display.size());
             int drop_index = gui_list::compute_drop_index_for_items(
                 drag_state.current_mouse_pos,
@@ -441,7 +609,6 @@ inline ExplorerDrawResult handle_drag_drop(
                 res.dragged_game_index = drag_state.dragged_game_index;
                 res.reorderFrom = drag_state.dragged_game_index;
                 res.reorderTo = drop_index;
-                std::cerr << "Reordering game " << drag_state.dragged_game_index << " -> " << drop_index << std::endl;
             }
         }
         
@@ -461,12 +628,6 @@ inline void update_mouse_state_and_drag_start(ExplorerDragState& drag_state, Exp
         return;
     }
 
-    // Reset drag state when mouse is released (but only if not dragging)
-    if (drag_state.mouse_just_released && !drag_state.is_dragging) {
-        drag_state.reset_drag_preparation();
-        return;  // Early return to avoid further processing
-    }
-    
     // Check for drag start (if mouse is pressed and we have valid drag targets)
     if (MouseL.pressed() && !drag_state.is_dragging) {
         if ((drag_state.dragged_game_index >= 0 || !drag_state.dragged_folder_name.empty()) && 
@@ -509,7 +670,10 @@ inline ExplorerDrawResult DrawExplorerList(
     LanguageT& language,
     const std::string& document_dir,
     const std::string& current_subfolder,
-    const ExplorerFolderInlineConfig* inline_config = nullptr
+    const ExplorerFolderInlineConfig* inline_config = nullptr,
+    const std::unordered_set<int>* selected_folder_indices = nullptr,
+    const std::unordered_set<int>* selected_game_indices = nullptr,
+    const String& current_path_label = U""
 ) {
     ExplorerDrawResult res;
     
@@ -571,16 +735,21 @@ inline ExplorerDrawResult DrawExplorerList(
     ExplorerDrawResult list_result = draw_explorer_list_items<FontsT, ColorsT, ResourcesT, LanguageT>(
         folders_display, games, delete_buttons, edit_buttons, scroll_manager, 
         item_height, n_games_on_window, has_parent, fonts, colors, resources, language,
-        drag_state, click_state, current_time, list_geom, inline_config
+        drag_state, click_state, current_time, list_geom, inline_config, selected_folder_indices, selected_game_indices,
+        current_path_label
     );
     
     if (list_result.folderClicked || list_result.folderDoubleClicked || 
-        list_result.gameDoubleClicked || list_result.deleteClicked || list_result.editClicked ||
-        list_result.parentFolderDoubleClicked || list_result.folderRenameRequested) {
+        list_result.gameClicked || list_result.gameDoubleClicked || list_result.deleteClicked || list_result.editClicked ||
+        list_result.parentFolderDoubleClicked || list_result.folderRenameRequested || list_result.backgroundClicked) {
         return list_result;
     }
     
     // Draw dragged items on top (最前面に描画)
+    if (drag_state.mouse_just_released && !drag_state.is_dragging &&
+        (drag_state.dragged_game_index >= 0 || !drag_state.dragged_folder_name.empty())) {
+        drag_state.reset_drag_preparation();
+    }
     draw_dragged_items<FontsT, ColorsT, ResourcesT>(drag_state, games, folders_display, item_height, fonts, colors, resources);
     
     return res;
@@ -605,7 +774,10 @@ inline ExplorerDrawResult draw_explorer_list_items(
     ExplorerClickState& click_state,
     uint64_t current_time,
     const gui_list::VerticalListGeometry& list_geom,
-    const ExplorerFolderInlineConfig* inline_config
+    const ExplorerFolderInlineConfig* inline_config,
+    const std::unordered_set<int>* selected_folder_indices,
+    const std::unordered_set<int>* selected_game_indices,
+    const String& current_path_label
 ) {
     ExplorerDrawResult res;
 
@@ -657,6 +829,9 @@ inline ExplorerDrawResult draw_explorer_list_items(
         // Handle parent folder
         if (has_parent && (row - strt_idx_int) == 0 && row == 0) {
             ExplorerDrawResult parent_result = draw_parent_folder<FontsT, ColorsT>(rect, drag_state, fonts, colors, sy, item_height, click_state, current_time, inline_editing);
+            if (!current_path_label.empty()) {
+                fonts.font(current_path_label).draw(15, Arg::leftCenter(IMPORT_GAME_SX + IMPORT_GAME_LEFT_MARGIN + 58, sy + item_height / 2), colors.white);
+            }
             if (parent_result.parentFolderDoubleClicked) {
                 return parent_result;
             }
@@ -665,9 +840,10 @@ inline ExplorerDrawResult draw_explorer_list_items(
         else if (row - parent_offset < (int)folders_display.size()) {
             int folder_idx = row - parent_offset;
             if (folder_idx >= 0 && folder_idx < (int)folders_display.size()) {
+                const bool folder_selected = selected_folder_indices && selected_folder_indices->find(folder_idx) != selected_folder_indices->end();
                 ExplorerDrawResult folder_result = draw_folder_item<FontsT, ColorsT, ResourcesT>(
                     folders_display[folder_idx], rect, row, folder_idx, drag_state, fonts, colors, resources,
-                    sy, item_height, click_state, current_time, inline_config
+                    sy, item_height, click_state, current_time, inline_config, folder_selected
                 );
                 if (folder_result.folderClicked || folder_result.folderDoubleClicked) {
                     return folder_result;
@@ -681,11 +857,12 @@ inline ExplorerDrawResult draw_explorer_list_items(
         else {
             int i = row - parent_offset - (int)folders_display.size();
             if (i >= 0 && i < (int)games.size()) {
+                const bool game_selected = selected_game_indices && selected_game_indices->find(i) != selected_game_indices->end();
                 ExplorerDrawResult game_result = draw_game_item<FontsT, ColorsT>(
                     games[i], i, rect, row, delete_buttons, edit_buttons, drag_state, fonts, colors,
-                    sy, item_height, click_state, current_time, inline_editing
+                    sy, item_height, click_state, current_time, inline_editing, game_selected
                 );
-                if (game_result.gameDoubleClicked || game_result.deleteClicked || game_result.editClicked) {
+                if (game_result.gameClicked || game_result.gameDoubleClicked || game_result.deleteClicked || game_result.editClicked) {
                     return game_result;
                 }
             }
@@ -699,6 +876,26 @@ inline ExplorerDrawResult draw_explorer_list_items(
             Vec2{ list_geom.list_left + list_geom.list_width - 5.0, reorder_line_y }
         };
         line_segment.draw(4.0, gui_list::DragColors::DropTargetFrame);
+    }
+
+    if (!inline_editing && drag_state.mouse_just_released && !drag_state.is_dragging) {
+        const Rect list_bounds{
+            list_geom.list_left,
+            list_geom.list_top,
+            list_geom.list_width,
+            list_geom.row_height * list_geom.visible_row_count
+        };
+        if (list_bounds.contains(drag_state.current_mouse_pos)) {
+            const int local_row = static_cast<int>((drag_state.current_mouse_pos.y - list_geom.list_top) / list_geom.row_height);
+            const int clicked_row = strt_idx_int + local_row;
+            if (clicked_row < 0 || clicked_row >= total_rows) {
+                click_state.last_clicked_folder.clear();
+                click_state.last_clicked_game_index = -1;
+                drag_state.reset_drag_preparation();
+                res.backgroundClicked = true;
+                return res;
+            }
+        }
     }
 
     if (strt_idx_int + n_games_on_window < total_rows) {
@@ -734,20 +931,21 @@ inline ExplorerDrawResult draw_parent_folder(
     fonts.font(U"↑..").draw(15, Arg::leftCenter(IMPORT_GAME_SX + IMPORT_GAME_LEFT_MARGIN + 10, sy + item_height / 2), colors.white);
     
     // Handle parent folder double-click
-    if (!interactions_locked && rect.leftClicked() && !drag_state.is_dragging) {
+    if (!interactions_locked && drag_state.mouse_just_released && rect.contains(drag_state.current_mouse_pos) && !drag_state.is_dragging) {
         static String last_clicked_parent;
         static uint64 last_parent_click_time = 0;
         
         // Check for double-click first (regardless of drag preparation)
         if (last_clicked_parent == U"parent" && current_time - last_parent_click_time < ExplorerClickState::DOUBLE_CLICK_TIME_MS) {
             // Double-click detected - clear any drag preparation and execute double-click
-            std::cerr << "Navigating to parent folder" << std::endl;
             drag_state.reset_drag_preparation();
             res.parentFolderDoubleClicked = true;
             last_clicked_parent.clear();
             last_parent_click_time = 0;
         } else {
             // Single click - always update click state for potential double-click detection
+            click_state.last_clicked_folder.clear();
+            click_state.last_clicked_game_index = -1;
             last_clicked_parent = U"parent";
             last_parent_click_time = current_time;
         }
@@ -771,9 +969,11 @@ inline ExplorerDrawResult draw_folder_item(
     int item_height,
     ExplorerClickState& click_state,
     uint64_t current_time,
-    const ExplorerFolderInlineConfig* inline_config
+    const ExplorerFolderInlineConfig* inline_config,
+    bool selected = false
 ) {
     ExplorerDrawResult res;
+    (void)selected;
 
     bool inline_editing = inline_config && inline_config->renaming;
     bool is_inline_target = inline_editing && inline_config->folder_index == folder_index;
@@ -801,7 +1001,7 @@ inline ExplorerDrawResult draw_folder_item(
             .ok_button_width = static_cast<double>(inline_config->ok_button->rect.w),
         });
 
-        SimpleGUI::TextArea(*inline_config->text_area, Vec2{ layout.primary_x, layout.text_y }, SizeF{ layout.primary_width, layout.field_height }, SimpleGUI::PreferredTextAreaMaxChars);
+        text_box_with_ime_candidate_window(*inline_config->text_area, Vec2{ layout.primary_x, layout.text_y }, layout.primary_width, SimpleGUI::PreferredTextAreaMaxChars);
         gui_list::sanitize_text_area(*inline_config->text_area);
 
         inline_config->back_button->move((int)layout.back_x, (int)layout.buttons_y);
@@ -872,7 +1072,7 @@ inline ExplorerDrawResult draw_folder_item(
         }
     }
 
-    if (rect.leftClicked() && !drag_state.is_dragging) {
+    if (drag_state.mouse_just_released && rect.contains(drag_state.current_mouse_pos) && !drag_state.is_dragging) {
         if (click_state.last_clicked_folder == fname && current_time - click_state.last_click_time < ExplorerClickState::DOUBLE_CLICK_TIME_MS) {
             drag_state.reset_drag_preparation();
             res.folderDoubleClicked = true;
@@ -881,11 +1081,16 @@ inline ExplorerDrawResult draw_folder_item(
             click_state.last_click_time = 0;
             return res;
         } else {
-            if (drag_state.dragged_game_index == -1 && drag_state.dragged_folder_name.empty()) {
+            const bool click_belongs_to_this_folder =
+                drag_state.dragged_game_index == -1 &&
+                (drag_state.dragged_folder_name.empty() || drag_state.dragged_folder_name == fname);
+            if (click_belongs_to_this_folder) {
                 res.folderClicked = true;
                 res.clickedFolder = fname;
+                res.folderRenameIndex = folder_index;
                 click_state.last_clicked_folder = fname;
                 click_state.last_click_time = current_time;
+                drag_state.reset_drag_preparation();
                 return res;
             } else {
                 click_state.last_clicked_folder = fname;
@@ -912,9 +1117,11 @@ inline ExplorerDrawResult draw_game_item(
     int item_height,
     ExplorerClickState& click_state,
     uint64_t current_time,
-    bool interactions_locked
+    bool interactions_locked,
+    bool selected = false
 ) {
     ExplorerDrawResult res;
+    (void)selected;
     
     // Drag and drop for games
     bool is_being_dragged = (drag_state.is_dragging_game && drag_state.dragged_game_index == game_index);
@@ -956,6 +1163,7 @@ inline ExplorerDrawResult draw_game_item(
             delete_buttons[game_index].enable();
             delete_buttons[game_index].draw();
             if (delete_buttons[game_index].clicked()) {
+                drag_state.reset_drag_preparation();
                 res.deleteClicked = true;
                 res.deleteIndex = game_index;
                 return res;
@@ -975,6 +1183,7 @@ inline ExplorerDrawResult draw_game_item(
             edit_buttons[game_index].enable();
             edit_buttons[game_index].draw();
             if (edit_buttons[game_index].clicked()) {
+                drag_state.reset_drag_preparation();
                 res.editClicked = true;
                 res.editIndex = game_index;
                 return res;
@@ -1064,7 +1273,7 @@ inline ExplorerDrawResult draw_game_item(
     }
     
     fonts.font(game.memo).draw(12, IMPORT_GAME_SX + IMPORT_GAME_LEFT_MARGIN + 10, black_player_rect.y + black_player_rect.h, colors.white);
-    
+
     // Handle game double-click for importing (avoiding delete button area)
     Rect game_click_area = rect;
     if (game_index < (int)delete_buttons.size()) {
@@ -1073,7 +1282,7 @@ inline ExplorerDrawResult draw_game_item(
         game_click_area.w -= 20;
     }
     
-    if (!interactions_locked && game_click_area.leftClicked() && !drag_state.is_dragging) {
+    if (!interactions_locked && drag_state.mouse_just_released && game_click_area.contains(drag_state.current_mouse_pos) && !drag_state.is_dragging) {
         // Check for double-click first (regardless of drag preparation)
         if (click_state.last_clicked_game_index == game_index && current_time - click_state.last_click_time < ExplorerClickState::DOUBLE_CLICK_TIME_MS) {
             // Double-click detected - clear drag preparation and execute double-click
@@ -1085,12 +1294,17 @@ inline ExplorerDrawResult draw_game_item(
             click_state.last_click_time = 0;
             return res;
         } else {
-            // Single click - only process if no drag preparation exists
-            if (drag_state.dragged_game_index == -1 && drag_state.dragged_folder_name.empty()) {
+            const bool click_belongs_to_this_game =
+                drag_state.dragged_folder_name.empty() &&
+                (drag_state.dragged_game_index == -1 || drag_state.dragged_game_index == game_index);
+            if (click_belongs_to_this_game) {
+                res.gameClicked = true;
+                res.clickedGameIndex = game_index;
                 click_state.last_clicked_game_index = game_index;
                 click_state.last_click_time = current_time;
                 // Clear folder click state when clicking on game
                 click_state.last_clicked_folder.clear();
+                drag_state.reset_drag_preparation();
             } else {
                 // Update click state for potential double-click detection, but don't process single click
                 click_state.last_clicked_game_index = game_index;
@@ -1180,6 +1394,6 @@ inline ExplorerDrawResult DrawExplorerList(
         folders_display, games, delete_buttons, edit_buttons, scroll_manager,
         up_button, item_height,
         n_games_on_window, has_parent, fonts, colors, resources, language,
-        "", "", nullptr
+        "", "", nullptr, nullptr, nullptr, U""
     );
 }

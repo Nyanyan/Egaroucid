@@ -16,6 +16,7 @@
 #include "draw.hpp"
 
 constexpr int BOOK_DEPTH_INF = 80;
+namespace operation_check { template<class> class Observed_scene; }
 constexpr int BOOK_ERROR_INF = 100000;
 
 void reset_book_additional_information() {
@@ -92,6 +93,7 @@ inline void draw_book_settings(Font &font, Color &color, int depth) {
 }
 
 class Import_book : public App::Scene {
+    template<class> friend class operation_check::Observed_scene;
 private:
     std::future<bool> import_book_future;
     std::future<void> delete_book_future;
@@ -102,6 +104,7 @@ private:
     std::string book_file;
     bool book_deleting;
     bool book_importing;
+    bool book_restoring;
     bool failed;
     bool done;
     int level;
@@ -110,11 +113,13 @@ private:
 
 public:
     Import_book(const InitData& init) : IScene{ init } {
+        set_scene_ime_enabled(true);
         single_back_button.init(BACK_BUTTON_SX, BACK_BUTTON_SY, BACK_BUTTON_WIDTH, BACK_BUTTON_HEIGHT, BACK_BUTTON_RADIUS, language.get("common", "back"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
         back_button.init(GO_BACK_BUTTON_BACK_SX, GO_BACK_BUTTON_SY, GO_BACK_BUTTON_WIDTH, GO_BACK_BUTTON_HEIGHT, GO_BACK_BUTTON_RADIUS, language.get("common", "back"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
         go_button.init(GO_BACK_BUTTON_GO_SX, GO_BACK_BUTTON_SY, GO_BACK_BUTTON_WIDTH, GO_BACK_BUTTON_HEIGHT, GO_BACK_BUTTON_RADIUS, language.get("book", "import"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
         book_deleting = false;
         book_importing = false;
+        book_restoring = false;
         failed = false;
         done = false;
         need_level = false;
@@ -135,19 +140,11 @@ public:
             getData().fonts.font(language.get("book", "import_book")).draw(25, Arg::topCenter(X_CENTER, sy), getData().colors.white);
             getData().fonts.font(language.get("book", "input_book_path")).draw(14, Arg::topCenter(X_CENTER, sy + 38), getData().colors.white);
             text_area.active = true;
-            SimpleGUI::TextArea(text_area, Vec2{X_CENTER - 300, sy + 60}, SizeF{600, 100}, TEXTBOX_MAX_CHARS);
-            bool return_pressed = false;
-            if (text_area.text.size()) {
-                if (text_area.text[text_area.text.size() - 1] == '\n') {
-                    return_pressed = true;
-                }
-            }
+            path_text_area_with_ime_candidate_window(text_area, Vec2{X_CENTER - 300, sy + 60}, SizeF{600, 60}, TEXTBOX_MAX_CHARS);
+            bool return_pressed = path_text_area_return_pressed(text_area);
             bool file_dragged = false;
             if (DragDrop::HasNewFilePaths()) {
-                text_area.text = DragDrop::GetDroppedFilePaths()[0].path;
-                text_area.cursorPos = 0;
-                text_area.scrollY = 0.0;
-                text_area.textChanged = true;
+                set_path_textarea_text(text_area, DragDrop::GetDroppedFilePaths()[0].path);
                 file_dragged = true;
             }
             book_file = text_area.text.replaced(U"\r", U"").replaced(U"\n", U"").narrow();
@@ -170,7 +167,7 @@ public:
                 back_button.enable();
             }
             back_button.draw();
-            if (back_button.clicked() || KeyEscape.pressed()) {
+            if (back_button.clicked() || gui_textarea_ime::escape_pressed_for_scene_change()) {
                 reset_book_additional_information();
                 getData().graph_resources.need_init = false;
                 changeScene(U"Main_scene", SCENE_FADE_TIME);
@@ -182,12 +179,12 @@ public:
             }
             go_button.draw();
             if (formatted_file && (go_button.clicked() || return_pressed || (file_dragged && !need_level_setting))) {
-                getData().book_information.changed = true;
+                // book_information.changed is set only when the import succeeded (see below)
                 need_level = need_level_setting;
                 delete_book_future = std::async(std::launch::async, delete_book);
                 book_deleting = true;
             }
-        } else if (book_deleting || book_importing) {
+        } else if (book_deleting || book_importing || book_restoring) {
             getData().fonts.font(language.get("book", "loading")).draw(25, Arg::topCenter(X_CENTER, sy), getData().colors.white);
             if (book_deleting) {
                 if (delete_book_future.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
@@ -204,6 +201,30 @@ public:
                 if (import_book_future.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
                     failed = !import_book_future.get();
                     book_importing = false;
+                    if (failed) {
+                        // The book in memory was deleted before the import, so it is empty (or a part of the file) now.
+                        // If it were left as it is, the empty book would be saved to the book file when the app is closed
+                        // (book_information.changed was set to true before the import in v7.8.3).
+                        // The book file is read again to restore the book.
+                        std::string book_file_to_restore = getData().settings.book_file;
+                        import_book_future = std::async(std::launch::async, [book_file_to_restore]() {
+                            delete_book(); // remove the part of the failed import
+                            return import_book(book_file_to_restore);
+                        });
+                        book_restoring = true;
+                    } else {
+                        getData().book_information.changed = true;
+                        done = true;
+                    }
+                }
+            } else if (book_restoring) {
+                if (import_book_future.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+                    if (!import_book_future.get()) {
+                        // could not restore either: do not save this book to the book file when the app is closed
+                        delete_book();
+                        getData().book_information.changed = false;
+                    }
+                    book_restoring = false;
                     done = true;
                 }
             }
@@ -211,7 +232,7 @@ public:
             if (failed) {
                 getData().fonts.font(language.get("book", "import_failed")).draw(25, Arg::topCenter(X_CENTER, sy), getData().colors.white);
                 single_back_button.draw();
-                if (single_back_button.clicked() || KeyEscape.pressed()) {
+                if (single_back_button.clicked() || gui_textarea_ime::escape_pressed_for_scene_change()) {
                     reset_book_additional_information();
                     getData().graph_resources.need_init = false;
                     changeScene(U"Main_scene", SCENE_FADE_TIME);
@@ -234,57 +255,94 @@ private:
     Button back_button;
     Button go_with_level_button;
     Button go_button;
+    Button stop_button;
+    Radio_button edax_export_radio;
     Slidebar level_bar;
+    Slidebar edax_leaf_level_bar;
     std::string book_file;
     int level;
+    int edax_leaf_recalculation_level;
     std::future<void> save_book_edax_future;
     bool book_exporting;
     bool done;
+    bool edax_additional_calculation;
+    bool stop_exporting;
+    bool close_after_export_stop;
     TextAreaEditState text_area;
+
+    void start_export(const std::string &ext, int export_level) {
+        stop_exporting = false;
+        close_after_export_stop = false;
+        if (ext == BOOK_EXTENSION_NODOT) {
+            save_book_edax_future = std::async(std::launch::async, static_cast<void (*)(std::string, int, bool*)>(book_save_as_egaroucid), book_file, export_level, &stop_exporting);
+        } else if (ext == "dat") {
+            if (edax_additional_calculation) {
+                save_book_edax_future = std::async(std::launch::async, static_cast<void (*)(std::string, int, int, bool*)>(book_save_as_edax), book_file, export_level, edax_leaf_recalculation_level, &stop_exporting);
+            } else {
+                save_book_edax_future = std::async(std::launch::async, static_cast<void (*)(std::string, int, bool*)>(book_save_as_edax_without_additional_calculation), book_file, export_level, &stop_exporting);
+            }
+        }
+        book_exporting = true;
+    }
 
 public:
     Export_book(const InitData& init) : IScene{ init } {
+        set_scene_ime_enabled(true);
         back_button.init(BUTTON3_1_SX, GO_BACK_BUTTON_SY, BUTTON3_WIDTH, BUTTON3_HEIGHT, BUTTON3_RADIUS, language.get("common", "back"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
         go_with_level_button.init(BUTTON3_2_SX, GO_BACK_BUTTON_SY, BUTTON3_WIDTH, BUTTON3_HEIGHT, BUTTON3_RADIUS, language.get("book", "export_with_specified_level"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
         go_button.init(BUTTON3_3_SX, GO_BACK_BUTTON_SY, BUTTON3_WIDTH, BUTTON3_HEIGHT, BUTTON3_RADIUS, language.get("book", "export"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
-        text_area.text = Unicode::Widen(getData().directories.document_dir + "book_copy.egbk3");
-        text_area.cursorPos = text_area.text.size();
-        text_area.rebuildGlyphs();
+        stop_button.init(BACK_BUTTON_SX, BACK_BUTTON_SY, BACK_BUTTON_WIDTH, BACK_BUTTON_HEIGHT, BACK_BUTTON_RADIUS, language.get("book", "force_stop"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
+        const int export_book_sy = 20 + SCENE_ICON_WIDTH + 25;
+        const int edax_selector_y = export_book_sy + 140;
+        Radio_button_element radio_button_elem;
+        edax_export_radio.init();
+        radio_button_elem.init(X_CENTER - 225, edax_selector_y + 18, getData().fonts.font, 18, language.get("book", "edax_additional_calculation"), true);
+        edax_export_radio.push(radio_button_elem);
+        radio_button_elem.init(X_CENTER + 30, edax_selector_y + 18, getData().fonts.font, 18, language.get("book", "edax_no_additional_calculation"), false);
+        edax_export_radio.push(radio_button_elem);
+        set_path_textarea_text(text_area, Unicode::Widen(getData().directories.document_dir + "book_copy.egbk3"));
         book_exporting = false;
         done = false;
+        edax_additional_calculation = true;
+        stop_exporting = false;
+        close_after_export_stop = false;
         level = getData().menu_elements.level;
-        level_bar.init(X_CENTER - 220, 355, 440, 20, language.get("ai_settings", "level"), 20, getData().colors.white, getData().fonts.font, 1, 60, &level);
+        edax_leaf_recalculation_level = ADD_LEAF_SPECIAL_LEVEL_SEARCH_LEVEL;
+        level_bar.init(X_CENTER - 220, export_book_sy + 180, 440, 20, language.get("ai_settings", "level"), 18, getData().colors.white, getData().fonts.font, 1, 60, &level);
+        edax_leaf_level_bar.init(X_CENTER - 220, export_book_sy + 210, 440, 20, language.get("book", "edax_leaf_recalculation_level"), 18, getData().colors.white, getData().fonts.font, 1, 60, &edax_leaf_recalculation_level);
     }
 
     void update() override {
         if (System::GetUserActions() & UserAction::CloseButtonClicked) {
-            changeScene(U"Close", SCENE_FADE_TIME);
+            if (book_exporting) {
+                stop_exporting = true;
+                close_after_export_stop = true;
+            } else {
+                changeScene(U"Close", SCENE_FADE_TIME);
+            }
         }
         Scene::SetBackground(getData().colors.green);
         const int icon_width = SCENE_ICON_WIDTH;
+        const int logo_width = 95;
         getData().resources.icon.scaled((double)icon_width / getData().resources.icon.width()).draw(X_CENTER - icon_width / 2, 20);
-        getData().resources.logo.scaled((double)icon_width / getData().resources.logo.width()).draw(X_CENTER - icon_width / 2, 20 + icon_width);
-        int sy = 20 + icon_width + 40;
+        getData().resources.logo.scaled((double)logo_width / getData().resources.logo.width()).draw(X_CENTER - logo_width / 2, 20 + icon_width);
+        int sy = 20 + icon_width + 25;
         if (!book_exporting) {
             getData().fonts.font(language.get("book", "export_book")).draw(25, Arg::topCenter(X_CENTER, sy), getData().colors.white);
             text_area.active = true;
-            SimpleGUI::TextArea(text_area, Vec2{X_CENTER - 300, sy + 40}, SizeF{600, 100}, TEXTBOX_MAX_CHARS);
-            bool return_pressed = false;
-            if (text_area.text.size()) {
-                if (text_area.text[text_area.text.size() - 1] == '\n') {
-                    return_pressed = true;
-                }
-            }
+            path_text_area_with_ime_candidate_window(text_area, Vec2{X_CENTER - 300, sy + 40}, SizeF{600, 60}, TEXTBOX_MAX_CHARS);
+            bool return_pressed = path_text_area_return_pressed(text_area);
             book_file = text_area.text.replaced(U"\r", U"").replaced(U"\n", U"").narrow();
             std::string ext = get_extension(book_file);
             bool button_enabled = false;
+            bool edax_format = ext == "dat";
             String book_format_str;
             if (ext == BOOK_EXTENSION_NODOT) {
                 book_format_str = language.get("book", "egaroucid_format");
                 go_button.enable();
                 go_with_level_button.enable();
                 button_enabled = true;
-            } else if (ext == "dat") {
+            } else if (edax_format) {
                 book_format_str = language.get("book", "edax_format");
                 go_button.enable();
                 go_with_level_button.enable();
@@ -294,12 +352,29 @@ public:
                 go_button.disable();
                 go_with_level_button.disable();
             }
-            getData().fonts.font(book_format_str).draw(18, Arg::topCenter(X_CENTER, sy + 142), getData().colors.white);
+            getData().fonts.font(book_format_str).draw(18, Arg::topCenter(X_CENTER, sy + 108), getData().colors.white);
 
+            bool slider_changeable = level_bar.is_changeable() || edax_leaf_level_bar.is_changeable();
             level_bar.draw();
-            
+            slider_changeable = slider_changeable || level_bar.is_changeable();
+            if (edax_format && button_enabled) {
+                edax_export_radio.set_checked(edax_additional_calculation ? 0 : 1);
+                if (slider_changeable) {
+                    for (Radio_button_element &elem: edax_export_radio.elems) {
+                        elem.draw();
+                    }
+                } else {
+                    edax_export_radio.draw();
+                    edax_additional_calculation = edax_export_radio.checked == 0;
+                }
+                if (edax_additional_calculation) {
+                    edax_leaf_level_bar.draw();
+                    slider_changeable = slider_changeable || edax_leaf_level_bar.is_changeable();
+                }
+            }
+
             if (button_enabled) {
-                if (level_bar.is_changeable()) {
+                if (slider_changeable) {
                     back_button.disable_notransparent();
                     go_with_level_button.disable_notransparent();
                     go_button.disable_notransparent();
@@ -312,32 +387,30 @@ public:
             back_button.draw();
             go_with_level_button.draw();
             go_button.draw();
-            if (back_button.clicked() || KeyEscape.pressed()) {
+            if (back_button.clicked() || gui_textarea_ime::escape_pressed_for_scene_change()) {
                 getData().graph_resources.need_init = false;
                 changeScene(U"Main_scene", SCENE_FADE_TIME);
             }
             if (go_with_level_button.clicked()) {
-                if (ext == BOOK_EXTENSION_NODOT) {
-                    save_book_edax_future = std::async(std::launch::async, book_save_as_egaroucid, book_file, level);
-                } else if (ext == "dat") {
-                    save_book_edax_future = std::async(std::launch::async, book_save_as_edax, book_file, level);
-                }
-                book_exporting = true;
+                start_export(ext, level);
             } else if (go_button.clicked() || (return_pressed && button_enabled)) {
-                if (ext == BOOK_EXTENSION_NODOT) {
-                    save_book_edax_future = std::async(std::launch::async, book_save_as_egaroucid, book_file, LEVEL_UNDEFINED);
-                } else if (ext == "dat") {
-                    save_book_edax_future = std::async(std::launch::async, book_save_as_edax, book_file, LEVEL_UNDEFINED);
-                }
-                book_exporting = true;
+                start_export(ext, LEVEL_UNDEFINED);
             }
         } else {
-            getData().fonts.font(language.get("book", "exporting")).draw(25, Arg::topCenter(X_CENTER, sy), getData().colors.white);
+            getData().fonts.font(stop_exporting ? language.get("book", "stopping") : language.get("book", "exporting")).draw(25, Arg::topCenter(X_CENTER, sy), getData().colors.white);
+            stop_button.draw();
+            if (!stop_exporting && stop_button.clicked()) {
+                stop_exporting = true;
+            }
             if (save_book_edax_future.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
                 save_book_edax_future.get();
                 done = true;
                 getData().graph_resources.need_init = false;
-                changeScene(U"Main_scene", SCENE_FADE_TIME);
+                if (close_after_export_stop) {
+                    changeScene(U"Close", SCENE_FADE_TIME);
+                } else {
+                    changeScene(U"Main_scene", SCENE_FADE_TIME);
+                }
             }
         }
     }
@@ -348,6 +421,7 @@ public:
 };
 
 class Merge_book : public App::Scene {
+    template<class> friend class operation_check::Observed_scene;
 private:
     std::future<bool> import_book_future;
     Button back_button;
@@ -360,6 +434,7 @@ private:
 
 public:
     Merge_book(const InitData& init) : IScene{ init } {
+        set_scene_ime_enabled(true);
         back_button.init(GO_BACK_BUTTON_BACK_SX, GO_BACK_BUTTON_SY, GO_BACK_BUTTON_WIDTH, GO_BACK_BUTTON_HEIGHT, GO_BACK_BUTTON_RADIUS, language.get("common", "back"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
         go_button.init(GO_BACK_BUTTON_GO_SX, GO_BACK_BUTTON_SY, GO_BACK_BUTTON_WIDTH, GO_BACK_BUTTON_HEIGHT, GO_BACK_BUTTON_RADIUS, language.get("book", "merge"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
         importing = false;
@@ -380,19 +455,11 @@ public:
             getData().fonts.font(language.get("book", "book_merge")).draw(25, Arg::topCenter(X_CENTER, sy), getData().colors.white);
             getData().fonts.font(language.get("book", "input_book_path")).draw(15, Arg::topCenter(X_CENTER, sy + 50), getData().colors.white);
             text_area.active = true;
-            SimpleGUI::TextArea(text_area, Vec2{X_CENTER - 300, sy + 80}, SizeF{600, 100}, TEXTBOX_MAX_CHARS);
-            bool return_pressed = false;
-            if (text_area.text.size()) {
-                if (text_area.text[text_area.text.size() - 1] == '\n') {
-                    return_pressed = true;
-                }
-            }
+            path_text_area_with_ime_candidate_window(text_area, Vec2{X_CENTER - 300, sy + 80}, SizeF{600, 60}, TEXTBOX_MAX_CHARS);
+            bool return_pressed = path_text_area_return_pressed(text_area);
             bool file_dragged = false;
             if (DragDrop::HasNewFilePaths()) {
-                text_area.text = DragDrop::GetDroppedFilePaths()[0].path;
-                text_area.cursorPos = 0;
-                text_area.scrollY = 0.0;
-                text_area.textChanged = true;
+                set_path_textarea_text(text_area, DragDrop::GetDroppedFilePaths()[0].path);
                 file_dragged = true;
             }
             book_file = text_area.text.replaced(U"\r", U"").replaced(U"\n", U"").narrow();
@@ -406,13 +473,13 @@ public:
                 getData().fonts.font(language.get("book", "wrong_extension") + U" " + language.get("book", "legal_extension2")).draw(15, Arg::topCenter(X_CENTER, sy + 190), getData().colors.white);
             }
             back_button.draw();
-            if (back_button.clicked() || KeyEscape.pressed()) {
+            if (back_button.clicked() || gui_textarea_ime::escape_pressed_for_scene_change()) {
                 reset_book_additional_information();
                 getData().graph_resources.need_init = false;
                 changeScene(U"Main_scene", SCENE_FADE_TIME);
             }
             go_button.draw();
-            if (formatted_file && (go_button.clicked() || KeyEnter.pressed() || file_dragged)) {
+            if (formatted_file && (go_button.clicked() || return_pressed || file_dragged)) {
                 import_book_future = std::async(std::launch::async, import_book, book_file);
                 importing = true;
             }
@@ -426,7 +493,7 @@ public:
             if (failed) {
                 getData().fonts.font(language.get("book", "import_failed")).draw(25, Arg::topCenter(X_CENTER, sy), getData().colors.white);
                 back_button.draw();
-                if (back_button.clicked() || KeyEscape.pressed()) {
+                if (back_button.clicked() || gui_textarea_ime::escape_pressed_for_scene_change()) {
                     reset_book_additional_information();
                     getData().graph_resources.need_init = false;
                     changeScene(U"Main_scene", SCENE_FADE_TIME);
@@ -452,55 +519,92 @@ private:
     Button default_button;
     Button go_button;
     std::string book_file;
+    std::future<bool> save_book_future;
     std::future<void> delete_book_future;
     std::future<bool> import_book_future;
+    bool book_saving;
     bool book_deleting;
     bool book_importing;
+    bool save_failed;
+    bool close_requested;
     bool failed;
     bool done;
     TextAreaEditState text_area;
 
+    void start_book_import() {
+        // Only called after the old book was saved successfully, or had no changes.
+        getData().settings.book_file = book_file;
+        getData().book_information.changed = false;
+        std::cerr << "book reference changed to " << book_file << std::endl;
+        delete_book_future = std::async(std::launch::async, delete_book);
+        book_deleting = true;
+    }
+
+    void start_reference_change() {
+        save_failed = false;
+        if (getData().book_information.changed) {
+            const std::string old_book_file = getData().settings.book_file;
+            save_book_future = std::async(std::launch::async, [old_book_file]() {
+                std::cerr << "saving the current book before changing the reference " << old_book_file << std::endl;
+                return book.save_egbk3(old_book_file, old_book_file + ".bak");
+            });
+            book_saving = true;
+        } else {
+            start_book_import();
+        }
+    }
+
+    void finish_book_save() {
+        const bool saved = save_book_future.get();
+        book_saving = false;
+        if (!saved) {
+            // Keep the reference, dirty flag and in-memory book so the user can retry.
+            save_failed = true;
+            return;
+        }
+        start_book_import();
+    }
+
 public:
     Refer_book(const InitData& init) : IScene{ init } {
+        set_scene_ime_enabled(true);
         single_back_button.init(BACK_BUTTON_SX, BACK_BUTTON_SY, BACK_BUTTON_WIDTH, BACK_BUTTON_HEIGHT, BACK_BUTTON_RADIUS, language.get("common", "back"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
         back_button.init(BUTTON3_1_SX, BUTTON3_SY, BUTTON3_WIDTH, BUTTON3_HEIGHT, BUTTON3_RADIUS, language.get("common", "back"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
         default_button.init(BUTTON3_2_SX, BUTTON3_SY, BUTTON3_WIDTH, BUTTON3_HEIGHT, BUTTON3_RADIUS, language.get("book", "use_default"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
         go_button.init(BUTTON3_3_SX, BUTTON3_SY, BUTTON3_WIDTH, BUTTON3_HEIGHT, BUTTON3_RADIUS, language.get("book", "import"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
-        text_area.text = Unicode::Widen(getData().settings.book_file);
-        text_area.cursorPos = text_area.text.size();
-        text_area.rebuildGlyphs();
+        set_path_textarea_text(text_area, Unicode::Widen(getData().settings.book_file));
+        book_saving = false;
         book_deleting = false;
         book_importing = false;
+        save_failed = false;
+        close_requested = false;
         failed = false;
         done = false;
     }
 
     void update() override {
         if (System::GetUserActions() & UserAction::CloseButtonClicked) {
+            close_requested = true;
+        }
+        // Close must not save the same file concurrently, or save a book being replaced.
+        if (close_requested && !book_saving && !book_deleting && !book_importing) {
             changeScene(U"Close", SCENE_FADE_TIME);
+            return;
         }
         Scene::SetBackground(getData().colors.green);
         const int icon_width = SCENE_ICON_WIDTH;
         getData().resources.icon.scaled((double)icon_width / getData().resources.icon.width()).draw(X_CENTER - icon_width / 2, 20);
         getData().resources.logo.scaled((double)icon_width / getData().resources.logo.width()).draw(X_CENTER - icon_width / 2, 20 + icon_width);
         int sy = 20 + icon_width + 40;
-        if (!book_deleting && !book_importing && !failed && !done) {
+        if (!book_saving && !book_deleting && !book_importing && !failed && !done) {
             getData().fonts.font(language.get("book", "book_reference")).draw(25, Arg::topCenter(X_CENTER, sy), getData().colors.white);
             getData().fonts.font(language.get("book", "input_book_path")).draw(15, Arg::topCenter(X_CENTER, sy + 50), getData().colors.white);
             text_area.active = true;
-            SimpleGUI::TextArea(text_area, Vec2{X_CENTER - 300, sy + 80}, SizeF{600, 100}, TEXTBOX_MAX_CHARS);
-            bool return_pressed = false;
-            if (text_area.text.size()) {
-                if (text_area.text[text_area.text.size() - 1] == '\n') {
-                    return_pressed = true;
-                }
-            }
+            path_text_area_with_ime_candidate_window(text_area, Vec2{X_CENTER - 300, sy + 80}, SizeF{600, 60}, TEXTBOX_MAX_CHARS);
+            bool return_pressed = path_text_area_return_pressed(text_area);
             bool file_dragged = false;
             if (DragDrop::HasNewFilePaths()) {
-                text_area.text = DragDrop::GetDroppedFilePaths()[0].path;
-                text_area.cursorPos = 0;
-                text_area.scrollY = 0.0;
-                text_area.textChanged = true;
+                set_path_textarea_text(text_area, DragDrop::GetDroppedFilePaths()[0].path);
                 file_dragged = true;
             }
             book_file = text_area.text.replaced(U"\r", U"").replaced(U"\n", U"").narrow();
@@ -514,29 +618,29 @@ public:
                 getData().fonts.font(language.get("book", "wrong_extension") + U" " + language.get("book", "legal_extension1")).draw(15, Arg::topCenter(X_CENTER, sy + 190), getData().colors.white);
             }
             back_button.draw();
-            if (back_button.clicked() || KeyEscape.pressed()) {
+            if (back_button.clicked() || gui_textarea_ime::escape_pressed_for_scene_change()) {
                 reset_book_additional_information();
                 getData().graph_resources.need_init = false;
                 changeScene(U"Main_scene", SCENE_FADE_TIME);
             }
             default_button.draw();
             if (default_button.clicked()) {
-                text_area.text = Unicode::Widen(getData().directories.document_dir + "book" + BOOK_EXTENSION);
-                text_area.cursorPos = text_area.text.size();
-                text_area.scrollY = 0.0;
-                text_area.rebuildGlyphs();
+                set_path_textarea_text(text_area, Unicode::Widen(getData().directories.document_dir + "book" + BOOK_EXTENSION));
             }
             go_button.draw();
-            if (formatted_book && (go_button.clicked() || return_pressed || file_dragged)) {
-                //getData().book_information.changed = true;
-                getData().settings.book_file = book_file;
-                std::cerr << "book reference changed to " << book_file << std::endl;
-                delete_book_future = std::async(std::launch::async, delete_book);
-                book_deleting = true;
+            if (save_failed) {
+                getData().fonts.font(language.get("settings", "profile", "save_failed")).draw(15, Arg::topCenter(X_CENTER, sy + 220), getData().colors.white);
             }
-        } else if (book_deleting || book_importing) {
+            if (formatted_book && (go_button.clicked() || return_pressed || file_dragged)) {
+                start_reference_change();
+            }
+        } else if (book_saving || book_deleting || book_importing) {
             getData().fonts.font(language.get("book", "loading")).draw(25, Arg::topCenter(X_CENTER, sy), getData().colors.white);
-            if (book_deleting) {
+            if (book_saving) {
+                if (save_book_future.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+                    finish_book_save();
+                }
+            } else if (book_deleting) {
                 if (delete_book_future.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
                     delete_book_future.get();
                     book_deleting = false;
@@ -556,7 +660,7 @@ public:
             if (failed) {
                 getData().fonts.font(language.get("book", "import_failed")).draw(25, Arg::topCenter(X_CENTER, sy), getData().colors.white);
                 single_back_button.draw();
-                if (single_back_button.clicked() || KeyEscape.pressed()) {
+                if (single_back_button.clicked() || gui_textarea_ime::escape_pressed_for_scene_change()) {
                     reset_book_additional_information();
                     getData().graph_resources.need_init = false;
                     changeScene(U"Main_scene", SCENE_FADE_TIME);
@@ -579,6 +683,7 @@ public:
 
 
 class Enhance_book : public App::Scene {
+    template<class> friend class operation_check::Observed_scene;
 private:
     Button start_button;
     Button stop_button;
@@ -596,6 +701,7 @@ private:
 
 public:
     Enhance_book(const InitData& init) : IScene{ init } {
+        set_scene_ime_enabled(false);
         start_button.init(BUTTON2_VERTICAL_SX, BUTTON2_VERTICAL_2_SY - 65, BUTTON2_VERTICAL_WIDTH, BUTTON2_VERTICAL_HEIGHT, BUTTON2_VERTICAL_RADIUS, language.get("book", "start"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
         stop_button.init(BUTTON2_VERTICAL_SX, BUTTON2_VERTICAL_2_SY, BUTTON2_VERTICAL_WIDTH, BUTTON2_VERTICAL_HEIGHT, BUTTON2_VERTICAL_RADIUS, language.get("book", "stop_learn"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
         back_button.init(BUTTON2_VERTICAL_SX, BUTTON2_VERTICAL_2_SY, BUTTON2_VERTICAL_WIDTH, BUTTON2_VERTICAL_HEIGHT, BUTTON2_VERTICAL_RADIUS, language.get("common", "back"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
@@ -691,7 +797,7 @@ public:
                 book_learn_future = std::async(std::launch::async, book_deviate, root_board, getData().menu_elements.level, depth, error_per_move, error_sum, error_leaf, BOOK_DEVIATE_MAX_N_LOOPS_INF, &history_elem.board, &history_elem.player, getData().settings.book_file, getData().settings.book_file + ".bak", &book_learning);
             }
             back_button.draw();
-            if (back_button.clicked() || KeyEscape.pressed()) {
+            if (back_button.clicked() || gui_textarea_ime::escape_pressed_for_scene_change()) {
                 getData().graph_resources.need_init = false;
                 changeScene(U"Main_scene", SCENE_FADE_TIME);
             }
@@ -759,6 +865,7 @@ private:
 
 public:
     Deviate_book_transcript(const InitData& init) : IScene{ init } {
+        set_scene_ime_enabled(true);
         single_back_button.init(BACK_BUTTON_SX, BACK_BUTTON_SY, BACK_BUTTON_WIDTH, BACK_BUTTON_HEIGHT, BACK_BUTTON_RADIUS, language.get("common", "back"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
         back_button.init(BUTTON3_1_SX, BUTTON3_SY, BUTTON3_WIDTH, BUTTON3_HEIGHT, BUTTON3_RADIUS, language.get("common", "back"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
         start_button.init(BUTTON3_2_SX, BUTTON3_SY, BUTTON3_WIDTH, BUTTON3_HEIGHT, BUTTON3_RADIUS, language.get("book", "start"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
@@ -837,7 +944,7 @@ public:
                 getData().fonts.font(Unicode::Widen(preview)).draw(15, X_CENTER - 350, sy, getData().colors.white);
             } else {
                 text_area.active = true;
-                SimpleGUI::TextArea(text_area, Vec2{X_CENTER - 350, sy}, SizeF{700, 270}, TEXTBOX_MAX_CHARS);
+                text_area_with_ime_candidate_window(text_area, Vec2{X_CENTER - 350, sy}, SizeF{700, 270}, TEXTBOX_MAX_CHARS);
                 raw_transcripts = text_area.text.narrow();
             }
             n_loops_bar.draw();
@@ -860,7 +967,7 @@ public:
             back_button.draw();
             start_button.draw();
             start_with_max_n_loops_button.draw();
-            if (back_button.clicked() || KeyEscape.pressed()) {
+            if (back_button.clicked() || gui_textarea_ime::escape_pressed_for_scene_change()) {
                 changeScene(U"Main_scene", SCENE_FADE_TIME);
             }
             if ((start_button.clicked() || start_with_max_n_loops_button.clicked()) && raw_transcripts.size() && !n_loops_bar.is_changeable()) {
@@ -1077,6 +1184,7 @@ private:
 
 
 class Store_book : public App::Scene {
+    template<class> friend class operation_check::Observed_scene;
 private:
     Button start_button;
     Button stop_button;
@@ -1092,6 +1200,7 @@ private:
 
 public:
     Store_book(const InitData& init) : IScene{ init } {
+        set_scene_ime_enabled(false);
         start_button.init(BUTTON2_VERTICAL_SX, BUTTON2_VERTICAL_2_SY - 65, BUTTON2_VERTICAL_WIDTH, BUTTON2_VERTICAL_HEIGHT, BUTTON2_VERTICAL_RADIUS, language.get("book", "start"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
         stop_button.init(BUTTON2_VERTICAL_SX, BUTTON2_VERTICAL_2_SY, BUTTON2_VERTICAL_WIDTH, BUTTON2_VERTICAL_HEIGHT, BUTTON2_VERTICAL_RADIUS, language.get("book", "stop_learn"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
         back_button.init(BUTTON2_VERTICAL_SX, BUTTON2_VERTICAL_2_SY, BUTTON2_VERTICAL_WIDTH, BUTTON2_VERTICAL_HEIGHT, BUTTON2_VERTICAL_RADIUS, language.get("common", "back"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
@@ -1136,7 +1245,7 @@ public:
                 book_learn_future = std::async(std::launch::async, book_store, tasks, getData().menu_elements.level, depth, &history_elem.board, &history_elem.player, getData().settings.book_file, getData().settings.book_file + ".bak", &book_learning);
             }
             back_button.draw();
-            if (back_button.clicked() || KeyEscape.pressed()) {
+            if (back_button.clicked() || gui_textarea_ime::escape_pressed_for_scene_change()) {
                 getData().graph_resources.need_init = false;
                 changeScene(U"Main_scene", SCENE_FADE_TIME);
             }
@@ -1170,6 +1279,7 @@ public:
 
 
 class Fix_book : public App::Scene {
+    template<class> friend class operation_check::Observed_scene;
 private:
     Button start_button;
     Button back_button;
@@ -1181,6 +1291,7 @@ private:
 
 public:
     Fix_book(const InitData& init) : IScene{ init } {
+        set_scene_ime_enabled(false);
         start_button.init(BACK_BUTTON_SX, BUTTON2_VERTICAL_1_SY, BUTTON2_VERTICAL_WIDTH, BUTTON2_VERTICAL_HEIGHT, BUTTON2_VERTICAL_RADIUS, language.get("book", "start"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
         back_button.init(BACK_BUTTON_SX, BUTTON2_VERTICAL_2_SY, BUTTON2_VERTICAL_WIDTH, BUTTON2_VERTICAL_HEIGHT, BUTTON2_VERTICAL_RADIUS, language.get("common", "back"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
         stop_button.init(BACK_BUTTON_SX, BACK_BUTTON_SY, BACK_BUTTON_WIDTH, BACK_BUTTON_HEIGHT, BACK_BUTTON_RADIUS, language.get("book", "force_stop"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
@@ -1202,7 +1313,7 @@ public:
                 task_future = std::async(std::launch::async, book_fix, &stop);
             }
             back_button.draw();
-            if (back_button.clicked() || KeyEscape.pressed()) {
+            if (back_button.clicked() || gui_textarea_ime::escape_pressed_for_scene_change()) {
                 getData().graph_resources.need_init = false;
                 changeScene(U"Main_scene", SCENE_FADE_TIME);
             }
@@ -1232,7 +1343,72 @@ public:
 
 
 
+class Fix_book_edax : public App::Scene {
+    template<class> friend class operation_check::Observed_scene;
+private:
+    Button start_button;
+    Button back_button;
+    Button stop_button;
+    bool before_start;
+    bool done;
+    bool stop;
+    std::future<void> task_future;
+
+public:
+    Fix_book_edax(const InitData& init) : IScene{ init } {
+        set_scene_ime_enabled(false);
+        start_button.init(BACK_BUTTON_SX, BUTTON2_VERTICAL_1_SY, BUTTON2_VERTICAL_WIDTH, BUTTON2_VERTICAL_HEIGHT, BUTTON2_VERTICAL_RADIUS, language.get("book", "start"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
+        back_button.init(BACK_BUTTON_SX, BUTTON2_VERTICAL_2_SY, BUTTON2_VERTICAL_WIDTH, BUTTON2_VERTICAL_HEIGHT, BUTTON2_VERTICAL_RADIUS, language.get("common", "back"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
+        stop_button.init(BACK_BUTTON_SX, BACK_BUTTON_SY, BACK_BUTTON_WIDTH, BACK_BUTTON_HEIGHT, BACK_BUTTON_RADIUS, language.get("book", "force_stop"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
+        before_start = true;
+        done = false;
+        stop = false;
+    }
+
+    void update() override {
+        if ((before_start || done) && (System::GetUserActions() & UserAction::CloseButtonClicked)) {
+            changeScene(U"Close", SCENE_FADE_TIME);
+        }
+        Scene::SetBackground(getData().colors.green);
+        getData().fonts.font(language.get("book", "book_fix_edax")).draw(25, 50, 50, getData().colors.white);
+        if (before_start) {
+            start_button.draw();
+            if (start_button.clicked()) {
+                before_start = false;
+                task_future = std::async(std::launch::async, book_fix_edax, &stop);
+            }
+            back_button.draw();
+            if (back_button.clicked() || gui_textarea_ime::escape_pressed_for_scene_change()) {
+                getData().graph_resources.need_init = false;
+                changeScene(U"Main_scene", SCENE_FADE_TIME);
+            }
+        } else if (!done) {
+            stop_button.draw();
+            if (stop_button.clicked()) {
+                stop = true;
+            }
+            if (task_future.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+                task_future.get();
+                done = true;
+                global_searching = true;
+            }
+        } else {
+            reset_book_additional_information();
+            getData().book_information.changed = true;
+            getData().graph_resources.need_init = false;
+            changeScene(U"Main_scene", SCENE_FADE_TIME);
+        }
+    }
+
+    void draw() const override {
+
+    }
+};
+
+
+
 class Reduce_book : public App::Scene {
+    template<class> friend class operation_check::Observed_scene;
 private:
     Button start_button;
     Button stop_button;
@@ -1249,6 +1425,7 @@ private:
 
 public:
     Reduce_book(const InitData& init) : IScene{ init } {
+        set_scene_ime_enabled(false);
         start_button.init(BUTTON2_VERTICAL_SX, BUTTON2_VERTICAL_2_SY - 65, BUTTON2_VERTICAL_WIDTH, BUTTON2_VERTICAL_HEIGHT, BUTTON2_VERTICAL_RADIUS, language.get("book", "start"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
         stop_button.init(BUTTON2_VERTICAL_SX, BUTTON2_VERTICAL_2_SY, BUTTON2_VERTICAL_WIDTH, BUTTON2_VERTICAL_HEIGHT, BUTTON2_VERTICAL_RADIUS, language.get("book", "force_stop"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
         back_button.init(BUTTON2_VERTICAL_SX, BUTTON2_VERTICAL_2_SY, BUTTON2_VERTICAL_WIDTH, BUTTON2_VERTICAL_HEIGHT, BUTTON2_VERTICAL_RADIUS, language.get("common", "back"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
@@ -1296,7 +1473,7 @@ public:
                 book_learn_future = std::async(std::launch::async, book_reduce, root_board, depth, error_per_move, error_sum, &book_learning);
             }
             back_button.draw();
-            if (back_button.clicked() || KeyEscape.pressed()) {
+            if (back_button.clicked() || gui_textarea_ime::escape_pressed_for_scene_change()) {
                 getData().graph_resources.need_init = false;
                 changeScene(U"Main_scene", SCENE_FADE_TIME);
             }
@@ -1326,6 +1503,7 @@ public:
 };
 
 class Leaf_recalculate_book : public App::Scene {
+    template<class> friend class operation_check::Observed_scene;
 private:
     Button start_button;
     Button stop_button;
@@ -1342,6 +1520,7 @@ private:
 
 public:
     Leaf_recalculate_book(const InitData& init) : IScene{ init } {
+        set_scene_ime_enabled(false);
         start_button.init(BUTTON2_VERTICAL_SX, BUTTON2_VERTICAL_2_SY - 65, BUTTON2_VERTICAL_WIDTH, BUTTON2_VERTICAL_HEIGHT, BUTTON2_VERTICAL_RADIUS, language.get("book", "start"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
         stop_button.init(BUTTON2_VERTICAL_SX, BUTTON2_VERTICAL_2_SY, BUTTON2_VERTICAL_WIDTH, BUTTON2_VERTICAL_HEIGHT, BUTTON2_VERTICAL_RADIUS, language.get("book", "stop_learn"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
         back_button.init(BUTTON2_VERTICAL_SX, BUTTON2_VERTICAL_2_SY, BUTTON2_VERTICAL_WIDTH, BUTTON2_VERTICAL_HEIGHT, BUTTON2_VERTICAL_RADIUS, language.get("common", "back"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
@@ -1389,7 +1568,7 @@ public:
                 book_learn_future = std::async(std::launch::async, book_recalculate_leaf, root_board, getData().menu_elements.level, depth, error_per_move, error_sum, &history_elem.board, &history_elem.player, &book_learning, false, tim());
             }
             back_button.draw();
-            if (back_button.clicked() || KeyEscape.pressed()) {
+            if (back_button.clicked() || gui_textarea_ime::escape_pressed_for_scene_change()) {
                 getData().graph_resources.need_init = false;
                 changeScene(U"Main_scene", SCENE_FADE_TIME);
             }
@@ -1423,6 +1602,7 @@ public:
 
 
 class N_lines_recalculate_book : public App::Scene {
+    template<class> friend class operation_check::Observed_scene;
 private:
     Button start_button;
     Button back_button;
@@ -1434,6 +1614,7 @@ private:
 
 public:
     N_lines_recalculate_book(const InitData& init) : IScene{ init } {
+        set_scene_ime_enabled(false);
         start_button.init(BACK_BUTTON_SX, BUTTON2_VERTICAL_1_SY, BUTTON2_VERTICAL_WIDTH, BUTTON2_VERTICAL_HEIGHT, BUTTON2_VERTICAL_RADIUS, language.get("book", "start"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
         back_button.init(BACK_BUTTON_SX, BUTTON2_VERTICAL_2_SY, BUTTON2_VERTICAL_WIDTH, BUTTON2_VERTICAL_HEIGHT, BUTTON2_VERTICAL_RADIUS, language.get("common", "back"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
         stop_button.init(BACK_BUTTON_SX, BACK_BUTTON_SY, BACK_BUTTON_WIDTH, BACK_BUTTON_HEIGHT, BACK_BUTTON_RADIUS, language.get("book", "force_stop"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
@@ -1455,7 +1636,7 @@ public:
                 task_future = std::async(std::launch::async, book_recalculate_n_lines_all, &stop);
             }
             back_button.draw();
-            if (back_button.clicked() || KeyEscape.pressed()) {
+            if (back_button.clicked() || gui_textarea_ime::escape_pressed_for_scene_change()) {
                 getData().graph_resources.need_init = false;
                 changeScene(U"Main_scene", SCENE_FADE_TIME);
             }
@@ -1497,6 +1678,7 @@ private:
 
 public:
     Upgrade_better_leaves_book(const InitData& init) : IScene{ init } {
+        set_scene_ime_enabled(false);
         start_button.init(BACK_BUTTON_SX, BUTTON2_VERTICAL_1_SY, BUTTON2_VERTICAL_WIDTH, BUTTON2_VERTICAL_HEIGHT, BUTTON2_VERTICAL_RADIUS, language.get("book", "start"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
         back_button.init(BACK_BUTTON_SX, BUTTON2_VERTICAL_2_SY, BUTTON2_VERTICAL_WIDTH, BUTTON2_VERTICAL_HEIGHT, BUTTON2_VERTICAL_RADIUS, language.get("common", "back"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
         stop_button.init(BACK_BUTTON_SX, BACK_BUTTON_SY, BACK_BUTTON_WIDTH, BACK_BUTTON_HEIGHT, BACK_BUTTON_RADIUS, language.get("book", "force_stop"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
@@ -1518,7 +1700,7 @@ public:
                 task_future = std::async(std::launch::async, book_upgrade_better_leaves_all, &stop);
             }
             back_button.draw();
-            if (back_button.clicked() || KeyEscape.pressed()) {
+            if (back_button.clicked() || gui_textarea_ime::escape_pressed_for_scene_change()) {
                 getData().graph_resources.need_init = false;
                 changeScene(U"Main_scene", SCENE_FADE_TIME);
             }
@@ -1556,6 +1738,7 @@ private:
 
 public:
     Show_book_info(const InitData& init) : IScene{ init } {
+        set_scene_ime_enabled(false);
         back_button.init(BACK_BUTTON_SX, BACK_BUTTON_SY, BACK_BUTTON_WIDTH, BACK_BUTTON_HEIGHT, BACK_BUTTON_RADIUS, language.get("common", "back"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
         book_info_calculating = true;
         book_info_future = std::async(std::launch::async, calculate_book_info, &book_info_calculating);
@@ -1609,7 +1792,7 @@ public:
             }
         }
         back_button.draw();
-        if (back_button.clicked() || KeyEscape.pressed()) {
+        if (back_button.clicked() || gui_textarea_ime::escape_pressed_for_scene_change()) {
             if (book_info_calculating) {
                 book_info_calculating = false;
                 book_info_future.get();

@@ -11,6 +11,7 @@
 
 #pragma once
 #include <iostream>
+#include <vector>
 #include "setting.hpp"
 #include "common.hpp"
 #include "board.hpp"
@@ -63,20 +64,31 @@ inline void probably_move_line(int p, int o, int place, int *np, int *no) {
     @param b                    player 1/2
     @param w                    player 2/2
 */
-int calc_stability_line(int b, int w) {
+int calc_stability_line(int b, int w, std::vector<int16_t> &memo) {
+    // the same lines appear many times in the recursion: calculate each line only once
+    int16_t &memo_elem = memo[b * N_8BIT + w];
+    if (memo_elem >= 0) {
+        return memo_elem;
+    }
     int i, nb, nw, res = b | w;
     int empties = ~(b | w);
     for (i = 0; i < HW; ++i) {
         if (1 & (empties >> i)) {
             probably_move_line(b, w, i, &nb, &nw);
             res &= b | nw;
-            res &= calc_stability_line(nb, nw);
+            res &= calc_stability_line(nb, nw, memo);
             probably_move_line(w, b, i, &nw, &nb);
             res &= w | nb;
-            res &= calc_stability_line(nb, nw);
+            res &= calc_stability_line(nb, nw, memo);
         }
     }
+    memo_elem = res;
     return res;
+}
+
+int calc_stability_line(int b, int w) {
+    std::vector<int16_t> memo(N_8BIT * N_8BIT, -1);
+    return calc_stability_line(b, w, memo);
 }
 
 /*
@@ -84,6 +96,7 @@ int calc_stability_line(int b, int w) {
 */
 inline void stability_init() {
     int place, b, w, stab;
+    std::vector<int16_t> memo(N_8BIT * N_8BIT, -1);
     for (b = 0; b < N_8BIT; ++b) {
         for (w = b; w < N_8BIT; ++w) {
             if (b & w) {
@@ -92,7 +105,7 @@ inline void stability_init() {
                 stability_edge_arr[w][b][0] = 0;
                 stability_edge_arr[w][b][1] = 0;
             } else{
-                stab = calc_stability_line(b, w);
+                stab = calc_stability_line(b, w, memo);
                 stability_edge_arr[b][w][0] = 0;
                 stability_edge_arr[b][w][1] = 0;
                 for (place = 0; place < HW; ++place) {
@@ -225,7 +238,14 @@ inline void full_stability(uint64_t discs, uint64_t *h, uint64_t *v, uint64_t *d
     @param opponent             bitboard representing opponent
     @return found player's stable discs as a bitboard
 */
+#if EGAROUCID_END_ESC
+struct alignas(32) Esc_lines {
+    uint64_t h, v, d7, d9;
+};
+inline uint64_t calc_stability(uint64_t player, uint64_t opponent, const Esc_lines *lines = nullptr) {
+#else
 inline uint64_t calc_stability(uint64_t player, uint64_t opponent) {
+#endif
     uint64_t player_stability = 0, n_stability;
     const uint64_t player_mask = player & 0x007E7E7E7E7E7E00ULL;
     n_stability = stability_edge_arr[player & 0xFFU][opponent & 0xFFU][0];
@@ -233,7 +253,17 @@ inline uint64_t calc_stability(uint64_t player, uint64_t opponent) {
     n_stability |= stability_edge_arr[join_v_line(player, 0)][join_v_line(opponent, 0)][1];
     n_stability |= stability_edge_arr[join_v_line(player, 7)][join_v_line(opponent, 7)][1] << 7;
     uint64_t full_h, full_v, full_d7, full_d9;
-    full_stability(player | opponent, &full_h, &full_v, &full_d7, &full_d9);
+#if EGAROUCID_END_ESC
+    if (lines) {
+        full_h = lines->h;
+        full_v = lines->v;
+        full_d7 = lines->d7;
+        full_d9 = lines->d9;
+    } else
+#endif
+    {
+        full_stability(player | opponent, &full_h, &full_v, &full_d7, &full_d9);
+    }
     n_stability |= full_h & full_v & full_d7 & full_d9;
     n_stability &= player;
 #if USE_SIMD

@@ -10,8 +10,10 @@
 
 #pragma once
 #include "ai.hpp"
+#ifndef NO_BOOK
 #include "book_accuracy.hpp"
 #include "book_enlarge.hpp"
+#endif
 #include "human_like_ai.hpp"
 #include "local_strategy.hpp"
 #include "minimax.hpp"
@@ -19,8 +21,11 @@
 #include "principal_variation.hpp"
 #include "problem_generator.hpp"
 #include "random_board_generator.hpp"
+#ifndef NO_BOOK
 #include "umigame.hpp"
+#endif
 #include "version.hpp"
+#include "xot.hpp"
 #if TEST_ENDGAME_ACCURACY
 #include "test.hpp"
 #endif

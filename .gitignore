@@ -5,6 +5,7 @@
 **/*.ilk
 **/*.exp
 **/*.lib
+**/*.profraw
 **/__pycache__
 **/legacy
 **/data
@@ -19,10 +20,14 @@ model
 release
 train_data
 ignored
+reports
+.agents
 
 # build, VS Project
 build
+build_fm_check/
 build_Egaroucid_for_Console
+build_lib
 Intermediate
 .vs
 *.vcxproj.user
@@ -32,7 +37,11 @@ src/tools/evaluation/eval_optimizer_cuda_build
 # Egaroucid user resources
 bin/appdata/forced_openings.txt
 bin/appdata/setting.json
+bin/appdata/ai_settings/*.json
+bin/appdata/display_settings/*.json
 bin/appdata/shortcut_key.json
+bin/appdata/shortcut_button.json
+bin/appdata/mouse_additional_button.json
 bin/appdata/version.txt
 bin/document/forced_openings/**/folder_state.json
 bin/document/forced_openings/**/summary.csv
@@ -40,11 +49,15 @@ bin/document/games/*.json
 bin/document/games/summary.csv
 bin/document/games/*/*
 bin/document/screenshots/*.png
+bin/document/screenshots/*.svg
+bin/document/screenshots/*.eps
+bin/document/screenshots/*.pdf
 bin/document/*.egbk3
 bin/document/*.egbk3.bak
 bin/data_44
 bin/data_46
 bin/tools/data
+bin/tmp
 
 # Egaroucid duplicated resources
 bin/LICENSE
@@ -53,16 +66,42 @@ bin/document/book.egbk3
 # bin directory
 bin/data
 bin/problem
+!bin/problem/
+bin/problem/*
+!bin/problem/eval_stick/
+bin/problem/eval_stick/*
+!bin/problem/eval_stick/eval_stick.jsonl
+!bin/problem/eval_stick/README.md
+!bin/problem/ggs_mpc_endgame_38_42_20260823.txt
+!bin/problem/ggs_mpc_endgame_38_42_20260823.jsonl
+!bin/problem/ggs_mpc_endgame_40_20260823.txt
+!bin/problem/ggs_mpc_endgame_40_20260823.jsonl
+!bin/problem/ggs_mpc_endgame_39_20260823.txt
+!bin/problem/ggs_mpc_endgame_39_20260823.jsonl
 bin/versions
 bin/transcript
 bin/ffotest_result
 bin/ggs/id
 bin/ggs/log
+bin/ggs/analyze
 bin/ggs/etc
+bin/flipsight/log/
 bin/egaroucid_vs_edax_time_log
+bin/tuning_logs
+
+# measurement launchers and their build byproducts
+bin/run_*.bat
+bin/resume_*.bat
+bin/*.s
 
 # bin directory (for Linux)
 bin/resources/engine
+
+# resource files not used by the current builds (experiments, old weights)
+bin/resources/unused/
+
+# Keep the large NNUE weights local.
+bin/resources/nnue_large.egnn
 
 # img
 img/demo
@@ -89,6 +128,7 @@ enc_temp_folder
 
 # test
 src/tools/evaluation/dl_test
+src/tools/evaluation/report/
 
 # policy network human-like AI research local artifacts
 !src/tools/policy_network_human_like_ai/10_train_policy_network/trained/
@@ -104,3 +144,8 @@ src/tools/policy_network_human_like_ai/10_train_policy_network/train_log
 # workspace
 # *.code-workspace
 # .vscode
+
+ignored
+**/ignored
+
+**/report

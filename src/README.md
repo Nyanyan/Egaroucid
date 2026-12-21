@@ -73,6 +73,31 @@ cmakeコマンドで、```-DBUILD_GUI=ON```オプションをつけてビルド�
     * ```engine```
     * ```console```
 
+#### NNUE のビルド設定
+
+x86-64 の AVX2 または AVX-512 版で `-DEGAROUCID_NNUE` を指定すると、既定の16パターン構成では最大幅が512になります。
+主変化探索（PV）の葉では、パターン評価値と探索窓の下限 `alpha` の差が1石以内のときに幅512・隠れ層の幅32の評価ファイル `nnue_large.egnn` を使います。
+差が1石より大きいPVの葉では共有のNNUEを使います。ヌルウィンドウ探索（NWS）では従来どおりの評価を使います。
+
+`nnue_large.egnn` はパターン評価ファイルと同じフォルダ（既定では実行ファイルの隣の `resources/`）に置きます。
+環境変数 `EGAROUCID_NNUE_LARGE_FILE` で別のファイルを指定できます。
+大型評価ファイルを使わない場合は `-DEGAROUCID_NNUE_NO_LARGE` を指定してビルドします。この場合、最大幅の既定値は256です。
+
+次のフラグを一つでも指定すると、PVの1石以内という既定の条件は追加されません。
+
+| フラグ | 大型評価ファイルを使う葉 |
+| --- | --- |
+| `EGAROUCID_NNUE_LEAF_LARGE=N` | PVとNWSの両方で、パターン評価値と `alpha` の差がN石以内 |
+| `EGAROUCID_NNUE_LARGE_PV` | 対象となるPVの葉すべて |
+| `EGAROUCID_NNUE_LARGE_PV_NEAR=N` | PVで、パターン評価値と `alpha` の差がN石以内 |
+| `EGAROUCID_NNUE_LARGE_NWS=N` | NWSで、パターン評価値と `alpha` の差がN石以内 |
+
+`EGAROUCID_NNUE_LARGE_PV` と `EGAROUCID_NNUE_LARGE_PV_NEAR` の一方を選び、`EGAROUCID_NNUE_LARGE_NWS` と組み合わせられます。`EGAROUCID_NNUE_LEAF_LARGE` と `EGAROUCID_NNUE_NO_LARGE` は、いずれも他の大型評価フラグと併用できません。
+`EGAROUCID_NNUE_MAX_WIDTH` を指定した場合は、その幅が優先されます。最大幅を明示的に256にし、大型評価のフラグを省略すると、共有のNNUEを使います。
+12パターン構成の `EGAROUCID_NNUE_PATTERNS12` では、共有の評価行を使う16パターン構成向けの既定値は適用されません。
+`HAS_NO_AVX2`、ARM、32ビットx86の構成は、このNNUE評価に対応していません。
+MSVC の `cl.exe` では、このNNUE実装が使う `__builtin_bswap64` などの組み込み関数を解決できません。
+
 ### Egaroucid for Web
 
 Wasmとして使います。
@@ -82,18 +107,22 @@ Wasmとして使います。
   * ```em++```
     * バージョン3.1.20で動作確認済み
 
-* ```Egaroucid_web.cpp```をビルドする
+* ```Egaroucid_for_Web.cpp```をビルドする
 
   * コマンドは以下
 
   * ```
-    em++ Egaroucid_web.cpp -s WASM=1 -o ai.js -s "EXPORTED_FUNCTIONS=['_init_ai', '_ai_js', '_calc_value', '_stop', '_resume', '_malloc', '_free']" -O3 -s TOTAL_MEMORY=629145600 -s ALLOW_MEMORY_GROWTH=1
+    em++ Egaroucid_for_Web.cpp -s WASM=1 -o ai.js -s "EXPORTED_FUNCTIONS=['_init_ai', '_ai_js', '_calc_value', '_stop', '_resume', '_malloc', '_free']" -O3 -s TOTAL_MEMORY=67108864 -s ALLOW_MEMORY_GROWTH=1
     ```
+
+  * 初期メモリは64MiBで、不足した場合は自動的に拡張する
 
   * 以下のフォルダ内のコードをインクルードしている
     * ```web```
   
   * ```ai.js```と```ai.wasm```をJavaScriptなどから呼び出して使う
+  * Webページでは`engine.js`が`worker.js`を起動し、AIの初期化・着手・ヒント計算を画面とは別のスレッドで実行する
+  * Workerの回帰テストはリポジトリ直下で`node --test web_resources/test_web_worker.cjs`を実行する
 
 ### Egaroucid Light
 
@@ -182,4 +211,97 @@ $ Egaroucid_for_console.exe -help
   * stop all calculation
 * ```void _resume()```
   * restart all calculation
+
+
+
+## Egaroucid Engine Library (Experimental)
+
+### Build (CMake)
+
+```bash
+cmake -S . -B build_lib -DBUILD_ENGINE_LIB=ON -DBUILD_CONSOLE=OFF -DBUILD_GUI=OFF
+cmake --build build_lib --config Release
+```
+
+Add `-DNO_BOOK=ON` to the CMake configuration command to exclude opening book
+support from the library, console and GUI. This skips loading `book.egbk3`
+during initialization. The C API keeps the same layout and ignores `use_book`
+and `book_accuracy_level`. Book support is enabled by default.
+
+For direct compiler builds, define `NO_BOOK`. For the supplied Visual Studio
+projects, use `/p:NoBook=true` with MSBuild to also skip the GUI's post-build
+book copy.
+
+### Public Header
+
+```c
+#include <egaroucid/egaroucid.h>
+```
+
+### Board Convention
+
+- `board[64]`: `0=a1`, `1=b1`, ..., `63=h8`
+- cell value: `-1` empty, `0` black, `1` white
+- player: `0` black to move, `1` white to move
+
+### Minimal Usage (C)
+
+```c
+#include <stdio.h>
+#include <string.h>
+#include <egaroucid/egaroucid.h>
+
+int main(void) {
+    if (egaroucid_global_init("bin/resources") != EGAROUCID_OK) {
+        return 1;
+    }
+
+    egaroucid_engine* engine = egaroucid_create();
+    if (!engine) {
+        return 1;
+    }
+
+    int board[64];
+    for (int i = 0; i < 64; ++i) {
+        board[i] = EGAROUCID_EMPTY;
+    }
+    board[27] = EGAROUCID_WHITE; /* d4 */
+    board[28] = EGAROUCID_BLACK; /* e4 */
+    board[35] = EGAROUCID_BLACK; /* d5 */
+    board[36] = EGAROUCID_WHITE; /* e5 */
+
+    egaroucid_search_options opt;
+    memset(&opt, 0, sizeof(opt));
+    opt.size = sizeof(opt);
+    opt.level = 21;
+    opt.use_book = 1;
+    opt.use_multi_thread = 1;
+    opt.time_limit_ms = -1; /* currently ignored */
+
+    egaroucid_search_result res;
+    memset(&res, 0, sizeof(res));
+    res.size = sizeof(res);
+
+    if (egaroucid_search_array(engine, board, EGAROUCID_BLACK, &opt, &res) == EGAROUCID_OK) {
+        printf("best move=%d value=%d\n", res.move, res.value);
+    }
+
+    int legal_moves[64];
+    int n_legal = 0;
+    if (egaroucid_get_legal_moves(board, EGAROUCID_BLACK, legal_moves, &n_legal, NULL) == EGAROUCID_OK) {
+        printf("n_legal=%d\n", n_legal);
+    }
+
+    if (res.move >= 0) {
+        int flipped[64];
+        int n_flipped = 0;
+        if (egaroucid_get_flipped_discs(board, EGAROUCID_BLACK, res.move, flipped, &n_flipped, NULL) == EGAROUCID_OK) {
+            printf("n_flipped=%d\n", n_flipped);
+        }
+    }
+
+    egaroucid_destroy(engine);
+    return 0;
+}
+```
 

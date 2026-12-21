@@ -13,13 +13,16 @@
 #include <iostream>
 #include <fstream>
 #include <algorithm>
+#include <cassert>
 #include "setting.hpp"
+#include "move_ordering_policy.hpp"
 #include "common.hpp"
 #include "board.hpp"
 #include "thread_pool.hpp"
 #include "evaluate_common.hpp"
 #include "evaluate.hpp"
 #include "flip.hpp"
+#include "ybwc_all_split_stats.hpp"
 
 /*
     @brief Search switch parameters
@@ -29,6 +32,25 @@ constexpr int END_SIMPLE_DEPTH = 10;
 constexpr int MID_TO_END_DEPTH = 13;
 constexpr int MID_TO_END_DEPTH_MPC = 9;
 constexpr int MID_SIMPLE_ORDERING_DEPTH = 4;
+
+// A root search copies this thread-local setting into Search.  Parallel child
+// searches then inherit it explicitly, because they may run on another worker.
+inline thread_local int ybwc_mid_split_task_limit = YBWC_MID_MAX_SPLIT_TASKS;
+
+class Scoped_ybwc_mid_split_task_limit {
+    private:
+        int previous_limit;
+
+    public:
+        explicit Scoped_ybwc_mid_split_task_limit(int task_limit)
+            : previous_limit(ybwc_mid_split_task_limit) {
+            ybwc_mid_split_task_limit = task_limit;
+        }
+
+        ~Scoped_ybwc_mid_split_task_limit() {
+            ybwc_mid_split_task_limit = previous_limit;
+        }
+};
 
 
 
@@ -47,10 +69,187 @@ constexpr int SEARCH_BOOK = -1;
 constexpr int MAX_N_BRANCHES = 35;
 
 /*
+    Per-node information carried by midgame null-window search.
+
+    The representation deliberately fits in the same four-byte argument slot
+    as the old `bool skipped` parameter.  Construction is restricted so that
+    a stale bool cannot silently become a cached static evaluation of 0.
+*/
+enum class Nws_expected_node : uint8_t { unknown, all, cut };
+
+inline constexpr Nws_expected_node nws_child_prediction(Nws_expected_node parent, bool first) {
+#if EGAROUCID_YBWC_PREDICT && EGAROUCID_YBWC_ALL_SPLIT_PARENT
+    if (parent == Nws_expected_node::all) return Nws_expected_node::cut;
+    if (parent == Nws_expected_node::cut && first) return Nws_expected_node::all;
+#endif
+    return Nws_expected_node::unknown;
+}
+
+class Nws_node_hint {
+    private:
+#if EGAROUCID_YBWC_PREDICT && EGAROUCID_YBWC_ALL_SPLIT_PARENT
+        // Scores and sentinels fit in 16 bits even at score scale 4.
+        int16_t value;
+        Nws_expected_node expected = Nws_expected_node::unknown;
+#else
+        int value;
+#endif
+
+        explicit constexpr Nws_node_hint(const int value_) : value(value_) {}
+
+    public:
+        static constexpr Nws_node_hint after_pass() {
+            return Nws_node_hint(SEARCH_SCORE_INF);
+        }
+
+        static constexpr Nws_node_hint no_static_eval() {
+            return Nws_node_hint(SEARCH_SCORE_UNDEFINED);
+        }
+
+        static Nws_node_hint from_optional_static_eval(const int static_eval) {
+            if (static_eval == SEARCH_SCORE_UNDEFINED) {
+                return no_static_eval();
+            }
+#if defined(EGAROUCID_VALIDATE_NWS_STATIC_EVAL_REUSE)
+            assert(-SEARCH_SCORE_MAX <= static_eval && static_eval <= SEARCH_SCORE_MAX);
+#endif
+            return Nws_node_hint(static_eval);
+        }
+
+        constexpr Nws_expected_node expected_node() const {
+#if EGAROUCID_YBWC_PREDICT && EGAROUCID_YBWC_ALL_SPLIT_PARENT
+            return expected;
+#else
+            return Nws_expected_node::unknown;
+#endif
+        }
+
+        constexpr Nws_node_hint with_expected(Nws_expected_node type) const {
+            Nws_node_hint result = *this;
+#if EGAROUCID_YBWC_PREDICT && EGAROUCID_YBWC_ALL_SPLIT_PARENT
+            result.expected = type;
+#endif
+            return result;
+        }
+
+#if EGAROUCID_ESC_SKIP
+        // Endgame moves never cache a static evaluation. This tag follows the
+        // move through sorting and split publication. It is NOT a pass.
+        static constexpr int sc_checked = -SEARCH_SCORE_INF;
+        static constexpr Nws_node_hint end_child(int tag) {
+            return tag == sc_checked ? Nws_node_hint(sc_checked) : no_static_eval();
+        }
+        constexpr bool esc_done() const { return value == sc_checked; }
+#endif
+
+        constexpr bool is_after_pass() const {
+            return value == SEARCH_SCORE_INF;
+        }
+
+        constexpr bool has_static_eval() const {
+            return -SEARCH_SCORE_MAX <= value && value <= SEARCH_SCORE_MAX;
+        }
+
+        int get_static_eval() const {
+#if defined(EGAROUCID_VALIDATE_NWS_STATIC_EVAL_REUSE)
+            assert(has_static_eval());
+#endif
+            return value;
+        }
+};
+
+static_assert(sizeof(Nws_node_hint) == sizeof(int));
+#if EGAROUCID_YBWC_PREDICT && EGAROUCID_YBWC_ALL_SPLIT_PARENT
+// Detached tasks must discard cached evaluations without discarding type.
+static_assert(Nws_node_hint::no_static_eval().with_expected(Nws_expected_node::cut).expected_node() == Nws_expected_node::cut);
+static_assert(!Nws_node_hint::no_static_eval().with_expected(Nws_expected_node::all).has_static_eval());
+#endif
+
+enum Search_node_type : uint_fast8_t {
+    SEARCH_NODE_PV,
+    SEARCH_NODE_NONPV
+};
+
+inline bool is_pv_node(const Search_node_type node_type) {
+    return node_type == SEARCH_NODE_PV;
+}
+
+constexpr int PV_EXTENSION_DISABLED = -1;
+
+/*
+    Return the number of empty squares at which an Edax-style PV search is
+    extended to the end of the game. Reaching the trigger with at least two
+    nominal plies left is checked at the node, matching Edax's effective
+    depth + 8/10/12/14 schedule.
+
+    Reference:
+    https://github.com/abulmo/edax-reversi/blob/713a434f13b3d15fb69c61b9ba3641aed82c496c/src/search.c
+*/
+constexpr int get_pv_extension_empties(const int depth, const int n_empties) {
+    if (depth >= n_empties || depth <= 9) {
+        return PV_EXTENSION_DISABLED;
+    }
+    if (depth <= 12) {
+        return 10;
+    }
+    if (depth <= 18) {
+        return 12;
+    }
+    if (depth <= 24) {
+        return 14;
+    }
+    return 16;
+}
+
+constexpr bool should_extend_pv_to_end(
+    const int depth,
+    const int n_empties,
+    const int pv_extension_empties,
+    const bool is_end_search,
+    const Search_node_type node_type
+) {
+    return USE_PV_EXTENSION &&
+        !is_end_search &&
+        is_pv_node(node_type) &&
+        depth >= 2 &&
+        depth < n_empties &&
+        pv_extension_empties != PV_EXTENSION_DISABLED &&
+        n_empties <= pv_extension_empties;
+}
+
+// PV extensions per thread_id. Lazy SMP workers, YBWC tasks and shared split
+// workers search on their own Search copies, whose n_pv_extensions never reach
+// the root search, but they all carry the root's thread_id.
+inline std::atomic<uint64_t> pv_extension_counts[THREAD_ID_SIZE];
+
+inline void count_pv_extension(const thread_id_t thread_id) {
+    if (0 <= thread_id && thread_id < THREAD_ID_SIZE) {
+        pv_extension_counts[thread_id].fetch_add(1, std::memory_order_relaxed);
+    }
+}
+
+inline uint64_t get_pv_extension_count(const thread_id_t thread_id) {
+    if (0 <= thread_id && thread_id < THREAD_ID_SIZE) {
+        return pv_extension_counts[thread_id].load(std::memory_order_relaxed);
+    }
+    return 0;
+}
+
+inline Search_node_type search_child_node_type(const Search_node_type parent_node_type) {
+    return is_pv_node(parent_node_type) ? SEARCH_NODE_PV : SEARCH_NODE_NONPV;
+}
+
+/*
     @brief Stability cutoff threshold
     from https://github.com/abulmo/edax-reversi/blob/1ae7c9fe5322ac01975f1b3196e788b0d25c1e10/src/search.c#L108 and modified
 */
-constexpr int stability_threshold_nws[HW2] = {
+// The tables are indexed with the number of discs (search->n_discs), which becomes 64 when the board is full:
+// nega_alpha_end_fast_nws() is also called for boards with 4 or less empty squares (from the null window search
+// of nega_scout() with 5 empty squares), and then it goes down to the full board with n_discs == 64.
+// With HW2 elements, element [64] was read out of the array, and the number of visited nodes depended on
+// the value which happened to be placed after the table (the search result was not affected).
+// The last element (99: no cutoff, same as 61-63 discs) is for the full board.
+constexpr int stability_threshold_nws[HW2 + 1] = {
     99, 99, 99, 99, 99, 99, 99, 99, 
     99, 99, 99, 99, 99, 99, 99, 99, 
     99, 64, 64, 64, 64, 64, 64, 64, 
@@ -58,10 +257,11 @@ constexpr int stability_threshold_nws[HW2] = {
     56, 54, 54, 52, 52, 50, 50, 48, 
     48, 46, 44, 42, 40, 38, 36, 34, 
     32, 30, 28, 26, 24, 22, 20, 16, 
-    14, 12, 10, 8, 6, 99, 99, 99
+    14, 12, 10, 8, 6, 99, 99, 99,
+    99
 };
 
-constexpr int stability_threshold[HW2] = {
+constexpr int stability_threshold[HW2 + 1] = {
     99, 99, 99, 99, 99, 99, 99, 99, 
     99, 99, 99, 99, 99, 99, 99, 99, 
     99, 62, 62, 60, 60, 58, 58, 56, 
@@ -69,7 +269,8 @@ constexpr int stability_threshold[HW2] = {
     48, 46, 46, 44, 44, 42, 42, 40, 
     40, 38, 36, 34, 32, 30, 28, 26, 
     24, 22, 20, 18, 16, 14, 12, 8, 
-    6, 4, 2, 0, -2, 99, 99, 99
+    6, 4, 2, 0, -2, 99, 99, 99,
+    99
 };
 
 /*
@@ -132,8 +333,26 @@ inline void eval_undo(Eval_search *eval);
 inline void eval_undo_endsearch(Eval_search *eval);
 #if USE_SIMD
 inline void eval_move(Eval_search *eval, const Flip *flip, const Board *board);
+inline void eval_move_from_sibling_base(
+    Eval_search *eval,
+    const Flip *flip,
+    const Eval_features *sibling_base
+);
 inline void eval_pass(Eval_search *eval, const Board *board);
+#ifdef EGAROUCID_NNUE_OWN_LANES
+inline void nnue_lanes_move(Eval_search *eval, const Flip *flip);
+#endif
 inline void eval_move_endsearch(Eval_search *eval, const Flip *flip, const Board *board);
+inline void eval_prepare_move_endsearch_sibling_base(
+    const Eval_search *eval,
+    const Board *board,
+    __m256i *sibling_base
+);
+inline void eval_move_endsearch_from_sibling_base(
+    Eval_search *eval,
+    const Flip *flip,
+    const __m256i *sibling_base
+);
 inline void eval_pass_endsearch(Eval_search *eval, const Board *board);
 #else
 inline void eval_move(Eval_search *eval, const Flip *flip);
@@ -158,7 +377,8 @@ inline void eval_pass_endsearch(Eval_search *eval);
     @param clog_nodes           number of nodes visited for clog search
     @param nps                  NPS (Nodes Per Second)
     @param is_end_search        search till the end?
-    @param probability          MPC (Multi-ProbCut) probability in integer [%]
+    @param probability          MPC (Multi-ProbCut) probability [%]
+    @param is_exact_lower_bound value is a 100% lower-bound proof, not an exact score
 */
 struct Search_result {
     int level;
@@ -171,10 +391,11 @@ struct Search_result {
     uint64_t clog_nodes;
     uint64_t nps;
     bool is_end_search;
-    int probability;
+    double probability;
+    bool is_exact_lower_bound;
 
     Search_result() 
-        : level(0), policy(MOVE_UNDEFINED), value(SCORE_UNDEFINED), depth(-1), time(0), nodes(0), clog_time(0), clog_nodes(0), nps(0), is_end_search(false), probability(0) {}
+        : level(0), policy(MOVE_UNDEFINED), value(SCORE_UNDEFINED), depth(-1), time(0), nodes(0), clog_time(0), clog_nodes(0), nps(0), is_end_search(false), probability(0), is_exact_lower_bound(false) {}
 
     bool operator<(const Search_result &another) const {
         if (depth == SEARCH_BOOK && another.depth != SEARCH_BOOK) {
@@ -213,11 +434,11 @@ struct Analyze_result {
     int played_move;
     int played_score;
     int played_depth;
-    int played_probability;
+    double played_probability;
     int alt_move;
     int alt_score;
     int alt_depth;
-    int alt_probability;
+    double alt_probability;
 };
 
 /*
@@ -230,10 +451,19 @@ struct Analyze_result {
     @param parity               parity of the board
     @param mpc_level            MPC (Multi-ProbCut) probability level
     @param n_nodes              number of visited nodes
+    @param pv_extension_empties empty-square trigger for PV extension
+    @param n_pv_extensions      number of PV-to-end transitions
     @param eval_features        features of pattern evaluation
     @param eval_feature_reversed    need to swap player in evaluation?
     @param use_multi_thread     use parallel search?
 */
+#if EGAROUCID_GGS3_SCREEN_NODE_BUDGET_ENABLED
+struct Search_node_budget_exhausted {};
+#define EGAROUCID_COUNT_SEARCH_NODE(search) (search)->count_screen_node()
+#else
+#define EGAROUCID_COUNT_SEARCH_NODE(search) ++search->n_nodes
+#endif
+
 class Search {
     public:
         Board board;
@@ -241,14 +471,70 @@ class Search {
         int_fast8_t n_discs;
         uint_fast8_t parity;
         uint_fast8_t mpc_level;
+        uint8_t mpc_probe_nesting = 0;
+        bool in_end_mpc_probe = false;  // inside an MPC probe started from an endgame node
         uint64_t n_nodes;
+#if EGAROUCID_GGS3_SCREEN_NODE_BUDGET_ENABLED
+        uint64_t screen_node_limit = UINT64_MAX;
+        bool screen_node_interrupted = false;
+
+        inline void count_screen_node() {
+            // The timed ladder installs limits only for single-thread searches.
+            if (n_nodes == screen_node_limit) throw Search_node_budget_exhausted{};
+            ++n_nodes;
+        }
+#endif
+#if EGAROUCID_YBWC_ALL_SPLIT_STATS
+        uint64_t n_ybwc_wasted = 0; // union of wasted subtrees, never nested double counts
+#endif
         Eval_search eval;
         bool use_multi_thread;
+#if EGAROUCID_PV_MO_ACC95
+        bool pv_acc95_probe_search = false;
+#endif
         thread_id_t thread_id;
 #if USE_SEARCH_STATISTICS
         uint64_t n_nodes_discs[HW2];
 #endif
         bool is_presearch;
+        bool use_dim0_mpc_eval = false;
+        Move_ordering_policy move_ordering_policy;
+#if USE_SEPARATE_MID_MOVE_ORDERING_EVALUATION
+        bool use_separate_shallow_evaluation = false;
+        bool share_separate_shallow_eval_tt = false;
+        Move_ordering_model separate_shallow_model = Move_ordering_model::ordinary;
+#endif
+        int lazy_smp_worker_idx = 0;
+        int mid_split_task_limit = ybwc_mid_split_task_limit;
+        int tt_nonexact_bound_min_ply = 0;
+        int_fast8_t pv_extension_empties = PV_EXTENSION_DISABLED;
+        uint64_t n_pv_extensions = 0;
+
+        inline bool can_use_tt_nonexact_bounds() const {
+            return n_discs - root_n_discs >= tt_nonexact_bound_min_ply;
+        }
+
+        inline bool can_use_tt_eval_bounds() const {
+#if USE_SEPARATE_MID_MOVE_ORDERING_EVALUATION
+            return !use_separate_shallow_evaluation || share_separate_shallow_eval_tt;
+#else
+            return true;
+#endif
+        }
+
+        inline void configure_move_ordering(const int depth, const bool is_end_search) {
+#if USE_SEPARATE_MID_MOVE_ORDERING_EVALUATION && !defined(USE_NNUE_EVALUATION)
+            move_ordering_policy = eval_move_ordering_auto_enabled
+                ? select_move_ordering_policy(depth, is_end_search, mpc_level)
+                : Move_ordering_policy{};
+#endif
+        }
+
+        inline void configure_pv_extension(const int depth, const bool is_end_search) {
+            pv_extension_empties = is_end_search
+                ? PV_EXTENSION_DISABLED
+                : get_pv_extension_empties(depth, HW2 - root_n_discs);
+        }
 
 #if USE_KILLER_MOVE_MO
         // Killer move support
@@ -266,17 +552,28 @@ class Search {
         int move_history[MAX_PLY];  // move_history[ply] = move_position
 #endif
 
+    private:
+        /*
+            @brief parity of the number of empty squares in each quadrant (bit 0-3, same order as cell_div4)
+
+            Used by the constructors (the same 5 lines were written in 3 of them).
+        */
+        inline uint_fast8_t calc_parity() const {
+            uint64_t empty = ~(board.player | board.opponent);
+            uint_fast8_t res = 1 & pop_count_ull(empty & 0x000000000F0F0F0FULL);
+            res |= (1 & pop_count_ull(empty & 0x00000000F0F0F0F0ULL)) << 1;
+            res |= (1 & pop_count_ull(empty & 0x0F0F0F0F00000000ULL)) << 2;
+            res |= (1 & pop_count_ull(empty & 0xF0F0F0F000000000ULL)) << 3;
+            return res;
+        }
+
     public:
 
         Search() {};
 
         Search(const Board *board_, uint_fast8_t mpc_level_, bool use_multi_thread_, bool is_presearch_)
             : board(board_->copy()), root_n_discs(board_->n_discs()), n_discs(board_->n_discs()), mpc_level(mpc_level_), use_multi_thread(use_multi_thread_), n_nodes(0), is_presearch(is_presearch_), thread_id(THREAD_ID_NONE) {
-            uint64_t empty = ~(board.player | board.opponent);
-            parity = 1 & pop_count_ull(empty & 0x000000000F0F0F0FULL);
-            parity |= (1 & pop_count_ull(empty & 0x00000000F0F0F0F0ULL)) << 1;
-            parity |= (1 & pop_count_ull(empty & 0x0F0F0F0F00000000ULL)) << 2;
-            parity |= (1 & pop_count_ull(empty & 0xF0F0F0F000000000ULL)) << 3;
+            parity = calc_parity();
             calc_eval_features(&board, &eval);
 #if USE_KILLER_MOVE_MO
             clear_killers();
@@ -288,11 +585,7 @@ class Search {
 
         Search(uint64_t board_player, uint64_t board_opponent, uint_fast8_t mpc_level_, bool use_multi_thread_, bool is_presearch_)
             : board(Board{board_player, board_opponent}), root_n_discs(pop_count_ull(board_player | board_opponent)), n_discs(pop_count_ull(board_player | board_opponent)), mpc_level(mpc_level_), use_multi_thread(use_multi_thread_), n_nodes(0), is_presearch(is_presearch_), thread_id(THREAD_ID_NONE) {
-            uint64_t empty = ~(board.player | board.opponent);
-            parity = 1 & pop_count_ull(empty & 0x000000000F0F0F0FULL);
-            parity |= (1 & pop_count_ull(empty & 0x00000000F0F0F0F0ULL)) << 1;
-            parity |= (1 & pop_count_ull(empty & 0x0F0F0F0F00000000ULL)) << 2;
-            parity |= (1 & pop_count_ull(empty & 0xF0F0F0F000000000ULL)) << 3;
+            parity = calc_parity();
             calc_eval_features(&board, &eval);
 #if USE_KILLER_MOVE_MO
             clear_killers();
@@ -320,11 +613,7 @@ class Search {
         */
         Search(const Board *board_)
             : board(board_->copy()), root_n_discs(board_->n_discs()), n_discs(board_->n_discs()), thread_id(THREAD_ID_NONE) {
-            uint64_t empty = ~(board.player | board.opponent);
-            parity = 1 & pop_count_ull(empty & 0x000000000F0F0F0FULL);
-            parity |= (1 & pop_count_ull(empty & 0x00000000F0F0F0F0ULL)) << 1;
-            parity |= (1 & pop_count_ull(empty & 0x0F0F0F0F00000000ULL)) << 2;
-            parity |= (1 & pop_count_ull(empty & 0xF0F0F0F000000000ULL)) << 3;
+            parity = calc_parity();
             calc_eval_features(&board, &eval);
 #if USE_KILLER_MOVE_MO
             clear_killers();
@@ -354,6 +643,29 @@ class Search {
             record_move(flip->pos);
 #endif
         }
+
+#if USE_SIMD
+        /*
+            Move with SIMD evaluation features materialized from a base shared
+            by sibling moves.  Keep every observable Search::move side effect
+            and their order after the feature update.
+        */
+        inline void move_with_sibling_eval(
+            const Flip *flip,
+            const Eval_features *sibling_base
+        ) {
+            eval_move_from_sibling_base(&eval, flip, sibling_base);
+#ifdef EGAROUCID_NNUE_OWN_LANES
+            nnue_lanes_move(&eval, flip);
+#endif
+            board.move_board(flip);
+            ++n_discs;
+            parity ^= cell_div4[flip->pos];
+#if USE_KILLER_MOVE_MO
+            record_move(flip->pos);
+#endif
+        }
+#endif
 
         /*
             @brief Undo board and other variables
@@ -394,6 +706,18 @@ class Search {
             ++n_discs;
             parity ^= cell_div4[flip->pos];
         }
+
+#if USE_SIMD
+        inline void move_endsearch_with_sibling_eval(
+            const Flip *flip,
+            const __m256i *sibling_base
+        ) {
+            eval_move_endsearch_from_sibling_base(&eval, flip, sibling_base);
+            board.move_board(flip);
+            ++n_discs;
+            parity ^= cell_div4[flip->pos];
+        }
+#endif
 
         /*
             @brief Undo board and other variables
@@ -661,12 +985,21 @@ struct Clog_result {
     @param n_legal              next legal moves as a bitboard for reusing
 */
 struct Flip_value {
+#if EGAROUCID_YBWC_PREDICT && EGAROUCID_YBWC_ALL_SPLIT_PARENT
+    Nws_expected_node expected_node = Nws_expected_node::unknown;
+#endif
     Flip flip;
     int value;
+    int static_eval;
     uint64_t n_legal;
 
-    Flip_value() 
-        : n_legal(LEGAL_UNDEFINED), value(0) {}
+#ifdef EGAROUCID_MO_METADATA
+    int mo_value; // child perspective, search units
+    int mo_weight;
+    bool mo_tt_value;
+#endif
+
+    Flip_value() = default;
 
     bool operator<(const Flip_value &another) const{
         return value < another.value;
@@ -676,3 +1009,52 @@ struct Flip_value {
         return value > another.value;
     }
 };
+
+inline void calc_flip_value(Flip_value *flip_value, Board *board, const uint_fast8_t cell) {
+#if EGAROUCID_YBWC_PREDICT && EGAROUCID_YBWC_ALL_SPLIT_PARENT
+    flip_value->expected_node = Nws_expected_node::unknown;
+#endif
+    calc_flip(&flip_value->flip, board, cell);
+    flip_value->value = 0;
+    flip_value->static_eval = SEARCH_SCORE_UNDEFINED;
+    flip_value->n_legal = LEGAL_UNDEFINED;
+#ifdef EGAROUCID_MO_METADATA
+    flip_value->mo_value = SEARCH_SCORE_UNDEFINED;
+    flip_value->mo_weight = 0;
+    flip_value->mo_tt_value = false;
+#endif
+}
+
+#ifndef EGAROUCID_MO_METADATA
+#if EGAROUCID_YBWC_PREDICT && EGAROUCID_YBWC_ALL_SPLIT_PARENT
+static_assert(sizeof(Flip_value) == 40);
+#else
+static_assert(sizeof(Flip_value) == 32);
+#endif
+#endif
+
+inline Nws_node_hint tt_nws_hint(const Flip_value &move, bool is_end_search) {
+#if EGAROUCID_ESC_SKIP
+    if (is_end_search) return Nws_node_hint::end_child(move.static_eval);
+#endif
+    return Nws_node_hint::no_static_eval();
+}
+
+inline Nws_node_hint child_nws_hint(const Flip_value &move, const bool is_end_search) {
+    const auto hint = is_end_search
+#if EGAROUCID_ESC_SKIP
+        ? Nws_node_hint::end_child(move.static_eval)
+#else
+        ? Nws_node_hint::no_static_eval()
+#endif
+        : Nws_node_hint::from_optional_static_eval(move.static_eval);
+#if EGAROUCID_YBWC_PREDICT && EGAROUCID_YBWC_ALL_SPLIT_PARENT
+    return hint.with_expected(move.expected_node);
+#else
+    return hint;
+#endif
+}
+
+#if defined(USE_NNUE_EVALUATION)
+#include "./../tools/evaluation/nnue/evaluate_nnue_search_impl.hpp"
+#endif

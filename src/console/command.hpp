@@ -10,10 +10,12 @@
 
 #pragma once
 #include <iostream>
+#include <filesystem>
 #include <string>
 #include <sstream>
 #include <cctype>
 #include <algorithm>
+#include <limits>
 #include "./../engine/engine_all.hpp"
 #include "board_info.hpp"
 #include "option.hpp"
@@ -22,13 +24,16 @@
 #include "print.hpp"
 #include "command_definition.hpp"
 #include "advice.hpp"
+#include "search_progress.hpp"
 
 #define ANALYZE_MISTAKE_THRESHOLD 4
 
 std::string get_command_line() {
     std::cerr << "> ";
     std::string cmd_line;
-    std::getline(std::cin, cmd_line);
+    if (!std::getline(std::cin, cmd_line)) { // end of input (pipe closed etc.): exit instead of looping forever
+        return "exit";
+    }
     return cmd_line;
 }
 
@@ -54,6 +59,32 @@ void allocate_time(Options *options, State *state) {
     }
 }
 
+void clear_contest_book(State *state) {
+    state->contest_book.clear();
+    state->contest_book_start = "";
+}
+
+void load_contest_root_table(Options *options, State *state) {
+    if (!options->contest_book || state->contest_root_table_attempted) {
+        return;
+    }
+    state->contest_root_table_attempted = true;
+    state->contest_root_table.init(options->contest_book_dir, options->show_log);
+}
+
+void load_contest_book_for_board(Board_info *board, Options *options, State *state) {
+    clear_contest_book(state);
+    if (!options->contest_book) {
+        return;
+    }
+    load_contest_root_table(options, state);
+    std::string initial_board = board->board.to_str(board->player);
+    std::filesystem::path contest_book_path = contest_book_path_for_start(options->contest_book_dir, initial_board);
+    if (state->contest_book.init(contest_book_path.string(), options->show_log)) {
+        state->contest_book_start = initial_board;
+    }
+}
+
 void update_time(int player, State *state, Options *options, uint64_t elapsed) {
     if (options->time_allocated_seconds != TIME_NOT_ALLOCATED) {
         uint64_t *remaining_time_msec;
@@ -72,6 +103,7 @@ void update_time(int player, State *state, Options *options, uint64_t elapsed) {
 
 void init_board(Board_info *board, Options *options, State *state) {
     board->reset();
+    clear_contest_book(state);
     allocate_time(options, state);
 }
 
@@ -127,16 +159,19 @@ void play(Board_info *board, Options *options, std::string transcript) {
             *board = board_bak;
             return;
         }
-        calc_flip(&flip, &board->board, y * HW + x);
-        if (flip.flip == 0ULL) {
+        if ((board->board.get_legal() & (1ULL << (y * HW + x))) == 0ULL) { // occupied cells are also rejected
             std::cerr << "[ERROR] invalid move " << transcript[i] << transcript[i + 1] << std::endl;
             *board = board_bak;
             return;
         }
+        calc_flip(&flip, &board->board, y * HW + x);
         board->board.move_board(&flip);
         board->player ^= 1;
         if (board->board.is_end() && i < (int)transcript.length() - 2) {
             std::cerr << "[ERROR] game over found before checking all transcript. remaining codes ignored." << std::endl;
+            board->boards.emplace_back(board->board);
+            board->players.emplace_back(board->player);
+            ++board->ply_vec;
             return;
         }
         if (!options->noautopass) {
@@ -192,6 +227,25 @@ void redo(Board_info *board, int remain) {
 }
 
 Search_result go_noprint(Board_info *board, Options *options, State *state) {
+#if EGAROUCID_SKIP_SINGLE_AND_PASS
+    Search_result result;
+    const bool forced = ai_forced_move(board->board, &result);
+    if (forced && result.policy == MOVE_PASS) {
+        if (!result.is_end_search) {
+            board->board.pass();
+            board->player ^= 1;
+            board->boards.resize(board->ply_vec + 1);
+            board->players.resize(board->ply_vec + 1);
+            board->boards.emplace_back(board->board);
+            board->players.emplace_back(board->player);
+            ++board->ply_vec;
+        }
+        return result;
+    }
+    if (forced) {
+        result.level = options->level;
+    } else
+#else
     if (board->board.get_legal() == 0) {
         if (board->board.is_end()) { // game over
             std::cerr << "[ERROR] game over" << std::endl;
@@ -212,11 +266,39 @@ Search_result go_noprint(Board_info *board, Options *options, State *state) {
         }
     }
     Search_result result;
-    if (options->time_allocated_seconds == TIME_NOT_ALLOCATED) {
-        if (options->play_loss && myrandom() < options->play_loss_ratio) { // play with loss
+#endif
+    if (options->contest_book && state->contest_book.get_search_result(board->board, &result)) {
+        if (options->show_log) {
+            std::cerr << "contest book selected " << idx_to_coord(result.policy)
+                      << " value " << result.value
+                      << " boards " << state->contest_book.size()
+                      << " " << board->board.to_str()
+                      << std::endl;
+        }
+    } else if (options->contest_book && state->contest_root_table.get_search_result(board->board, &result)) {
+        if (options->show_log) {
+            std::cerr << "contest root table selected " << idx_to_coord(result.policy)
+                      << " value " << result.value
+                      << " roots " << state->contest_root_table.size()
+                      << " " << board->board.to_str()
+                      << std::endl;
+        }
+    } else if (options->fixed_move_time_msec > 0) {
+        bool searching = true;
+        std::vector<Clog_result> clogs;
+        iterative_deepening_search_time_limit(
+            board->board, -SCORE_MAX, SCORE_MAX, options->show_log, clogs,
+            board->board.get_legal(), true, THREAD_ID_NONE, &result,
+            options->fixed_move_time_msec, &searching, nullptr, true
+        );
+        result.level = MAX_LEVEL;
+    } else if (options->time_allocated_seconds == TIME_NOT_ALLOCATED) {
+        Depth_prob_range_setting setting;
+        bool has_custom_setting = get_depth_prob_range_setting(options, board->board, &setting);
+        if (!has_custom_setting && options->play_loss && myrandom() < options->play_loss_ratio) { // play with loss
             result = ai_loss(board->board, options->level, true, 0, true, options->show_log, options->play_loss_max);
         } else { // normal search
-            result = ai(board->board, options->level, true, 0, true, options->show_log);
+            result = ai_with_settings(board->board, options, true, options->show_log);
         }
     } else {
         uint64_t remaining_time_msec = 10;
@@ -232,6 +314,10 @@ Search_result go_noprint(Board_info *board, Options *options, State *state) {
     double local_strategy[HW2];
     calc_local_strategy(board->board, 10, local_strategy, true);
     */
+    if (!is_valid_policy(result.policy) || (board->board.get_legal() & (1ULL << result.policy)) == 0ULL) { // search stopped etc.
+        std::cerr << "[ERROR] no move found" << std::endl;
+        return result;
+    }
     Flip flip;
     calc_flip(&flip, &board->board, result.policy);
     board->board.move_board(&flip);
@@ -251,9 +337,120 @@ Search_result go_noprint(Board_info *board, Options *options, State *state) {
     return result;
 }
 
+Search_result contest_book_move_to_search_result(int policy, int value) {
+    Search_result result;
+    result.policy = policy;
+    result.value = value;
+    result.depth = SEARCH_BOOK;
+    result.time = 0;
+    result.nodes = 0;
+    result.clog_time = 0;
+    result.clog_nodes = 0;
+    result.nps = 0;
+    result.is_end_search = false;
+    result.probability = -1;
+    return result;
+}
+
+std::vector<Search_result> contest_book_hint_results(const Board &board, const Contest_book &contest_book, int max_results, uint64_t *legal) {
+    std::vector<Search_result> result;
+    Contest_book_entry entry;
+    if (!contest_book.get(board, &entry)) {
+        return result;
+    }
+    std::vector<Contest_book_move> moves = entry.moves;
+    std::sort(moves.begin(), moves.end(), [](const Contest_book_move &a, const Contest_book_move &b) {
+        if (a.value != b.value) {
+            return a.value > b.value;
+        }
+        return a.policy < b.policy;
+    });
+    for (const Contest_book_move &move: moves) {
+        if ((int)result.size() >= max_results) {
+            break;
+        }
+        if (is_valid_policy(move.policy) && (*legal & (1ULL << move.policy))) {
+            result.emplace_back(contest_book_move_to_search_result(move.policy, move.value));
+            *legal &= ~(1ULL << move.policy);
+        }
+    }
+    return result;
+}
+
+void contest_book_set_analyze_played(Analyze_result *result, const Search_result &search_result) {
+    result->played_score = search_result.value;
+    result->played_depth = search_result.depth;
+    result->played_probability = search_result.probability;
+}
+
+void contest_book_set_analyze_alt(Analyze_result *result, const Search_result &search_result) {
+    result->alt_move = search_result.policy;
+    result->alt_score = search_result.value;
+    result->alt_depth = search_result.depth;
+    result->alt_probability = search_result.probability;
+}
+
+bool contest_book_analyze_result(const Board &board, const Contest_book &contest_book, const Options *options, int played_move, Analyze_result *result) {
+    Contest_book_entry entry;
+    if (!contest_book.get(board, &entry)) {
+        return false;
+    }
+    uint64_t legal = board.get_legal();
+    if (!is_valid_policy(played_move) || !(legal & (1ULL << played_move))) {
+        return false;
+    }
+    result->played_move = played_move;
+    result->played_score = SCORE_UNDEFINED;
+    result->played_depth = -1;
+    result->played_probability = 0;
+    result->alt_move = -1;
+    result->alt_score = -SCORE_INF;
+    result->alt_depth = -1;
+    result->alt_probability = 0;
+    uint64_t book_legal = 0ULL;
+    bool used_contest_book = false;
+    for (const Contest_book_move &move: entry.moves) {
+        if (!is_valid_policy(move.policy) || !(legal & (1ULL << move.policy))) {
+            continue;
+        }
+        book_legal |= 1ULL << move.policy;
+        Search_result book_result = contest_book_move_to_search_result(move.policy, move.value);
+        if (move.policy == played_move) {
+            contest_book_set_analyze_played(result, book_result);
+            used_contest_book = true;
+        } else if (move.value > result->alt_score) {
+            contest_book_set_analyze_alt(result, book_result);
+            used_contest_book = true;
+        }
+    }
+    if (result->played_score == SCORE_UNDEFINED) {
+        Search_result played_search = ai_legal_with_settings(board, options, true, false, 1ULL << played_move);
+        if (!is_valid_policy(played_search.policy)) {
+            return false;
+        }
+        contest_book_set_analyze_played(result, played_search);
+    }
+    uint64_t non_book_alt_legal = (legal & ~(1ULL << played_move)) & ~book_legal;
+    if (non_book_alt_legal) {
+        Search_result alt_search = ai_legal_with_settings(board, options, true, false, non_book_alt_legal);
+        if (is_valid_policy(alt_search.policy) && alt_search.value > result->alt_score) {
+            contest_book_set_analyze_alt(result, alt_search);
+        }
+    }
+    if (result->alt_move == -1) {
+        result->alt_score = -SCORE_INF;
+    }
+    return used_contest_book;
+}
+
 void go(Board_info *board, Options *options, State *state, uint64_t start_time) {
     int before_player = board->player;
-    Search_result result = go_noprint(board, options, state);
+    Search_result result;
+    {
+        // only interactive searches; -solve prints its own result table on stdout
+        Search_progress_scope progress_scope(console_search_progress_callback(!options->quiet && !options->gtp));
+        result = go_noprint(board, options, state);
+    }
     update_time(before_player, state, options, tim() - start_time);
     if (options->show_log) {
         print_search_result_debug(result, options, state);
@@ -280,6 +477,72 @@ void setboard(Board_info *board, Options *options, State *state, std::string boa
     board->players.emplace_back(board->player);
     board->ply_vec = 0;
     allocate_time(options, state);
+    load_contest_book_for_board(board, options, state);
+}
+
+void randboard(Board_info *board, Options *options, State *state, std::string arg) {
+    std::vector<std::string> args = split_by_space(arg);
+    if (args.size() < 3) {
+        std::cerr << "[ERROR] please input <black_score_min> <black_score_max> <n_moves>" << std::endl;
+        return;
+    }
+    int score_min, score_max, n_moves;
+    try {
+        score_min = std::stoi(args[0]);
+        score_max = std::stoi(args[1]);
+        n_moves = std::stoi(args[2]);
+    } catch (const std::invalid_argument& e) {
+        std::cerr << "[ERROR] invalid argument" << std::endl;
+        return;
+    } catch (const std::out_of_range& e) {
+        std::cerr << "[ERROR] out of range" << std::endl;
+        return;
+    }
+    if (score_min < -HW2 || score_max > HW2 || score_min > score_max) {
+        std::cerr << "[ERROR] invalid score range" << std::endl;
+        return;
+    }
+    if (n_moves < 0 || n_moves > HW2 - 4) {
+        std::cerr << "[ERROR] n_moves out of range" << std::endl;
+        return;
+    }
+    constexpr int LIGHT_LEVEL = 1;
+    constexpr int MID_LEVEL = 15;
+    const int adjustment_level = options->level;
+    bool searching = true;
+    std::vector<int> random_moves = random_board_generator(score_min, score_max, n_moves, LIGHT_LEVEL, MID_LEVEL, adjustment_level, &searching);
+    if ((int)random_moves.size() != n_moves) {
+        std::cerr << "[ERROR] random board generation failed" << std::endl;
+        return;
+    }
+    board->reset();
+    Flip flip;
+    for (int policy : random_moves) {
+        calc_flip(&flip, &board->board, policy);
+        if (flip.flip == 0ULL) {
+            if (board->board.get_legal() == 0ULL && !board->board.is_end()) {
+                board->board.pass();
+                board->player ^= 1;
+                calc_flip(&flip, &board->board, policy);
+            }
+        }
+        if (flip.flip == 0ULL) {
+            std::cerr << "[ERROR] random board application failed" << std::endl;
+            board->reset();
+            allocate_time(options, state);
+            return;
+        }
+        board->board.move_board(&flip);
+        board->player ^= 1;
+        if (board->board.get_legal() == 0ULL && !board->board.is_end()) {
+            board->board.pass();
+            board->player ^= 1;
+        }
+        board->boards.emplace_back(board->board);
+        board->players.emplace_back(board->player);
+        ++board->ply_vec;
+    }
+    allocate_time(options, state);
 }
 
 void set_level(Options *options, std::string level_str) {
@@ -298,6 +561,20 @@ void set_level(Options *options, std::string level_str) {
     }
 }
 
+void advise(Board_info *board, const Options *options, const std::string &arg) {
+    int level = options->level;
+    std::istringstream input(arg);
+    input >> std::ws;
+    if (!input.eof()) {
+        std::string extra;
+        if (!(input >> level) || level < 0 || level > MAX_LEVEL || (input >> extra)) {
+            std::cerr << "[ERROR] advice level must be an integer from 0 to " << MAX_LEVEL << std::endl;
+            return;
+        }
+    }
+    print_advice(board, level);
+}
+
 void set_mode(Options *options, std::string mode_str) {
     try {
         int mode = std::stoi(mode_str);
@@ -311,6 +588,24 @@ void set_mode(Options *options, std::string mode_str) {
         std::cerr << "[ERROR] invalid mode" << std::endl;
     } catch (const std::out_of_range& e) {
         std::cerr << "[ERROR] mode invalid argument" << std::endl;
+    }
+}
+
+void set_threads(Options *options, const std::string& thread_str) {
+    std::istringstream input(thread_str);
+    int n_threads;
+    std::string extra;
+    if (!(input >> n_threads) || n_threads < 1 || (input >> extra)) {
+        std::cerr << "[ERROR] thread count must be a positive integer" << std::endl;
+        return;
+    }
+    // check_command() has already stopped and joined any ponder search.
+    if (thread_pool.size() != n_threads - 1) {
+        thread_pool.resize(n_threads - 1);
+    }
+    options->n_threads = n_threads;
+    if (options->show_log) {
+        std::cerr << "thread size = " << options->n_threads << std::endl;
     }
 }
 
@@ -328,18 +623,36 @@ void hint(Board_info *board, Options *options, State *state, std::string arg) {
     uint64_t legal = board->board.get_legal();
     if (n_show > pop_count_ull(legal))
         n_show = pop_count_ull(legal);
-    std::vector<Book_value> result_book_value = book.get_all_moves_with_value(&board->board);
     std::vector<Search_result> result;
-    for (Book_value elem: result_book_value)
-        result.emplace_back(elem.to_search_result());
+    if (options->contest_book) {
+        result = contest_book_hint_results(board->board, state->contest_book, n_show, &legal);
+        if (options->show_log && !result.empty()) {
+            std::cerr << "contest book hinted " << result.size()
+                      << " moves boards " << state->contest_book.size()
+                      << " " << board->board.to_str()
+                      << std::endl;
+        }
+    }
+#ifndef NO_BOOK
     if ((int)result.size() < n_show) {
-        for (const Search_result &elem: result)
-            legal ^= 1ULL << elem.policy;
+        std::vector<Book_value> result_book_value = book.get_all_moves_with_value(&board->board);
+        for (Book_value elem: result_book_value) {
+            if ((int)result.size() >= n_show) {
+                break;
+            }
+            if (is_valid_policy(elem.policy) && (legal & (1ULL << elem.policy))) {
+                result.emplace_back(elem.to_search_result());
+                legal &= ~(1ULL << elem.policy);
+            }
+        }
+    }
+#endif
+    if ((int)result.size() < n_show) {
         int n_show_ai = n_show - (int)result.size();
         for (int i = 0; i < n_show_ai; ++i) {
-            Search_result elem = ai_legal(board->board, options->level, true, 0, true, false, legal);
+            Search_result elem = ai_legal_with_settings(board->board, options, true, false, legal);
             result.emplace_back(elem);
-            legal ^= 1ULL << elem.policy;
+            legal &= ~(1ULL << elem.policy);
         }
     }
     std::sort(result.rbegin(), result.rend());
@@ -349,7 +662,27 @@ void hint(Board_info *board, Options *options, State *state, std::string arg) {
     }
 }
 
-inline void analyze(Board_info *board, Options *options, State *state) {
+inline Analyze_result analyze_best_first(const Board &board, Options *options, uint_fast8_t played_move) {
+    Analyze_result result{};
+    result.played_move = played_move;
+    result.alt_move = -1;
+    result.alt_score = -SCORE_INF;
+    Search_result best = ai_with_settings(board, options, true, false);
+    Search_result played = best;
+    if (best.policy != played_move) {
+        played = ai_legal_with_settings(board, options, true, false, 1ULL << played_move);
+        result.alt_move = best.policy;
+        result.alt_score = best.value;
+        result.alt_depth = best.depth;
+        result.alt_probability = best.probability;
+    }
+    result.played_score = played.value;
+    result.played_depth = played.depth;
+    result.played_probability = played.probability;
+    return result;
+}
+
+inline void analyze(Board_info *board, Options *options, State *state, bool best_first = false) {
     print_analyze_head();
     Analyze_summary summary[2];
     for (int i = (int)board->boards.size() - 2; i >= 0; --i) {
@@ -357,7 +690,25 @@ inline void analyze(Board_info *board, Options *options, State *state) {
         uint64_t played_board = (n_board.player | n_board.opponent) ^ (board->boards[i + 1].player | board->boards[i + 1].opponent);
         if (pop_count_ull(played_board) == 1) {
             uint_fast8_t played_move = ctz(played_board);
-            Analyze_result result = ai_analyze(n_board, options->level, true, played_move);
+            Analyze_result result;
+            bool contest_book_used = options->contest_book && contest_book_analyze_result(n_board, state->contest_book, options, played_move, &result);
+            if (contest_book_used) {
+                if (options->show_log) {
+                    std::cerr << "contest book analyzed played " << idx_to_coord(played_move)
+                              << " boards " << state->contest_book.size()
+                              << " " << n_board.to_str()
+                              << std::endl;
+                }
+            } else if (best_first) {
+                result = analyze_best_first(n_board, options, played_move);
+            } else {
+                Depth_prob_range_setting setting;
+                if (get_depth_prob_range_setting(options, n_board, &setting)) {
+                    result = ai_analyze_depth(n_board, setting.depth, setting.mpc_level, true, played_move);
+                } else {
+                    result = ai_analyze(n_board, options->level, true, played_move);
+                }
+            }
             std::string judge = "";
             ++summary[board->players[i]].n_ply;
             if (result.alt_score > result.played_score) {
@@ -397,6 +748,32 @@ void generate_problems(Options *options, std::string arg) {
     }
 }
 
+bool set_remaining_time_msec(State *state, Options *options, const std::string &color, uint64_t time_msec) {
+    if (color.empty()) {
+        std::cerr << "[ERROR] can't recognize color: " << color << std::endl;
+        return false;
+    }
+    if (is_black_like_char(color[0])) {
+        // ``go`` uses time control whenever this value is allocated.  Keep
+        // the existing settime behavior when a caller sets a clock without
+        // having supplied -time on the command line.
+        if (options->time_allocated_seconds == TIME_NOT_ALLOCATED) {
+            options->time_allocated_seconds = 0;
+        }
+        state->remaining_time_msec_black = time_msec;
+        return true;
+    }
+    if (is_white_like_char(color[0])) {
+        if (options->time_allocated_seconds == TIME_NOT_ALLOCATED) {
+            options->time_allocated_seconds = 0;
+        }
+        state->remaining_time_msec_white = time_msec;
+        return true;
+    }
+    std::cerr << "[ERROR] can't recognize color: " << color << std::endl;
+    return false;
+}
+
 void settime(State *state, Options *options, std::string arg) {
     int pos = arg.find(' ');
     if (pos == std::string::npos) {
@@ -406,24 +783,43 @@ void settime(State *state, Options *options, std::string arg) {
         std::string time_sec_str = arg.substr(pos + 1);
         try{
             uint64_t time_msec = 1000ULL * (uint64_t)std::stoi(time_sec_str);
-            if (is_black_like_char(color[0])) {
-                if (options->time_allocated_seconds == TIME_NOT_ALLOCATED) {
-                    options->time_allocated_seconds = 0;
-                }
-                state->remaining_time_msec_black = time_msec;
-            } else if (is_white_like_char(color[0])) {
-                if (options->time_allocated_seconds == TIME_NOT_ALLOCATED) {
-                    options->time_allocated_seconds = 0;
-                }
-                state->remaining_time_msec_white = time_msec;
-            } else {
-                std::cerr << "[ERROR] can't recognize color: " << color << std::endl;
-            }
+            set_remaining_time_msec(state, options, color, time_msec);
         } catch (const std::invalid_argument& e) {
             std::cerr << "[ERROR] invalid argument" << std::endl;
         } catch (const std::out_of_range& e) {
             std::cerr << "[ERROR] out of range" << std::endl;
         }
+    }
+}
+
+void settimems(State *state, Options *options, std::string arg) {
+    std::istringstream input(arg);
+    std::string color;
+    std::string time_msec_str;
+    std::string trailing;
+    if (!(input >> color >> time_msec_str) || (input >> trailing)) {
+        std::cerr << "[ERROR] please input <color> <milliseconds>" << std::endl;
+        return;
+    }
+    if (
+        time_msec_str.empty() ||
+        !std::all_of(time_msec_str.begin(), time_msec_str.end(), [](unsigned char c) {
+            return c >= '0' && c <= '9';
+        })
+    ) {
+        std::cerr << "[ERROR] invalid milliseconds" << std::endl;
+        return;
+    }
+    try {
+        unsigned long long parsed = std::stoull(time_msec_str);
+        if (parsed > std::numeric_limits<uint64_t>::max()) {
+            throw std::out_of_range("milliseconds exceed uint64_t");
+        }
+        set_remaining_time_msec(state, options, color, static_cast<uint64_t>(parsed));
+    } catch (const std::invalid_argument& e) {
+        std::cerr << "[ERROR] invalid milliseconds" << std::endl;
+    } catch (const std::out_of_range& e) {
+        std::cerr << "[ERROR] milliseconds out of range" << std::endl;
     }
 }
 
@@ -435,7 +831,7 @@ void check_command(Board_info *board, State *state, Options *options) {
     }
     if (options->ponder && state->ponder_searching && state->ponder_future.valid()) {
         state->ponder_searching = false;
-        state->ponder_future.get();
+        (void)state->ponder_future.get();
     }
     std::string cmd, arg;
     split_cmd_arg(cmd_line, &cmd, &arg);
@@ -471,7 +867,11 @@ void check_command(Board_info *board, State *state, Options *options) {
             redo(board, calc_remain(arg));
             break;
         case CMD_ID_GO:
-            go(board, options, state, start_time);
+            // The side that searches owns only the calculation after its
+            // command arrives.  In particular, do not charge it for time
+            // spent waiting for an interactive user or an external match
+            // manager to send `go`.
+            go(board, options, state, tim());
             break;
         case CMD_ID_SETBOARD:
             setboard(board, options, state, arg);
@@ -485,11 +885,17 @@ void check_command(Board_info *board, State *state, Options *options) {
         case CMD_ID_MODE:
             set_mode(options, arg);
             break;
+        case CMD_ID_THREAD:
+            set_threads(options, arg);
+            break;
         case CMD_ID_HINT:
             hint(board, options, state, arg);
             break;
         case CMD_ID_ANALYZE:
             analyze(board, options, state);
+            break;
+        case CMD_ID_ANALYZE_FAST:
+            analyze(board, options, state, true);
             break;
         case CMD_ID_CLEARCACHE:
             transposition_table.init();
@@ -504,7 +910,13 @@ void check_command(Board_info *board, State *state, Options *options) {
             settime(state, options, arg);
             break;
         case CMD_ID_ADVISE:
-            print_advice(board);
+            advise(board, options, arg);
+            break;
+        case CMD_ID_SETTIMEMS:
+            settimems(state, options, arg);
+            break;
+        case CMD_ID_RANDBOARD:
+            randboard(board, options, state, arg);
             break;
         default:
             break;

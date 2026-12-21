@@ -9,14 +9,20 @@
 */
 
 #pragma once
+#include <algorithm>
 #include <iostream>
 #include <future>
 #include "./../engine/engine_all.hpp"
 #include "function/function_all.hpp"
+#include "function/display_stability.hpp"
+#include "function/endgame_prediction.hpp"
 #include "draw.hpp"
 #include "screen_shot.hpp"
 
 constexpr double HINT_PRIORITY = 0.49;
+#ifndef NO_BOOK
+constexpr uint64_t UMIGAME_VALUE_SETTING_DEBOUNCE_MSEC = 350;
+#endif
 
 bool compare_value_cell(std::pair<int, int>& a, std::pair<int, int>& b) {
     return a.first > b.first;
@@ -29,13 +35,15 @@ bool compare_hint_info(Hint_info& a, Hint_info& b) {
     return a.value > b.value;
 }
 
-Umigame_result get_umigame(Board board, int player, int depth) {
-    return calculate_umigame(&board, player, depth);
+#ifndef NO_BOOK
+Umigame_result get_umigame(Board board, int player, int depth, Umigame_condition condition) {
+    return calculate_umigame(&board, player, depth, condition);
 }
 
 int get_book_accuracy(Board board) {
     return calculate_book_accuracy(&board);
 }
+#endif
 
 class Main_scene : public App::Scene {
 private:
@@ -44,16 +52,52 @@ private:
     AI_status ai_status;
     Button start_game_button;
     Button pass_button;
+    Button timer_start_button;
+    Button timer_pause_button;
+    Button timer_reset_button;
+    std::vector<Button> shortcut_buttons_grid;
     bool need_start_game_button;
+#ifndef NO_BOOK
     Umigame_status umigame_status;
     Book_accuracy_status book_accuracy_status;
+#endif
+    Display_stability_cache display_stability;
+    endgame_prediction::Cache prediction;
+    std::array<uint64_t, 2> prediction_marks{};
+    std::array<Color, HW2> prediction_hint_colors;
+    MSRenderTexture prediction_text;
     bool changing_scene;
     int taking_screen_shot_state;
     bool pausing_in_pass;
     bool putting_1_move_by_ai;
-    int umigame_value_depth_before;
+#ifndef NO_BOOK
+    int umigame_value_applied_depth;
+    Umigame_condition umigame_value_applied_condition;
+    int umigame_value_pending_depth;
+    Umigame_condition umigame_value_pending_condition;
+    bool umigame_value_has_pending_setting;
+    uint64_t umigame_value_setting_changed_msec;
+#endif
     String shortcut_key;
     String shortcut_key_pressed;
+    uint64_t turn_timer_start_msec;
+    Board turn_timer_anchor_board;
+    int turn_timer_anchor_player;
+    int turn_timer_anchor_branch;
+    bool turn_timer_paused;
+    bool turn_timer_started;
+    bool forced_opening_finished_latched;
+    bool ai_calculation_interrupted;
+    bool hint_calculation_interrupted;
+    bool analyze_calculation_interrupted;
+    bool pv_calculation_interrupted;
+    bool local_strategy_calculation_interrupted;
+    bool local_strategy_policy_calculation_interrupted;
+#ifndef NO_BOOK
+    bool umigame_calculation_interrupted;
+    bool book_accuracy_calculation_interrupted;
+#endif
+    bool random_board_generation_interrupted;
 public:
     std::string principal_variation;
 
@@ -72,6 +116,9 @@ public:
         // std::cerr << std::endl;
         // uint64_t strt = tim();
         std::cerr << "main scene loading" << std::endl;
+        shortcut_keys.sync_dynamic_shortcut_keys(&getData().directories);
+        shortcut_buttons.clear_invalid_functions();
+        mouse_additional_buttons.clear_invalid_functions();
         getData().menu = create_menu(&getData().menu_elements, &getData().resources, getData().fonts.font, getData().settings.lang_name);
         graph.sx = GRAPH_SX;
         graph.sy = GRAPH_SY;
@@ -84,19 +131,49 @@ public:
         }
         start_game_button.init(START_GAME_BUTTON_SX, START_GAME_BUTTON_SY, START_GAME_BUTTON_WIDTH, START_GAME_BUTTON_HEIGHT, START_GAME_BUTTON_RADIUS, language.get("play", "start_game"), 15, getData().fonts.font, getData().colors.white, getData().colors.black);
         pass_button.init(PASS_BUTTON_SX, PASS_BUTTON_SY, PASS_BUTTON_WIDTH, PASS_BUTTON_HEIGHT, PASS_BUTTON_RADIUS, language.get("play", "pass"), 15, getData().fonts.font, getData().colors.white, getData().colors.black);
+        init_timer_control_buttons();
+        shortcut_buttons_grid.clear();
+        for (int i = 0; i < SHORTCUT_BUTTON_GRID_COUNT; ++i) {
+            Button button;
+            button.init(0, 0, SHORTCUT_BUTTON_GRID_BUTTON_SIZE, SHORTCUT_BUTTON_GRID_BUTTON_SIZE, 5, Format(i + 1), 12, getData().fonts.font, getData().colors.white, getData().colors.black);
+            shortcut_buttons_grid.emplace_back(button);
+        }
         need_start_game_button_calculation();
         changing_scene = false;
         taking_screen_shot_state = 0;
         pausing_in_pass = false;
         putting_1_move_by_ai = false;
-        umigame_value_depth_before = 0;
+#ifndef NO_BOOK
+        umigame_value_applied_depth = 0;
+        umigame_value_applied_condition = Umigame_condition();
+        umigame_value_pending_depth = 0;
+        umigame_value_pending_condition = Umigame_condition();
+        umigame_value_has_pending_setting = false;
+        umigame_value_setting_changed_msec = 0;
+#endif
         shortcut_key = SHORTCUT_KEY_UNDEFINED;
         shortcut_key_pressed = SHORTCUT_KEY_UNDEFINED;
+        turn_timer_paused = true;
+        turn_timer_started = false;
+        forced_opening_finished_latched = false;
+        ai_calculation_interrupted = false;
+        hint_calculation_interrupted = false;
+        analyze_calculation_interrupted = false;
+        pv_calculation_interrupted = false;
+        local_strategy_calculation_interrupted = false;
+        local_strategy_policy_calculation_interrupted = false;
+#ifndef NO_BOOK
+        umigame_calculation_interrupted = false;
+        book_accuracy_calculation_interrupted = false;
+#endif
+        random_board_generation_interrupted = false;
+        reset_turn_timer_anchor();
         std::cerr << "main scene loaded" << std::endl;
         // std::cerr << tim() - strt << " ms" << std::endl;
     }
 
     Main_scene(const InitData& init) : IScene{ init } {
+        set_scene_ime_enabled(false);
         init_main_scene();
     }
 
@@ -139,9 +216,12 @@ public:
 
         // init
         getData().graph_resources.delta = 0;
+        sync_turn_timer_anchor_if_needed();
 
         // shortcut
         shortcut_keys.check_shortcut_key(&shortcut_key, &shortcut_key_pressed);
+        update_shortcut_buttons(true);
+        update_mouse_additional_buttons();
         // if (shortcut_key != SHORTCUT_KEY_UNDEFINED) {
         //     std::cerr << "shortcut key found: " << shortcut_key.narrow() << std::endl;
         // }
@@ -160,19 +240,10 @@ public:
         }
 
         // move
-        bool ai_should_move =
-            !need_start_game_button &&
-            !getData().history_elem.board.is_end() && 
-            getData().graph_resources.branch == GRAPH_MODE_NORMAL &&
-            ((getData().history_elem.player == BLACK && getData().menu_elements.ai_put_black) || (getData().history_elem.player == WHITE && getData().menu_elements.ai_put_white)) &&
-            getData().history_elem.board.n_discs() == getData().graph_resources.nodes[GRAPH_MODE_NORMAL][getData().graph_resources.nodes[GRAPH_MODE_NORMAL].size() - 1].board.n_discs() && 
-            !pausing_in_pass;
-        ai_should_move |= 
-            !getData().history_elem.board.is_end() && 
-            putting_1_move_by_ai;
+        const bool ai_should_move = should_ai_move();
         bool ignore_move = 
             (getData().book_information.changing != BOOK_CHANGE_NO_CELL) || 
-            ai_status.analyzing || 
+            is_analysis_running() ||
             ai_status.random_board_generator_calculating;
         if (need_start_game_button) {
             need_start_game_button_calculation();
@@ -184,6 +255,9 @@ public:
             start_game_button.draw();
             if (!getData().menu.active() && (start_game_button.clicked() || shortcut_key == U"start_game")) {
                 need_start_game_button = false;
+                turn_timer_paused = true;
+                turn_timer_started = false;
+                reset_turn_timer_anchor();
                 stop_calculating();
                 resume_calculating();
             }
@@ -203,9 +277,11 @@ public:
                 pass_button.draw();
                 if (!getData().menu.active() && (pass_button.clicked() || (pass_button.is_enabled() && shortcut_key == U"pass"))) {
                     pausing_in_pass = false;
+                    reset_turn_timer_anchor();
                 }
             }
         }
+        update_auto_ai_turn_timer();
         if (!ignore_move) {
             if (ai_should_move) {
                 ai_move();
@@ -215,14 +291,14 @@ public:
         }
 
         // graph move
-        bool graph_interact_ignore = ai_status.analyzing || ai_status.random_board_generator_calculating || ai_should_move;
+        bool graph_interact_ignore = is_analysis_running() || ai_status.random_board_generator_calculating || ai_should_move;
         if (!ignore_move && !graph_interact_ignore && !getData().menu.active()) {
             interact_graph();
         }
         update_n_discs();
 
         // local strategy drawing
-        bool local_strategy_ignore = ai_should_move || ai_status.analyzing || ai_status.random_board_generator_calculating || need_start_game_button || pausing_in_pass || changing_scene;
+        bool local_strategy_ignore = ai_should_move || is_analysis_running() || ai_status.random_board_generator_calculating || need_start_game_button || pausing_in_pass || changing_scene;
         if (ai_status.local_strategy_done_level > 0 && getData().menu_elements.show_ai_focus && !local_strategy_ignore) {
             draw_local_strategy();
         }
@@ -237,25 +313,44 @@ public:
 
         // book modifying by right-clicking
         bool changing_book_by_right_click = false;
+#ifndef NO_BOOK
         if (!ai_should_move && !need_start_game_button && getData().menu_elements.change_book_by_right_click) {
             change_book_by_right_click();
             changing_book_by_right_click = (getData().book_information.changing != BOOK_CHANGE_NO_CELL);
         }
+#endif
 
-        // draw on discs
+        // Predict all squares, behind the last move, legal moves and hints.
+        prediction_marks = {};
+        if (getData().menu_elements.show_endgame_prediction && !changing_scene) {
+            draw_endgame_prediction();
+        } else {
+            prediction.stop();
+        }
+
         // last move drawing
-        if (getData().menu_elements.show_last_move) {
+        const bool force_show_last_move = getData().menu_elements.show_last_flipped_discs;
+        if (getData().menu_elements.show_last_move || force_show_last_move) {
             draw_last_move();
         }
 
         // stable drawing
         if (getData().menu_elements.show_stable_discs) {
             draw_stable_discs();
+        } else {
+            display_stability.stop();
         }
 
         // play ordering drawing
         if (getData().menu_elements.show_play_ordering) {
-            draw_play_ordering();
+            const auto& board = getData().history_elem.board;
+            draw_board_text(board.player | board.opponent, [&] { draw_play_ordering(); });
+        }
+        if (getData().menu_elements.show_to_be_flipped_discs && !pausing_in_pass) {
+            draw_to_be_flipped_discs();
+        }
+        if (getData().menu_elements.show_last_flipped_discs) {
+            draw_last_flipped_discs();
         }
 
         // draw on cells
@@ -267,7 +362,7 @@ public:
         uint64_t legal_ignore = 0ULL;
 
         // hint calculating
-        bool hint_ignore = ai_should_move || ai_status.analyzing || ai_status.random_board_generator_calculating || (need_start_game_button && !getData().menu_elements.show_value_when_ai_calculating) || pausing_in_pass || changing_scene;
+        bool hint_ignore = ai_should_move || is_analysis_running() || ai_status.random_board_generator_calculating || (need_start_game_button && !getData().menu_elements.show_value_when_ai_calculating) || pausing_in_pass || changing_scene;
         bool show_value_ai_turn = ai_should_move && getData().menu_elements.show_value_when_ai_calculating && getData().menu_elements.use_disc_hint;
         if (!hint_ignore || show_value_ai_turn) {
             if (getData().menu_elements.use_disc_hint) {
@@ -279,7 +374,9 @@ public:
                     hint_calculate();
                 } else {
                     try_hint_get();
-                    legal_ignore = draw_hint(getData().menu_elements.use_book && getData().menu_elements.show_book_accuracy);
+                    draw_board_text(getData().history_elem.board.get_legal(), [&] {
+                        legal_ignore = draw_hint(getData().menu_elements.use_book && getData().menu_elements.show_book_accuracy);
+                    });
                 }
             }
         }
@@ -288,7 +385,7 @@ public:
         // }
 
         // principal variation calculating
-        // bool pv_ignore = ai_should_move || ai_status.analyzing || need_start_game_button || changing_scene;
+        // bool pv_ignore = ai_should_move || is_analysis_running() || need_start_game_button || changing_scene;
         bool pv_ignore = need_start_game_button || changing_scene;
         if (!pv_ignore && getData().menu_elements.show_principal_variation) {
             if (!ai_status.pv_calculating && !ai_status.pv_calculated) {
@@ -306,7 +403,7 @@ public:
                 try_local_strategy_get();
             }
         }
-        if (ai_status.analyzing || ai_status.random_board_generator_calculating) {
+        if (is_analysis_running() || ai_status.random_board_generator_calculating) {
             principal_variation = "";
         }
 
@@ -324,36 +421,38 @@ public:
             draw_legal(legal_ignore);
         }
 
+#ifndef NO_BOOK
         // book information drawing
         if (getData().menu_elements.use_book) {
             // book accuracy drawing
             if (getData().menu_elements.show_book_accuracy && (!hint_ignore || show_value_ai_turn)) {
-                draw_book_n_lines(legal_ignore);
-                if (book_accuracy_status.book_accuracy_calculated) {
-                    draw_book_accuracy(legal_ignore);
-                } else {
+                draw_board_text(legal_ignore, [&] {
+                    draw_book_n_lines(legal_ignore);
+                    if (book_accuracy_status.book_accuracy_calculated) {
+                        draw_book_accuracy(legal_ignore);
+                    }
+                });
+                if (!book_accuracy_status.book_accuracy_calculated) {
                     calculate_book_accuracy();
                 }
             }
 
             // umigame calculating / drawing
             if (getData().menu_elements.use_umigame_value && (!hint_ignore || show_value_ai_turn)) {
-                if (umigame_value_depth_before != getData().menu_elements.umigame_value_depth) {
-                    umigame_status.umigame_calculated = false;
-                    umigame_status.umigame_calculating = false;
-                    umigame.delete_all();
-                    umigame_value_depth_before = getData().menu_elements.umigame_value_depth;
-                }
+                update_umigame_value_settings();
                 if (umigame_status.umigame_calculated) {
-                    draw_umigame(legal_ignore);
+                    draw_board_text(legal_ignore, [&] { draw_umigame(legal_ignore); });
                 } else {
                     calculate_umigame();
                 }
             }
         }
+#endif
 
         // graph drawing
-        graph.draw(getData().graph_resources.nodes[0], getData().graph_resources.nodes[1], getData().graph_resources.n_discs, getData().menu_elements.show_graph, getData().menu_elements.level, getData().fonts.font, getData().menu_elements.change_color_type, getData().menu_elements.show_graph_sum_of_loss, getData().menu_elements.show_endgame_error);
+        const int graph_highlight_n_discs = get_marked_random_generated_position_n_discs();
+        const int graph_value_start_n_discs = get_graph_value_start_n_discs();
+        graph.draw(getData().graph_resources.nodes[0], getData().graph_resources.nodes[1], getData().graph_resources.n_discs, getData().menu_elements.show_graph, getData().menu_elements.level, getData().fonts.font, getData().menu_elements.change_color_type, getData().menu_elements.show_graph_sum_of_loss, getData().menu_elements.show_endgame_error, getData().menu_elements.show_endgame_error_40_to_60, graph_highlight_n_discs, graph_value_start_n_discs);
 
         // info drawing
         int playing_mode = PLAYING_MODE_NONE;
@@ -364,7 +463,15 @@ public:
                 playing_mode = PLAYING_MODE_ANALYZING;
             }
         }
-        draw_info(getData().colors, getData().history_elem, getData().fonts, getData().menu_elements, pausing_in_pass, principal_variation, getData().forced_openings.is_forced(getData().history_elem.board), playing_mode);
+        int64_t display_black_time_msec;
+        int64_t display_white_time_msec;
+        get_display_timer_values(&display_black_time_msec, &display_white_time_msec);
+        const uint64_t timer_limit_msec = get_timer_time_limit_msec();
+        const bool black_time_limit_reached = timer_limit_msec > 0ULL && display_black_time_msec >= 0 && static_cast<uint64_t>(display_black_time_msec) >= timer_limit_msec;
+        const bool white_time_limit_reached = timer_limit_msec > 0ULL && display_white_time_msec >= 0 && static_cast<uint64_t>(display_white_time_msec) >= timer_limit_msec;
+        int forced_opening_status = get_forced_opening_status_for_display();
+        draw_info(getData().colors, getData().history_elem, getData().fonts, getData().menu_elements, pausing_in_pass, principal_variation, forced_opening_status, playing_mode, display_black_time_msec, display_white_time_msec, black_time_limit_reached, white_time_limit_reached);
+        update_timer_control_buttons();
 
         // draw local strategy policy
         if (ai_status.local_strategy_policy_done_level > 0 && getData().menu_elements.show_ai_focus && !local_strategy_ignore && !getData().menu.active()) {
@@ -375,6 +482,7 @@ public:
         if (getData().menu_elements.show_opening_on_cell && !getData().menu.active()) {
             draw_opening_on_cell();
         }
+        update_shortcut_buttons(false);
 
         // menu
         bool draw_menu_flag = (taking_screen_shot_state == 0) && !changing_book_by_right_click;
@@ -385,7 +493,9 @@ public:
             menu_display();
             menu_manipulate();
             menu_in_out();
+#ifndef NO_BOOK
             menu_book();
+#endif
             menu_help();
             menu_language();
         }
@@ -414,8 +524,230 @@ public:
     }
 
 private:
+    void reset_turn_timer_anchor() {
+        turn_timer_start_msec = Time::GetMillisec();
+        turn_timer_anchor_board = getData().history_elem.board;
+        turn_timer_anchor_player = getData().history_elem.player;
+        turn_timer_anchor_branch = getData().graph_resources.branch;
+    }
+
+    void reset_turn_timer_state() {
+        turn_timer_paused = true;
+        turn_timer_started = false;
+        reset_turn_timer_anchor();
+    }
+
+    void sync_turn_timer_anchor_if_needed() {
+        if (
+            turn_timer_anchor_board != getData().history_elem.board ||
+            turn_timer_anchor_player != getData().history_elem.player ||
+            turn_timer_anchor_branch != getData().graph_resources.branch
+        ) {
+            reset_turn_timer_anchor();
+        }
+    }
+
+    bool is_turn_timer_countable_position() {
+        bool latest_normal_position =
+            getData().graph_resources.branch == GRAPH_MODE_NORMAL &&
+            getData().graph_resources.nodes[GRAPH_MODE_NORMAL].size() &&
+            getData().history_elem.board == getData().graph_resources.nodes[GRAPH_MODE_NORMAL].back().board;
+        return
+            latest_normal_position &&
+            !need_start_game_button &&
+            !pausing_in_pass &&
+            !changing_scene &&
+            !getData().history_elem.board.is_end();
+    }
+
+    void get_display_timer_values(int64_t* black_time_msec, int64_t* white_time_msec) {
+        *black_time_msec = getData().history_elem.black_time_msec;
+        *white_time_msec = getData().history_elem.white_time_msec;
+        bool timer_running = is_turn_timer_countable_position() && !turn_timer_paused;
+        if (timer_running) {
+            sync_turn_timer_anchor_if_needed();
+            int64_t elapsed = static_cast<int64_t>(Time::GetMillisec()) - static_cast<int64_t>(turn_timer_start_msec);
+            if (elapsed < 0) {
+                elapsed = 0;
+            }
+            elapsed = (elapsed / 1000) * 1000;
+            if (getData().history_elem.player == BLACK) {
+                *black_time_msec += elapsed;
+            } else {
+                *white_time_msec += elapsed;
+            }
+        }
+    }
+
+    int get_forced_opening_status_for_display() {
+        if (!getData().menu_elements.force_specified_openings) {
+            forced_opening_finished_latched = false;
+            return FORCED_OPENING_STATUS_NONE;
+        }
+        // Before the game starts (start button visible), do not show out/finished states yet.
+        if (need_start_game_button) {
+            forced_opening_finished_latched = false;
+            return FORCED_OPENING_STATUS_NONE;
+        }
+        Board board = getData().history_elem.board;
+        if (getData().forced_openings.has_forced_move(board)) {
+            forced_opening_finished_latched = false;
+            return FORCED_OPENING_STATUS_ACTIVE;
+        }
+        if (getData().forced_openings.is_forced(board)) {
+            forced_opening_finished_latched = true;
+            return FORCED_OPENING_STATUS_FINISHED;
+        }
+        if (forced_opening_finished_latched) {
+            return FORCED_OPENING_STATUS_FINISHED;
+        }
+        return FORCED_OPENING_STATUS_OUT;
+    }
+
+    int get_current_history_node_idx() {
+        // node_find() matches by disc count, so verify the exact board/player before writing timer values.
+        int node_idx = getData().graph_resources.node_find(getData().graph_resources.branch, getData().history_elem.board.n_discs());
+        if (node_idx == -1) {
+            return -1;
+        }
+        const History_elem& node = getData().graph_resources.nodes[getData().graph_resources.branch][node_idx];
+        if (node.board != getData().history_elem.board || node.player != getData().history_elem.player) {
+            return -1;
+        }
+        return node_idx;
+    }
+
+    void sync_current_timer_to_graph_node(int node_idx) {
+        if (node_idx != -1) {
+            getData().graph_resources.nodes[getData().graph_resources.branch][node_idx].black_time_msec = getData().history_elem.black_time_msec;
+            getData().graph_resources.nodes[getData().graph_resources.branch][node_idx].white_time_msec = getData().history_elem.white_time_msec;
+        }
+    }
+
+    void add_elapsed_time_to_current_player(int node_idx) {
+        sync_turn_timer_anchor_if_needed();
+        if (turn_timer_paused || !is_turn_timer_countable_position()) {
+            return;
+        }
+        int64_t elapsed = static_cast<int64_t>(Time::GetMillisec()) - static_cast<int64_t>(turn_timer_start_msec);
+        if (elapsed < 0) {
+            elapsed = 0;
+        }
+        if (getData().history_elem.player == BLACK) {
+            getData().history_elem.black_time_msec += elapsed;
+        } else {
+            getData().history_elem.white_time_msec += elapsed;
+        }
+        sync_current_timer_to_graph_node(node_idx);
+    }
+
+    void settle_turn_timer_if_countable() {
+        if (turn_timer_paused || !is_turn_timer_countable_position()) {
+            reset_turn_timer_anchor();
+            return;
+        }
+        add_elapsed_time_to_current_player(get_current_history_node_idx());
+        reset_turn_timer_anchor();
+    }
+
+    void pause_turn_timer() {
+        if (turn_timer_paused) {
+            return;
+        }
+        add_elapsed_time_to_current_player(get_current_history_node_idx());
+        turn_timer_paused = true;
+        reset_turn_timer_anchor();
+    }
+
+    void start_turn_timer() {
+        turn_timer_paused = false;
+        turn_timer_started = true;
+        reset_turn_timer_anchor();
+    }
+
+    void reset_turn_timer_values() {
+        getData().history_elem.black_time_msec = 0;
+        getData().history_elem.white_time_msec = 0;
+        for (int branch = 0; branch < 2; ++branch) {
+            for (History_elem& node : getData().graph_resources.nodes[branch]) {
+                node.black_time_msec = 0;
+                node.white_time_msec = 0;
+            }
+        }
+        reset_turn_timer_anchor();
+    }
+
+    bool is_current_player_ai_controlled() {
+        if (putting_1_move_by_ai) {
+            return true;
+        }
+        return
+            (getData().history_elem.player == BLACK && getData().menu_elements.ai_put_black) ||
+            (getData().history_elem.player == WHITE && getData().menu_elements.ai_put_white);
+    }
+
+    void update_auto_ai_turn_timer() {
+        const bool should_auto_run = getData().menu_elements.show_timer && is_current_player_ai_controlled() && is_turn_timer_countable_position();
+        if (should_auto_run && turn_timer_paused && !turn_timer_started) {
+            start_turn_timer();
+        }
+    }
+
+    uint64_t get_timer_time_limit_msec() const {
+        const int limit_min = std::clamp(getData().menu_elements.timer_time_limit_min, TIMER_TIME_LIMIT_MIN, TIMER_TIME_LIMIT_MAX);
+        return limit_min <= TIMER_TIME_LIMIT_NONE ? 0ULL : static_cast<uint64_t>(limit_min) * 60ULL * 1000ULL;
+    }
+
+    void init_timer_control_buttons() {
+        timer_start_button.init(TIMER_START_BUTTON_SX, TIMER_START_BUTTON_SY, TIMER_CONTROL_BUTTON_WIDTH, TIMER_CONTROL_BUTTON_HEIGHT, TIMER_CONTROL_BUTTON_RADIUS, language.get("info", "timer_start"), TIMER_CONTROL_BUTTON_FONT_SIZE, getData().fonts.font, getData().colors.white, getData().colors.black);
+        timer_pause_button.init(TIMER_PAUSE_BUTTON_SX, TIMER_PAUSE_BUTTON_SY, TIMER_CONTROL_BUTTON_WIDTH, TIMER_CONTROL_BUTTON_HEIGHT, TIMER_CONTROL_BUTTON_RADIUS, language.get("info", "timer_pause"), TIMER_CONTROL_BUTTON_FONT_SIZE, getData().fonts.font, getData().colors.white, getData().colors.black);
+        timer_reset_button.init(TIMER_RESET_BUTTON_SX, TIMER_RESET_BUTTON_SY, TIMER_CONTROL_BUTTON_WIDTH, TIMER_CONTROL_BUTTON_HEIGHT, TIMER_CONTROL_BUTTON_RADIUS, language.get("info", "timer_reset"), TIMER_CONTROL_BUTTON_FONT_SIZE, getData().fonts.font, getData().colors.white, getData().colors.black);
+    }
+
+    void update_timer_control_buttons() {
+        if (!getData().menu_elements.show_timer || getData().menu_elements.show_ai_focus) {
+            return;
+        }
+        timer_start_button.move(TIMER_START_BUTTON_SX, TIMER_START_BUTTON_SY);
+        timer_pause_button.move(TIMER_PAUSE_BUTTON_SX, TIMER_PAUSE_BUTTON_SY);
+        timer_reset_button.move(TIMER_RESET_BUTTON_SX, TIMER_RESET_BUTTON_SY);
+
+        const bool menu_active = getData().menu.active();
+        const bool countable_position = is_turn_timer_countable_position();
+        if (menu_active || !turn_timer_paused || !countable_position) {
+            timer_start_button.disable();
+        } else {
+            timer_start_button.enable();
+        }
+        if (menu_active || turn_timer_paused || !countable_position) {
+            timer_pause_button.disable();
+        } else {
+            timer_pause_button.enable();
+        }
+        if (menu_active) {
+            timer_reset_button.disable();
+        } else {
+            timer_reset_button.enable();
+        }
+
+        timer_start_button.draw();
+        timer_pause_button.draw();
+        timer_reset_button.draw();
+
+        if (!menu_active && turn_timer_paused && timer_start_button.clicked()) {
+            start_turn_timer();
+        }
+        if (!menu_active && !turn_timer_paused && countable_position && timer_pause_button.clicked()) {
+            pause_turn_timer();
+        }
+        if (!menu_active && timer_reset_button.clicked()) {
+            reset_turn_timer_values();
+        }
+    }
+
     void reset_ai() {
         ai_status.ai_thinking = false;
+        putting_1_move_by_ai = false;
         if (ai_status.ai_future.valid()) {
             ai_status.ai_future.get();
         }
@@ -464,12 +796,66 @@ private:
         }
     }
 
+#ifndef NO_BOOK
     void reset_book_additional_features() {
-        umigame_status.umigame_calculated = false;
-        umigame_status.umigame_calculating = false;
+        reset_umigame_calculation_status();
         book_accuracy_status.book_accuracy_calculated = false;
         book_accuracy_status.book_accuracy_calculating = false;
     }
+
+    void reset_umigame_calculation_status() {
+        umigame_status.umigame_calculated = false;
+        umigame_status.umigame_calculating = false;
+        ++umigame_status.request_id;
+        clear_umigame_values();
+    }
+
+    void clear_umigame_values() {
+        for (int i = 0; i < HW2; ++i) {
+            umigame_status.umigame[i] = Umigame_result();
+        }
+    }
+
+    Umigame_condition get_menu_umigame_condition() {
+        return Umigame_condition(
+            umigame_score_slider_to_score(getData().menu_elements.umigame_value_score_min),
+            umigame_score_slider_to_score(getData().menu_elements.umigame_value_score_max),
+            umigame_integration_error_slider_to_error(getData().menu_elements.umigame_value_integration_error)
+        );
+    }
+
+    void apply_umigame_value_settings(int depth, const Umigame_condition& condition) {
+        reset_umigame_calculation_status();
+        umigame.delete_all();
+        umigame_value_applied_depth = depth;
+        umigame_value_applied_condition = condition;
+        umigame_value_has_pending_setting = false;
+    }
+
+    void update_umigame_value_settings() {
+        const int depth = getData().menu_elements.umigame_value_depth;
+        const Umigame_condition condition = get_menu_umigame_condition();
+        if (umigame_value_applied_depth == 0) {
+            apply_umigame_value_settings(depth, condition);
+            return;
+        }
+        if (umigame_value_applied_depth == depth && umigame_value_applied_condition == condition) {
+            umigame_value_has_pending_setting = false;
+            return;
+        }
+        if (!umigame_value_has_pending_setting ||
+            umigame_value_pending_depth != depth ||
+            umigame_value_pending_condition != condition) {
+            umigame_value_has_pending_setting = true;
+            umigame_value_pending_depth = depth;
+            umigame_value_pending_condition = condition;
+            umigame_value_setting_changed_msec = tim();
+        }
+        if (tim() - umigame_value_setting_changed_msec >= UMIGAME_VALUE_SETTING_DEBOUNCE_MSEC) {
+            apply_umigame_value_settings(umigame_value_pending_depth, umigame_value_pending_condition);
+        }
+    }
+#endif
 
     void reset_random_board_generator() {
         ai_status.random_board_generator_calculating = false;
@@ -480,7 +866,10 @@ private:
 
     void stop_calculating() {
         std::cerr << "terminating calculation" << std::endl;
+        display_stability.stop();
+        prediction.stop();
         global_searching = false;
+        clear_interrupted_calculation_flags();
         if (ai_status.ai_future.valid()) {
             std::cerr << "terminating AI" << std::endl;
             ai_status.ai_future.get();
@@ -499,18 +888,21 @@ private:
                 ai_status.analyze_future[i].get();
             }
         }
+#ifndef NO_BOOK
         std::cerr << "terminating umigame value" << std::endl;
-        for (int i = 0; i < HW2; ++i) {
-            if (umigame_status.umigame_future[i].valid()) {
-                umigame_status.umigame_future[i].get();
+        for (Umigame_future_job& job: umigame_status.umigame_future_jobs) {
+            if (job.future.valid()) {
+                job.future.get();
             }
         }
+        umigame_status.umigame_future_jobs.clear();
         std::cerr << "terminating book accuracy" << std::endl;
         for (int i = 0; i < HW2; ++i) {
             if (book_accuracy_status.book_accuracy_future[i].valid()) {
                 book_accuracy_status.book_accuracy_future[i].get();
             }
         }
+#endif
         std::cerr << "calculation terminated" << std::endl;
         reset_ai();
         reset_hint();
@@ -518,82 +910,219 @@ private:
         reset_local_strategy();
         reset_local_strategy_policy();
         reset_analyze();
+#ifndef NO_BOOK
         reset_book_additional_features();
+#endif
         reset_random_board_generator();
         std::cerr << "reset all calculations" << std::endl;
     }
 
     void resume_calculating() {
+        // Keep cancellation asserted until the old generator has exited.
+        if (random_board_generation_interrupted) {
+            reset_random_board_generator();
+        }
         global_searching = true;
+        restart_interrupted_calculations();
+    }
+
+    void pause_calculating() {
+        display_stability.stop();
+        prediction.stop();
+        ai_calculation_interrupted |= ai_status.ai_thinking;
+        hint_calculation_interrupted |= ai_status.hint_calculating;
+        analyze_calculation_interrupted |= ai_status.analyzing;
+        pv_calculation_interrupted |= ai_status.pv_calculating;
+        local_strategy_calculation_interrupted |= ai_status.local_strategy_calculating;
+        local_strategy_policy_calculation_interrupted |= ai_status.local_strategy_policy_calculating;
+#ifndef NO_BOOK
+        umigame_calculation_interrupted |= umigame_status.umigame_calculating;
+        book_accuracy_calculation_interrupted |= book_accuracy_status.book_accuracy_calculating;
+#endif
+        random_board_generation_interrupted |= ai_status.random_board_generator_calculating;
+        ai_status.random_board_generator_calculating = false;
+        global_searching = false;
+    }
+
+    void clear_interrupted_calculation_flags() {
+        ai_calculation_interrupted = false;
+        hint_calculation_interrupted = false;
+        analyze_calculation_interrupted = false;
+        pv_calculation_interrupted = false;
+        local_strategy_calculation_interrupted = false;
+        local_strategy_policy_calculation_interrupted = false;
+#ifndef NO_BOOK
+        umigame_calculation_interrupted = false;
+        book_accuracy_calculation_interrupted = false;
+#endif
+        random_board_generation_interrupted = false;
+    }
+
+    void restart_interrupted_calculations() {
+        if (random_board_generation_interrupted) {
+            random_board_generation_interrupted = false;
+            start_random_board_generation();
+        }
+        if (hint_calculation_interrupted && !ai_status.hint_calculating) {
+            ai_status.hint_calculated = false;
+            hint_calculation_interrupted = false;
+        }
+        if (pv_calculation_interrupted && !ai_status.pv_calculating) {
+            ai_status.pv_calculated = false;
+            pv_calculation_interrupted = false;
+        }
+        if (local_strategy_calculation_interrupted && !ai_status.local_strategy_calculating) {
+            ai_status.local_strategy_calculated = false;
+            local_strategy_calculation_interrupted = false;
+        }
+        if (local_strategy_policy_calculation_interrupted && !ai_status.local_strategy_policy_calculating) {
+            ai_status.local_strategy_policy_calculated = false;
+            local_strategy_policy_calculation_interrupted = false;
+        }
+#ifndef NO_BOOK
+        if (umigame_calculation_interrupted && !umigame_status.umigame_calculating) {
+            umigame_status.umigame_calculated = false;
+            umigame_calculation_interrupted = false;
+        }
+        if (book_accuracy_calculation_interrupted && !book_accuracy_status.book_accuracy_calculating) {
+            book_accuracy_status.book_accuracy_calculated = false;
+            book_accuracy_calculation_interrupted = false;
+        }
+#endif
+    }
+
+    bool load_ai_profile_shortcut(const String& shortcut_name) {
+        if (!is_ai_profile_shortcut_name(shortcut_name)) {
+            return false;
+        }
+
+        const String profile_file = get_ai_profile_file_name_from_shortcut_name(shortcut_name);
+        const String profile_path = get_ai_settings_file_path(getData().directories, profile_file);
+        AI_profile_values values = to_ai_profile_values(getData().menu_elements);
+        String profile_name;
+        if (!load_ai_profile_values(profile_path, &values, &profile_name)) {
+            std::cerr << "failed to load AI profile shortcut: " << profile_file.narrow() << std::endl;
+            return false;
+        }
+
+        stop_calculating();
+        apply_ai_profile_values(values, &getData().menu_elements);
+        apply_ai_profile_values(values, &getData().settings);
+        getData().settings.ai_profile_file = profile_file.narrow();
+        getData().settings.ai_profile_name = profile_name.toUTF8();
+        resume_calculating();
+        return true;
+    }
+
+    bool load_display_profile_shortcut(const String& shortcut_name) {
+        if (!is_display_profile_shortcut_name(shortcut_name)) {
+            return false;
+        }
+
+        const String profile_file = get_display_profile_file_name_from_shortcut_name(shortcut_name);
+        const String profile_path = get_display_settings_file_path(getData().directories, profile_file);
+        Display_profile_values values = to_display_profile_values(getData().menu_elements);
+        String profile_name;
+        if (!load_display_profile_values(profile_path, &values, &profile_name)) {
+            std::cerr << "failed to load display profile shortcut: " << profile_file.narrow() << std::endl;
+            return false;
+        }
+
+        stop_calculating();
+        apply_display_profile_values(values, &getData().menu_elements);
+        apply_display_profile_values(values, &getData().settings);
+        getData().settings.display_profile_file = profile_file.narrow();
+        getData().settings.display_profile_name = profile_name.toUTF8();
+        resume_calculating();
+        return true;
+    }
+
+    // Leaves the main scene for another scene (stops the running calculations first).
+    // These four lines were repeated for every menu item that opens a scene.
+    void change_scene_from_main(const String& scene_name) {
+        changing_scene = true;
+        stop_calculating();
+        resume_calculating();
+        changeScene(scene_name, SCENE_FADE_TIME);
+    }
+
+    // Starts a new game from the initial position.
+    // The four "new game" menu items had the same 15 lines and differed only in the side(s) played by the AI.
+    void start_new_game(bool ai_put_black, bool ai_put_white) {
+        stop_calculating();
+        getData().history_elem.reset();
+        getData().graph_resources.init();
+        getData().graph_resources.nodes[getData().graph_resources.branch].emplace_back(getData().history_elem);
+        getData().game_information.init();
+        forced_opening_finished_latched = false;
+        turn_timer_paused = true;
+        turn_timer_started = false;
+        reset_turn_timer_anchor();
+        getData().menu_elements.ai_put_black = ai_put_black;
+        getData().menu_elements.ai_put_white = ai_put_white;
+        resume_calculating();
+        need_start_game_button_calculation();
+        pausing_in_pass = false;
+    }
+
+    // Rotates / mirrors the current position and every position of the history.
+    // convert_board: the Board member function to apply
+    // convert_cell: where a move (policy, 0..63) goes
+    // The seven conversions of the menu had the same 30 lines and differed only in these two.
+    template <class Convert_cell>
+    void convert_all_positions(void (Board::*convert_board)(), Convert_cell convert_cell) {
+        auto convert_elem = [&](History_elem& elem) {
+            (elem.board.*convert_board)();
+            if (0 <= elem.policy && elem.policy < HW2) {
+                elem.policy = convert_cell(elem.policy);
+            }
+            if (0 <= elem.next_policy && elem.next_policy < HW2) {
+                elem.next_policy = convert_cell(elem.next_policy);
+            }
+        };
+        stop_calculating();
+        convert_elem(getData().history_elem);
+        for (int i = 0; i < 2; ++i) {
+            for (History_elem& node : getData().graph_resources.nodes[i]) {
+                convert_elem(node);
+            }
+        }
+        resume_calculating();
     }
 
     void menu_game() {
         if (getData().menu_elements.start_game || shortcut_key == U"new_game") {
-            stop_calculating();
-            getData().history_elem.reset();
-            getData().graph_resources.init();
-            getData().graph_resources.nodes[getData().graph_resources.branch].emplace_back(getData().history_elem);
-            getData().game_information.init();
-            getData().menu_elements.ai_put_black = false;
-            getData().menu_elements.ai_put_white = false;
-            resume_calculating();
-            need_start_game_button_calculation();
-            pausing_in_pass = false;
+            start_new_game(false, false);
         }
         if (getData().menu_elements.start_game_human_black || shortcut_key == U"new_game_human_black") {
-            stop_calculating();
-            getData().history_elem.reset();
-            getData().graph_resources.init();
-            getData().graph_resources.nodes[getData().graph_resources.branch].emplace_back(getData().history_elem);
-            getData().game_information.init();
-            getData().menu_elements.ai_put_black = false;
-            getData().menu_elements.ai_put_white = true;
-            resume_calculating();
-            need_start_game_button_calculation();
-            pausing_in_pass = false;
+            start_new_game(false, true);
         }
         if (getData().menu_elements.start_game_human_white || shortcut_key == U"new_game_human_white") {
-            stop_calculating();
-            getData().history_elem.reset();
-            getData().graph_resources.init();
-            getData().graph_resources.nodes[getData().graph_resources.branch].emplace_back(getData().history_elem);
-            getData().game_information.init();
-            getData().menu_elements.ai_put_black = true;
-            getData().menu_elements.ai_put_white = false;
-            resume_calculating();
-            need_start_game_button_calculation();
-            pausing_in_pass = false;
+            start_new_game(true, false);
         }
         if (getData().menu_elements.start_selfplay || shortcut_key == U"new_selfplay") {
-            stop_calculating();
-            getData().history_elem.reset();
-            getData().graph_resources.init();
-            getData().graph_resources.nodes[getData().graph_resources.branch].emplace_back(getData().history_elem);
-            getData().game_information.init();
-            getData().menu_elements.ai_put_black = true;
-            getData().menu_elements.ai_put_white = true;
-            resume_calculating();
-            need_start_game_button_calculation();
-            pausing_in_pass = false;
+            start_new_game(true, true);
         }
-        if ((getData().menu_elements.analyze || shortcut_key == U"analyze") && !ai_status.ai_thinking && !ai_status.analyzing) {
+        if ((getData().menu_elements.analyze || shortcut_key == U"analyze") && !is_ai_search_running() && !is_analysis_running()) {
             stop_calculating();
             resume_calculating();
             init_analyze();
         }
         if (getData().menu_elements.game_information || shortcut_key == U"game_information") {
-            changing_scene = true;
-            stop_calculating();
-            resume_calculating();
-            changeScene(U"Game_information_scene", SCENE_FADE_TIME);
+            change_scene_from_main(U"Game_information_scene");
             return;
         }
     }
 
     void menu_setting() {
+        if (load_ai_profile_shortcut(shortcut_key)) {
+            return;
+        }
+#ifndef NO_BOOK
         if (shortcut_key == U"use_book") {
             getData().menu_elements.use_book = !getData().menu_elements.use_book;
         }
+#endif
         if (shortcut_key == U"accept_ai_loss") {
             getData().menu_elements.accept_ai_loss = !getData().menu_elements.accept_ai_loss;
         }
@@ -610,22 +1139,84 @@ private:
             getData().menu_elements.force_specified_openings = !getData().menu_elements.force_specified_openings;
         }
         if (getData().menu_elements.opening_setting || shortcut_key == U"opening_setting") {
-            changing_scene = true;
-            stop_calculating();
-            resume_calculating();
-            changeScene(U"Opening_setting", SCENE_FADE_TIME);
+            change_scene_from_main(U"Opening_setting");
+            return;
+        }
+        if (getData().menu_elements.ai_loss_graph_setting) {
+            change_scene_from_main(U"AI_loss_graph_setting");
+            return;
+        }
+        if (getData().menu_elements.ai_profile_load || shortcut_key == U"ai_profile_load") {
+            change_scene_from_main(U"AI_profile_load");
             return;
         }
         if (getData().menu_elements.shortcut_key_setting || shortcut_key == U"shortcut_key_setting") {
-            changing_scene = true;
-            stop_calculating();
-            resume_calculating();
-            changeScene(U"Shortcut_key_setting", SCENE_FADE_TIME);
+            change_scene_from_main(U"Shortcut_key_setting");
+            return;
+        }
+        if (getData().menu_elements.shortcut_button_setting || shortcut_key == U"shortcut_button_setting") {
+            change_scene_from_main(U"Shortcut_button_setting");
+            return;
+        }
+        if (getData().menu_elements.mouse_additional_button_setting || shortcut_key == U"mouse_additional_button_setting") {
+            change_scene_from_main(U"Mouse_additional_button_setting");
             return;
         }
     }
 
+    void update_shortcut_buttons(bool allow_trigger) {
+        if ((int)shortcut_buttons_grid.size() != SHORTCUT_BUTTON_GRID_COUNT) {
+            return;
+        }
+        for (int i = 0; i < SHORTCUT_BUTTON_GRID_COUNT; ++i) {
+            int x = SHORTCUT_BUTTON_GRID_ORIGIN_SX + (i % SHORTCUT_BUTTON_GRID_COLS) * (SHORTCUT_BUTTON_GRID_BUTTON_SIZE + SHORTCUT_BUTTON_GRID_GAP_X);
+            int y = SHORTCUT_BUTTON_GRID_ORIGIN_SY + (i / SHORTCUT_BUTTON_GRID_COLS) * (SHORTCUT_BUTTON_GRID_BUTTON_SIZE + SHORTCUT_BUTTON_GRID_GAP_Y);
+            shortcut_buttons_grid[i].move(x, y);
+            String function_name = shortcut_buttons.get_function(i);
+            bool assigned = function_name != U"";
+            if (assigned) {
+                shortcut_buttons_grid[i].button_color = getData().colors.white;
+                shortcut_buttons_grid[i].font_color = getData().colors.black;
+                if (getData().menu.active()) {
+                    shortcut_buttons_grid[i].disable_notransparent();
+                } else {
+                    shortcut_buttons_grid[i].enable();
+                }
+            } else {
+                shortcut_buttons_grid[i].button_color = getData().colors.gray;
+                shortcut_buttons_grid[i].font_color = getData().colors.white;
+                shortcut_buttons_grid[i].disable_notransparent();
+            }
+            shortcut_buttons_grid[i].draw();
+            if (allow_trigger && assigned && !getData().menu.active() && shortcut_buttons_grid[i].clicked()) {
+                shortcut_key = function_name;
+                shortcut_key_pressed = function_name;
+            }
+        }
+    }
+
+    void update_mouse_additional_buttons() {
+        for (int i = 0; i < MOUSE_ADDITIONAL_BUTTON_COUNT; ++i) {
+            String function_name = mouse_additional_buttons.get_function(i);
+            if (function_name == U"") {
+                continue;
+            }
+            if (mouse_additional_buttons.is_button_down(i)) {
+                shortcut_key = function_name;
+                shortcut_key_pressed = function_name;
+                return;
+            }
+        }
+    }
+
     void menu_display() {
+        if (load_display_profile_shortcut(shortcut_key)) {
+            return;
+        }
+        if (getData().menu_elements.display_profile_load || shortcut_key == U"display_profile_load") {
+            change_scene_from_main(U"Display_profile_load");
+            return;
+        }
         // on cells
         if (shortcut_key == U"show_legal") {
             getData().menu_elements.show_legal = !getData().menu_elements.show_legal;
@@ -639,24 +1230,31 @@ private:
         if (shortcut_key == U"show_value_when_ai_calculating") {
             getData().menu_elements.show_value_when_ai_calculating = !getData().menu_elements.show_value_when_ai_calculating;
         }
+#ifndef NO_BOOK
         if (shortcut_key == U"show_umigame_value") {
             getData().menu_elements.use_umigame_value = !getData().menu_elements.use_umigame_value;
         }
+#endif
         if (shortcut_key == U"show_opening_on_cell") {
             getData().menu_elements.show_opening_on_cell = !getData().menu_elements.show_opening_on_cell;
         }
         if (shortcut_key == U"show_next_move") {
             getData().menu_elements.show_next_move = !getData().menu_elements.show_next_move;
         }
+#ifndef NO_BOOK
         if (shortcut_key == U"show_book_accuracy") {
             getData().menu_elements.show_book_accuracy = !getData().menu_elements.show_book_accuracy;
         }
+#endif
         if (shortcut_key == U"hint_colorize") {
             getData().menu_elements.hint_colorize = !getData().menu_elements.hint_colorize;
         }
         // on discs
         if (shortcut_key == U"show_last_move") {
             getData().menu_elements.show_last_move = !getData().menu_elements.show_last_move;
+        }
+        if (shortcut_key == U"show_endgame_prediction") {
+            getData().menu_elements.show_endgame_prediction = !getData().menu_elements.show_endgame_prediction;
         }
         if (shortcut_key == U"show_stable_discs") {
             getData().menu_elements.show_stable_discs = !getData().menu_elements.show_stable_discs;
@@ -679,6 +1277,9 @@ private:
         if (shortcut_key == U"show_principal_variation") {
             getData().menu_elements.show_principal_variation = !getData().menu_elements.show_principal_variation;
         }
+        if (shortcut_key == U"show_timer") {
+            getData().menu_elements.show_timer = !getData().menu_elements.show_timer;
+        }
         // graph area
         if (shortcut_key == U"show_graph") {
             getData().menu_elements.show_graph = !getData().menu_elements.show_graph;
@@ -690,6 +1291,9 @@ private:
         if (shortcut_key == U"show_graph_sum_of_loss") {
             getData().menu_elements.show_graph_value = false;
             getData().menu_elements.show_graph_sum_of_loss = true;
+        }
+        if (shortcut_key == U"show_random_board_graph") {
+            getData().menu_elements.show_random_board_graph = !getData().menu_elements.show_random_board_graph;
         }
         if (shortcut_key == U"show_endgame_error") {
             getData().menu_elements.show_endgame_error = !getData().menu_elements.show_endgame_error;
@@ -711,28 +1315,13 @@ private:
 
     void menu_manipulate() {
         if (getData().menu_elements.stop_calculating || shortcut_key == U"stop_calculating") {
-            stop_calculating();
-            
-            // ignore recalculate hint
-            ai_status.hint_calculated = true;
-
-            // stop pv calculation
-            ai_status.pv_calculated = true;
-
-            // stop local strategy
-            ai_status.local_strategy_calculated = true;
-            
-            // If it's AI's turn, stop AI
-            if (
-                (getData().history_elem.player == BLACK && getData().menu_elements.ai_put_black) || 
-                (getData().history_elem.player == WHITE && getData().menu_elements.ai_put_white)
-            ) {
-                need_start_game_button_calculation();
-            }
+            pause_calculating();
+        }
+        if (getData().menu_elements.resume_calculating || shortcut_key == U"resume_calculating") {
             resume_calculating();
         }
-        if (!ai_status.analyzing) {
-            if ((getData().menu_elements.put_1_move_by_ai || shortcut_key == U"put_1_move_by_ai") && !ai_status.ai_thinking) {
+        if (!is_analysis_running()) {
+            if ((getData().menu_elements.put_1_move_by_ai || shortcut_key == U"put_1_move_by_ai") && !is_ai_search_running()) {
                 stop_calculating();
                 resume_calculating();
                 putting_1_move_by_ai = true;
@@ -756,12 +1345,30 @@ private:
                 int n_discs_before = getData().history_elem.board.n_discs();
                 while (getData().graph_resources.nodes[getData().graph_resources.branch].back().board.n_discs() >= n_discs_before && 
                     ((getData().graph_resources.branch == GRAPH_MODE_NORMAL && getData().graph_resources.nodes[GRAPH_MODE_NORMAL].size() > 1) || (getData().graph_resources.branch == GRAPH_MODE_INSPECT && getData().graph_resources.nodes[GRAPH_MODE_INSPECT].size() > 0))) {
+                    const int removed_n_discs = getData().graph_resources.nodes[getData().graph_resources.branch].back().board.n_discs();
                     getData().graph_resources.nodes[getData().graph_resources.branch].pop_back();
                     History_elem n_history_elem = getData().history_elem;
                     if (getData().graph_resources.branch == GRAPH_MODE_INSPECT && getData().graph_resources.nodes[GRAPH_MODE_INSPECT].size() == 0) {
+                        // The last move of the variation (inspection branch) was taken back: return to the
+                        // position of the main line where the variation started, and stop there.
+                        // This used to continue with the main-line node that has as many discs as the removed
+                        // node: its next_policy was cleared, and because the branch is now the main line and
+                        // all its later nodes have at least n_discs_before discs, the loop went on and removed
+                        // the whole rest of the main line (the game after the fork was lost).
+                        // It also indexed nodes[0][-1] when the main line has no node with that disc count.
                         getData().graph_resources.branch = GRAPH_MODE_NORMAL;
-                        getData().graph_resources.nodes[GRAPH_MODE_NORMAL][getData().graph_resources.node_find(0, getData().history_elem.board.n_discs())].next_policy = -1;
-                        n_history_elem = getData().graph_resources.nodes[0][getData().graph_resources.node_find(0, getData().history_elem.board.n_discs())];
+                        const std::vector<History_elem>& main_line = getData().graph_resources.nodes[GRAPH_MODE_NORMAL];
+                        int fork_parent_idx = 0;
+                        for (int i = 0; i < (int)main_line.size(); ++i) {
+                            if (main_line[i].board.n_discs() < removed_n_discs) {
+                                fork_parent_idx = i;
+                            }
+                        }
+                        getData().history_elem = main_line[fork_parent_idx];
+                        getData().graph_resources.n_discs = getData().history_elem.board.n_discs();
+                        stop_calculating();
+                        resume_calculating();
+                        break;
                     } else {
                         getData().graph_resources.nodes[getData().graph_resources.branch].back().next_policy = -1;
                         n_history_elem = getData().graph_resources.nodes[getData().graph_resources.branch].back();
@@ -772,17 +1379,43 @@ private:
                     stop_calculating();
                     resume_calculating();
                 }
+                update_xot_start_n_discs(&getData().graph_resources);
                 need_start_game_button_calculation();
+            }
+            if (getData().menu_elements.go_to_first_position || shortcut_key == U"go_to_first_position") {
+                stop_calculating();
+                getData().graph_resources.n_discs = getData().graph_resources.nodes[GRAPH_MODE_NORMAL][0].board.n_discs();
+                getData().graph_resources.delta = 1;
+                resume_calculating();
+            }
+            if (getData().menu_elements.go_to_last_position || shortcut_key == U"go_to_last_position") {
+                stop_calculating();
+                getData().graph_resources.n_discs = getData().graph_resources.nodes[getData().graph_resources.branch].back().board.n_discs();
+                getData().graph_resources.delta = -1;
+                resume_calculating();
+            }
+            if ((getData().menu_elements.go_to_random_generated_position || shortcut_key == U"go_to_random_generated_position") &&
+                !ai_status.random_board_generator_calculating) {
+                move_to_random_generated_position();
             }
             if (getData().menu_elements.save_this_branch || shortcut_key == U"save_this_branch") {
                 stop_calculating();
                 if (getData().graph_resources.branch == GRAPH_MODE_INSPECT) {
                     std::vector<History_elem> new_branch;
-                    int fork_start_idx = getData().graph_resources.node_find(0, getData().graph_resources.nodes[1].front().board.n_discs());
-                    for (int i = 0; i < fork_start_idx; ++i) {
-                        new_branch.emplace_back(getData().graph_resources.nodes[0][i]);
+                    // Keep the main-line nodes before the first node of the variation.
+                    // This used the index of the main-line node with the same number of discs as that node.
+                    // When the main line has no such node (a position made with "edit board" leaves a gap in
+                    // the disc counts), node_find() returned -1, new_branch stayed empty and
+                    // new_branch.back() crashed. Select the nodes by their number of discs instead.
+                    const int fork_n_discs = getData().graph_resources.nodes[1].front().board.n_discs();
+                    for (const History_elem& elem : getData().graph_resources.nodes[0]) {
+                        if (elem.board.n_discs() < fork_n_discs) {
+                            new_branch.emplace_back(elem);
+                        }
                     }
-                    new_branch.back().next_policy = getData().graph_resources.nodes[1][0].policy;
+                    if (!new_branch.empty()) {
+                        new_branch.back().next_policy = getData().graph_resources.nodes[1][0].policy;
+                    }
                     for (History_elem elem: getData().graph_resources.nodes[1]) {
                         new_branch.emplace_back(elem);
                     }
@@ -805,224 +1438,40 @@ private:
                         getData().graph_resources.n_discs = getData().history_elem.board.n_discs();
                     }
                 }
+                update_xot_start_n_discs(&getData().graph_resources);
                 resume_calculating();
                 need_start_game_button_calculation();
             }
+            if (getData().menu_elements.generate_xot_board || shortcut_key == U"generate_xot_board") {
+                generate_xot_board();
+            }
             if (getData().menu_elements.generate_random_board || shortcut_key == U"generate_random_board") {
-                int light_level = 1;
-                int adjustment_level = 15;
                 stop_calculating();
-                getData().history_elem.reset();
-                getData().graph_resources.init();
-                getData().graph_resources.nodes[getData().graph_resources.branch].emplace_back(getData().history_elem);
-                getData().game_information.init();
-                pausing_in_pass = false;
                 resume_calculating();
-                ai_status.random_board_generator_calculating = true;
-                ai_status.random_board_generator_future = std::async(std::launch::async, random_board_generator, getData().menu_elements.generate_random_board_score_range_min, getData().menu_elements.generate_random_board_score_range_max, getData().menu_elements.generate_random_board_moves, light_level, adjustment_level, &ai_status.random_board_generator_calculating);
+                start_random_board_generation();
             }
         }
+        // policy = y * HW + x (see convert_all_positions())
         if (getData().menu_elements.convert_180 || shortcut_key == U"convert_180") {
-            stop_calculating();
-            getData().history_elem.board.board_rotate_180();
-            if (0 <= getData().history_elem.policy && getData().history_elem.policy < HW2) {
-                getData().history_elem.policy = HW2_M1 - getData().history_elem.policy;
-            }
-            if (0 <= getData().history_elem.next_policy && getData().history_elem.next_policy < HW2) {
-                getData().history_elem.next_policy = HW2_M1 - getData().history_elem.next_policy;
-            }
-            for (int i = 0; i < 2; ++i) {
-                for (int j = 0; j < (int)getData().graph_resources.nodes[i].size(); ++j) {
-                    getData().graph_resources.nodes[i][j].board.board_rotate_180();
-                    if (0 <= getData().graph_resources.nodes[i][j].policy && getData().graph_resources.nodes[i][j].policy < HW2) {
-                        getData().graph_resources.nodes[i][j].policy = HW2_M1 - getData().graph_resources.nodes[i][j].policy;
-                    }
-                    if (0 <= getData().graph_resources.nodes[i][j].next_policy && getData().graph_resources.nodes[i][j].next_policy < HW2) {
-                        getData().graph_resources.nodes[i][j].next_policy = HW2_M1 - getData().graph_resources.nodes[i][j].next_policy;
-                    }
-                }
-            }
-            resume_calculating();
+            convert_all_positions(&Board::board_rotate_180, [](int policy) { return HW2_M1 - policy; });
         }
         if (getData().menu_elements.convert_90_clock || shortcut_key == U"convert_90_clock") {
-            stop_calculating();
-            getData().history_elem.board.board_rotate_270();
-            if (0 <= getData().history_elem.policy && getData().history_elem.policy < HW2) {
-                int y0 = getData().history_elem.policy / HW;
-                int x0 = getData().history_elem.policy % HW;
-                getData().history_elem.policy = x0 * HW + (HW_M1 - y0);
-            }
-            if (0 <= getData().history_elem.next_policy && getData().history_elem.next_policy < HW2) {
-                int y0 = getData().history_elem.next_policy / HW;
-                int x0 = getData().history_elem.next_policy % HW;
-                getData().history_elem.next_policy = x0 * HW + (HW_M1 - y0);
-            }
-            for (int i = 0; i < 2; ++i) {
-                for (int j = 0; j < (int)getData().graph_resources.nodes[i].size(); ++j) {
-                    getData().graph_resources.nodes[i][j].board.board_rotate_270();
-                    if (0 <= getData().graph_resources.nodes[i][j].policy && getData().graph_resources.nodes[i][j].policy < HW2) {
-                        int y0 = getData().graph_resources.nodes[i][j].policy / HW;
-                        int x0 = getData().graph_resources.nodes[i][j].policy % HW;
-                        getData().graph_resources.nodes[i][j].policy = x0 * HW + (HW_M1 - y0);
-                    }
-                    if (0 <= getData().graph_resources.nodes[i][j].next_policy && getData().graph_resources.nodes[i][j].next_policy < HW2) {
-                        int y0 = getData().graph_resources.nodes[i][j].next_policy / HW;
-                        int x0 = getData().graph_resources.nodes[i][j].next_policy % HW;
-                        getData().graph_resources.nodes[i][j].next_policy = x0 * HW + (HW_M1 - y0);
-                    }
-                }
-            }
-            resume_calculating();
+            convert_all_positions(&Board::board_rotate_270, [](int policy) { int x = policy % HW, y = policy / HW; return x * HW + (HW_M1 - y); });
         }
         if (getData().menu_elements.convert_90_anti_clock || shortcut_key == U"convert_90_anti_clock") {
-            stop_calculating();
-            getData().history_elem.board.board_rotate_90();
-            if (0 <= getData().history_elem.policy && getData().history_elem.policy < HW2) {
-                int y0 = getData().history_elem.policy / HW;
-                int x0 = getData().history_elem.policy % HW;
-                getData().history_elem.policy = (HW_M1 - x0) * HW + y0;
-            }
-            if (0 <= getData().history_elem.next_policy && getData().history_elem.next_policy < HW2) {
-                int y0 = getData().history_elem.next_policy / HW;
-                int x0 = getData().history_elem.next_policy % HW;
-                getData().history_elem.next_policy = (HW_M1 - x0) * HW + y0;
-            }
-            for (int i = 0; i < 2; ++i) {
-                for (int j = 0; j < (int)getData().graph_resources.nodes[i].size(); ++j) {
-                    getData().graph_resources.nodes[i][j].board.board_rotate_90();
-                    if (0 <= getData().graph_resources.nodes[i][j].policy && getData().graph_resources.nodes[i][j].policy < HW2) {
-                        int y0 = getData().graph_resources.nodes[i][j].policy / HW;
-                        int x0 = getData().graph_resources.nodes[i][j].policy % HW;
-                        getData().graph_resources.nodes[i][j].policy = (HW_M1 - x0) * HW + y0;
-                    }
-                    if (0 <= getData().graph_resources.nodes[i][j].next_policy && getData().graph_resources.nodes[i][j].next_policy < HW2) {
-                        int y0 = getData().graph_resources.nodes[i][j].next_policy / HW;
-                        int x0 = getData().graph_resources.nodes[i][j].next_policy % HW;
-                        getData().graph_resources.nodes[i][j].next_policy = (HW_M1 - x0) * HW + y0;
-                    }
-                }
-            }
-            resume_calculating();
+            convert_all_positions(&Board::board_rotate_90, [](int policy) { int x = policy % HW, y = policy / HW; return (HW_M1 - x) * HW + y; });
         }
         if (getData().menu_elements.convert_blackline || shortcut_key == U"convert_blackline") {
-            stop_calculating();
-            getData().history_elem.board.board_black_line_mirror();
-            if (0 <= getData().history_elem.policy && getData().history_elem.policy < HW2) {
-                int x = getData().history_elem.policy % HW;
-                int y = getData().history_elem.policy / HW;
-                getData().history_elem.policy = (HW_M1 - x) * HW + (HW_M1 - y);
-            }
-            if (0 <= getData().history_elem.next_policy && getData().history_elem.next_policy < HW2) {
-                int x = getData().history_elem.next_policy % HW;
-                int y = getData().history_elem.next_policy / HW;
-                getData().history_elem.next_policy = (HW_M1 - x) * HW + (HW_M1 - y);
-            }
-            for (int i = 0; i < 2; ++i) {
-                for (int j = 0; j < (int)getData().graph_resources.nodes[i].size(); ++j) {
-                    getData().graph_resources.nodes[i][j].board.board_black_line_mirror();
-                    if (0 <= getData().graph_resources.nodes[i][j].policy && getData().graph_resources.nodes[i][j].policy < HW2) {
-                        int x = getData().graph_resources.nodes[i][j].policy % HW;
-                        int y = getData().graph_resources.nodes[i][j].policy / HW;
-                        getData().graph_resources.nodes[i][j].policy = (HW_M1 - x) * HW + (HW_M1 - y);
-                    }
-                    if (0 <= getData().graph_resources.nodes[i][j].next_policy && getData().graph_resources.nodes[i][j].next_policy < HW2) {
-                        int x = getData().graph_resources.nodes[i][j].next_policy % HW;
-                        int y = getData().graph_resources.nodes[i][j].next_policy / HW;
-                        getData().graph_resources.nodes[i][j].next_policy = (HW_M1 - x) * HW + (HW_M1 - y);
-                    }
-                }
-            }
-            resume_calculating();
+            convert_all_positions(&Board::board_black_line_mirror, [](int policy) { int x = policy % HW, y = policy / HW; return (HW_M1 - x) * HW + (HW_M1 - y); });
         }
         if (getData().menu_elements.convert_whiteline || shortcut_key == U"convert_whiteline") {
-            stop_calculating();
-            getData().history_elem.board.board_white_line_mirror();
-            if (0 <= getData().history_elem.policy && getData().history_elem.policy < HW2) {
-                int x = getData().history_elem.policy % HW;
-                int y = getData().history_elem.policy / HW;
-                getData().history_elem.policy = x * HW + y;
-            }
-            if (0 <= getData().history_elem.next_policy && getData().history_elem.next_policy < HW2) {
-                int x = getData().history_elem.next_policy % HW;
-                int y = getData().history_elem.next_policy / HW;
-                getData().history_elem.next_policy = x * HW + y;
-            }
-            for (int i = 0; i < 2; ++i) {
-                for (int j = 0; j < (int)getData().graph_resources.nodes[i].size(); ++j) {
-                    getData().graph_resources.nodes[i][j].board.board_white_line_mirror();
-                    if (0 <= getData().graph_resources.nodes[i][j].policy && getData().graph_resources.nodes[i][j].policy < HW2) {
-                        int x = getData().graph_resources.nodes[i][j].policy % HW;
-                        int y = getData().graph_resources.nodes[i][j].policy / HW;
-                        getData().graph_resources.nodes[i][j].policy = x * HW + y;
-                    }
-                    if (0 <= getData().graph_resources.nodes[i][j].next_policy && getData().graph_resources.nodes[i][j].next_policy < HW2) {
-                        int x = getData().graph_resources.nodes[i][j].next_policy % HW;
-                        int y = getData().graph_resources.nodes[i][j].next_policy / HW;
-                        getData().graph_resources.nodes[i][j].next_policy = x * HW + y;
-                    }
-                }
-            }
-            resume_calculating();
+            convert_all_positions(&Board::board_white_line_mirror, [](int policy) { int x = policy % HW, y = policy / HW; return x * HW + y; });
         }
         if (getData().menu_elements.convert_horizontal || shortcut_key == U"convert_horizontal") {
-            stop_calculating();
-            getData().history_elem.board.board_horizontal_mirror();
-            if (0 <= getData().history_elem.policy && getData().history_elem.policy < HW2) {
-                int x = getData().history_elem.policy % HW;
-                int y = getData().history_elem.policy / HW;
-                getData().history_elem.policy = y * HW + (HW_M1 - x);
-            }
-            if (0 <= getData().history_elem.next_policy && getData().history_elem.next_policy < HW2) {
-                int x = getData().history_elem.next_policy % HW;
-                int y = getData().history_elem.next_policy / HW;
-                getData().history_elem.next_policy = y * HW + (HW_M1 - x);
-            }
-            for (int i = 0; i < 2; ++i) {
-                for (int j = 0; j < (int)getData().graph_resources.nodes[i].size(); ++j) {
-                    getData().graph_resources.nodes[i][j].board.board_horizontal_mirror();
-                    if (0 <= getData().graph_resources.nodes[i][j].policy && getData().graph_resources.nodes[i][j].policy < HW2) {
-                        int x = getData().graph_resources.nodes[i][j].policy % HW;
-                        int y = getData().graph_resources.nodes[i][j].policy / HW;
-                        getData().graph_resources.nodes[i][j].policy = y * HW + (HW_M1 - x);
-                    }
-                    if (0 <= getData().graph_resources.nodes[i][j].next_policy && getData().graph_resources.nodes[i][j].next_policy < HW2) {
-                        int x = getData().graph_resources.nodes[i][j].next_policy % HW;
-                        int y = getData().graph_resources.nodes[i][j].next_policy / HW;
-                        getData().graph_resources.nodes[i][j].next_policy = y * HW + (HW_M1 - x);
-                    }
-                }
-            }
-            resume_calculating();
+            convert_all_positions(&Board::board_horizontal_mirror, [](int policy) { int x = policy % HW, y = policy / HW; return y * HW + (HW_M1 - x); });
         }
         if (getData().menu_elements.convert_vertical || shortcut_key == U"convert_vertical") {
-            stop_calculating();
-            getData().history_elem.board.board_vertical_mirror();
-            if (0 <= getData().history_elem.policy && getData().history_elem.policy < HW2) {
-                int x = getData().history_elem.policy % HW;
-                int y = getData().history_elem.policy / HW;
-                getData().history_elem.policy = (HW_M1 - y) * HW + x;
-            }
-            if (0 <= getData().history_elem.next_policy && getData().history_elem.next_policy < HW2) {
-                int x = getData().history_elem.next_policy % HW;
-                int y = getData().history_elem.next_policy / HW;
-                getData().history_elem.next_policy = (HW_M1 - y) * HW + x;
-            }
-            for (int i = 0; i < 2; ++i) {
-                for (int j = 0; j < (int)getData().graph_resources.nodes[i].size(); ++j) {
-                    getData().graph_resources.nodes[i][j].board.board_vertical_mirror();
-                    if (0 <= getData().graph_resources.nodes[i][j].policy && getData().graph_resources.nodes[i][j].policy < HW2) {
-                        int x = getData().graph_resources.nodes[i][j].policy % HW;
-                        int y = getData().graph_resources.nodes[i][j].policy / HW;
-                        getData().graph_resources.nodes[i][j].policy = (HW_M1 - y) * HW + x;
-                    }
-                    if (0 <= getData().graph_resources.nodes[i][j].next_policy && getData().graph_resources.nodes[i][j].next_policy < HW2) {
-                        int x = getData().graph_resources.nodes[i][j].next_policy % HW;
-                        int y = getData().graph_resources.nodes[i][j].next_policy / HW;
-                        getData().graph_resources.nodes[i][j].next_policy = (HW_M1 - y) * HW + x;
-                    }
-                }
-            }
-            resume_calculating();
+            convert_all_positions(&Board::board_vertical_mirror, [](int policy) { int x = policy % HW, y = policy / HW; return (HW_M1 - y) * HW + x; });
         }
         if (getData().menu_elements.cache_clear || shortcut_key == U"cache_clear") {
             stop_calculating();
@@ -1040,31 +1489,23 @@ private:
             return;
         }
         if (getData().menu_elements.input_text || shortcut_key == U"input_text") {
-            changing_scene = true;
-            stop_calculating();
-            resume_calculating();
-            changeScene(U"Import_text", SCENE_FADE_TIME);
+            change_scene_from_main(U"Import_text");
+            return;
+        }
+        if (getData().menu_elements.input_othello_quest || shortcut_key == U"input_othello_quest") {
+            change_scene_from_main(U"Import_othello_quest");
             return;
         }
         if (getData().menu_elements.edit_board || shortcut_key == U"edit_board") {
-            changing_scene = true;
-            stop_calculating();
-            resume_calculating();
-            changeScene(U"Edit_board", SCENE_FADE_TIME);
+            change_scene_from_main(U"Edit_board");
             return;
         }
-        if (getData().menu_elements.input_game || shortcut_key == U"input_game") {
-            changing_scene = true;
-            stop_calculating();
-            resume_calculating();
-            changeScene(U"Import_game", SCENE_FADE_TIME);
+        if (getData().menu_elements.game_library || shortcut_key == U"game_library") {
+            change_scene_from_main(U"Game_library");
             return;
         }
         if (getData().menu_elements.input_bitboard || shortcut_key == U"input_bitboard") {
-            changing_scene = true;
-            stop_calculating();
-            resume_calculating();
-            changeScene(U"Import_bitboard", SCENE_FADE_TIME);
+            change_scene_from_main(U"Import_bitboard");
             return;
         }
         if (getData().menu_elements.copy_transcript || shortcut_key == U"output_transcript") {
@@ -1078,24 +1519,15 @@ private:
             getData().menu_elements.screen_shot = false; // because skip drawing menu in next frame
         }
         if (getData().menu_elements.change_screenshot_saving_dir || shortcut_key == U"change_screenshot_saving_dir") {
-            changing_scene = true;
-            stop_calculating();
-            resume_calculating();
-            changeScene(U"Change_screenshot_saving_dir", SCENE_FADE_TIME);
+            change_scene_from_main(U"Change_screenshot_saving_dir");
             return;
         }
         if (getData().menu_elements.board_image || shortcut_key == U"board_image") {
-            changing_scene = true;
-            stop_calculating();
-            resume_calculating();
-            changeScene(U"Board_image", SCENE_FADE_TIME);
+            change_scene_from_main(U"Board_image");
             return;
         }
         if (getData().menu_elements.save_game || shortcut_key == U"save_game") {
-            changing_scene = true;
-            stop_calculating();
-            resume_calculating();
-            changeScene(U"Export_game", SCENE_FADE_TIME);
+            change_scene_from_main(U"Export_game");
             return;
         }
         if (getData().menu_elements.output_bitboard_player_opponent || shortcut_key == U"output_bitboard_player_opponent") {
@@ -1108,58 +1540,42 @@ private:
         }
     }
 
+#ifndef NO_BOOK
     void menu_book() {
         // book operation
         if (shortcut_key == U"change_book_by_right_click") {
             getData().menu_elements.change_book_by_right_click = !getData().menu_elements.change_book_by_right_click;
         }
         if (getData().menu_elements.book_start_deviate || shortcut_key == U"book_start_deviate") {
-            changing_scene = true;
-            stop_calculating();
-            resume_calculating();
-            changeScene(U"Enhance_book", SCENE_FADE_TIME);
+            change_scene_from_main(U"Enhance_book");
             return;
         }
         if (getData().menu_elements.book_start_deviate_with_transcript || shortcut_key == U"book_start_deviate_with_transcript") {
-            changing_scene = true;
-            stop_calculating();
-            resume_calculating();
-            changeScene(U"Deviate_book_transcript", SCENE_FADE_TIME);
+            change_scene_from_main(U"Deviate_book_transcript");
             return;
         }
         if (getData().menu_elements.book_start_store || shortcut_key == U"book_start_store") {
-            changing_scene = true;
-            stop_calculating();
-            resume_calculating();
-            changeScene(U"Store_book", SCENE_FADE_TIME);
+            change_scene_from_main(U"Store_book");
             return;
         }
         if (getData().menu_elements.book_start_fix || shortcut_key == U"book_start_fix") {
-            changing_scene = true;
-            stop_calculating();
-            resume_calculating();
-            changeScene(U"Fix_book", SCENE_FADE_TIME);
+            change_scene_from_main(U"Fix_book");
+            return;
+        }
+        if (getData().menu_elements.book_start_fix_edax || shortcut_key == U"book_start_fix_edax") {
+            change_scene_from_main(U"Fix_book_edax");
             return;
         }
         if (getData().menu_elements.book_start_reducing || shortcut_key == U"book_start_reducing") {
-            changing_scene = true;
-            stop_calculating();
-            resume_calculating();
-            changeScene(U"Reduce_book", SCENE_FADE_TIME);
+            change_scene_from_main(U"Reduce_book");
             return;
         }
         if (getData().menu_elements.book_start_recalculate_leaf || shortcut_key == U"book_start_recalculate_leaf") {
-            changing_scene = true;
-            stop_calculating();
-            resume_calculating();
-            changeScene(U"Leaf_recalculate_book", SCENE_FADE_TIME);
+            change_scene_from_main(U"Leaf_recalculate_book");
             return;
         }
         if (getData().menu_elements.book_start_recalculate_n_lines || shortcut_key == U"book_start_recalculate_n_lines") {
-            changing_scene = true;
-            stop_calculating();
-            resume_calculating();
-            changeScene(U"N_lines_recalculate_book", SCENE_FADE_TIME);
+            change_scene_from_main(U"N_lines_recalculate_book");
             return;
         }
         //if (getData().menu_elements.book_start_upgrade_better_leaves || shortcut_key == U"book_start_upgrade_better_leaves") {
@@ -1171,41 +1587,27 @@ private:
         //}
         // file operation
         if (getData().menu_elements.import_book || shortcut_key == U"import_book") {
-            changing_scene = true;
-            stop_calculating();
-            resume_calculating();
-            changeScene(U"Import_book", SCENE_FADE_TIME);
+            change_scene_from_main(U"Import_book");
             return;
         }
         if (getData().menu_elements.export_book || shortcut_key == U"export_book") {
-            changing_scene = true;
-            stop_calculating();
-            resume_calculating();
-            changeScene(U"Export_book", SCENE_FADE_TIME);
+            change_scene_from_main(U"Export_book");
             return;
         }
         if (getData().menu_elements.book_merge || shortcut_key == U"book_merge") {
-            changing_scene = true;
-            stop_calculating();
-            resume_calculating();
-            changeScene(U"Merge_book", SCENE_FADE_TIME);
+            change_scene_from_main(U"Merge_book");
             return;
         }
         if (getData().menu_elements.book_reference || shortcut_key == U"book_reference") {
-            changing_scene = true;
-            stop_calculating();
-            resume_calculating();
-            changeScene(U"Refer_book", SCENE_FADE_TIME);
+            change_scene_from_main(U"Refer_book");
             return;
         }
         if (getData().menu_elements.show_book_info || shortcut_key == U"show_book_info") {
-            changing_scene = true;
-            stop_calculating();
-            resume_calculating();
-            changeScene(U"Show_book_info", SCENE_FADE_TIME);
+            change_scene_from_main(U"Show_book_info");
             return;
         }
     }
+#endif
 
     void menu_help() {
         if (getData().menu_elements.usage || shortcut_key == U"open_usage") {
@@ -1230,10 +1632,7 @@ private:
         }
         if (getData().menu_elements.update_check || shortcut_key == U"update_check") {
             shortcut_key = SHORTCUT_KEY_UNDEFINED;
-            changing_scene = true;
-            stop_calculating();
-            resume_calculating();
-            changeScene(U"Update_check", SCENE_FADE_TIME);
+            change_scene_from_main(U"Update_check");
         }
         if (shortcut_key == U"auto_update_check") {
             getData().menu_elements.auto_update_check = !getData().menu_elements.auto_update_check;
@@ -1241,6 +1640,16 @@ private:
         if (getData().menu_elements.license || shortcut_key == U"license") {
             shortcut_key = SHORTCUT_KEY_UNDEFINED;
             LicenseManager::ShowInBrowser();
+        }
+        if (getData().menu_elements.export_settings_data || shortcut_key == U"export_settings_data") {
+            shortcut_key = SHORTCUT_KEY_UNDEFINED;
+            change_scene_from_main(U"Export_settings_data");
+            return;
+        }
+        if (getData().menu_elements.import_settings_data || shortcut_key == U"import_settings_data") {
+            shortcut_key = SHORTCUT_KEY_UNDEFINED;
+            change_scene_from_main(U"Import_settings_data");
+            return;
         }
     }
 
@@ -1263,6 +1672,7 @@ private:
                     getData().menu = create_menu(&getData().menu_elements, &getData().resources, getData().fonts.font, getData().resources.language_names[i]);
                     start_game_button.init(START_GAME_BUTTON_SX, START_GAME_BUTTON_SY, START_GAME_BUTTON_WIDTH, START_GAME_BUTTON_HEIGHT, START_GAME_BUTTON_RADIUS, language.get("play", "start_game"), 15, getData().fonts.font, getData().colors.white, getData().colors.black);
                     pass_button.init(PASS_BUTTON_SX, PASS_BUTTON_SY, PASS_BUTTON_WIDTH, PASS_BUTTON_HEIGHT, PASS_BUTTON_RADIUS, language.get("play", "pass"), 15, getData().fonts.font, getData().colors.white, getData().colors.black);
+                    init_timer_control_buttons();
                     re_calculate_openings();
                 }
             }
@@ -1278,7 +1688,7 @@ private:
             move_board_button_status.right_pushed = BUTTON_NOT_PUSHED;
         }
 
-        if (MouseX1.down() || shortcut_key == U"backward" || (move_board_button_status.left_pushed != BUTTON_NOT_PUSHED && tim() - move_board_button_status.left_pushed >= BUTTON_LONG_PRESS_THRESHOLD)) {
+        if (shortcut_key == U"backward" || (move_board_button_status.left_pushed != BUTTON_NOT_PUSHED && tim() - move_board_button_status.left_pushed >= BUTTON_LONG_PRESS_THRESHOLD)) {
             stop_calculating();
             --getData().graph_resources.n_discs;
             getData().graph_resources.delta = -1;
@@ -1287,7 +1697,7 @@ private:
                 move_board_button_status.left_pushed = tim();
             }
         }
-        else if (MouseX2.down() || shortcut_key == U"forward" || (move_board_button_status.right_pushed != BUTTON_NOT_PUSHED && tim() - move_board_button_status.right_pushed >= BUTTON_LONG_PRESS_THRESHOLD)) {
+        else if (shortcut_key == U"forward" || (move_board_button_status.right_pushed != BUTTON_NOT_PUSHED && tim() - move_board_button_status.right_pushed >= BUTTON_LONG_PRESS_THRESHOLD)) {
             stop_calculating();
             ++getData().graph_resources.n_discs;
             getData().graph_resources.delta = 1;
@@ -1328,11 +1738,23 @@ private:
             getData().graph_resources.n_discs += getData().graph_resources.delta;
             node_idx = getData().graph_resources.node_find(GRAPH_MODE_NORMAL, getData().graph_resources.n_discs);
         }
+        const History_elem next_history_elem = getData().graph_resources.nodes[getData().graph_resources.branch][node_idx];
+        bool history_changed =
+            (getData().history_elem.board != next_history_elem.board) ||
+            (getData().history_elem.player != next_history_elem.player) ||
+            (getData().history_elem.black_time_msec != next_history_elem.black_time_msec) ||
+            (getData().history_elem.white_time_msec != next_history_elem.white_time_msec);
         if (getData().history_elem.board != getData().graph_resources.nodes[getData().graph_resources.branch][node_idx].board) {
             stop_calculating();
             resume_calculating();
         }
-        getData().history_elem = getData().graph_resources.nodes[getData().graph_resources.branch][node_idx];
+        if (history_changed) {
+            settle_turn_timer_if_countable();
+        }
+        getData().history_elem = next_history_elem;
+        if (history_changed) {
+            reset_turn_timer_anchor();
+        }
     }
 
     void move_processing(int_fast8_t cell) {
@@ -1343,10 +1765,13 @@ private:
                 ++getData().graph_resources.n_discs;
                 return;
             }
+            add_elapsed_time_to_current_player(parent_idx);
             getData().graph_resources.nodes[getData().graph_resources.branch][parent_idx].next_policy = HW2_M1 - cell;
             while (getData().graph_resources.nodes[getData().graph_resources.branch].size() > parent_idx + 1) {
                 getData().graph_resources.nodes[getData().graph_resources.branch].pop_back();
             }
+        } else {
+            add_elapsed_time_to_current_player(-1);
         }
         Flip flip;
         calc_flip(&flip, &getData().history_elem.board, HW2_M1 - cell);
@@ -1356,6 +1781,7 @@ private:
         getData().history_elem.v = GRAPH_IGNORE_VALUE;
         getData().history_elem.level = -1;
         getData().history_elem.player ^= 1;
+        getData().history_elem.is_random_generated_position = false;
         if (getData().history_elem.board.get_legal() == 0ULL) {
             getData().history_elem.board.pass();
             getData().history_elem.player ^= 1;
@@ -1367,6 +1793,9 @@ private:
             getData().graph_resources.nodes[getData().graph_resources.branch].back().v = sgn * getData().history_elem.board.score_player();
             getData().graph_resources.nodes[getData().graph_resources.branch].back().level = 100; // 100% search
         }
+        update_xot_start_n_discs(&getData().graph_resources);
+        reset_turn_timer_anchor();
+        update_auto_ai_turn_timer();
         resume_calculating();
     }
 
@@ -1400,13 +1829,48 @@ private:
         }
     }
 
+    bool is_ai_search_running() const {
+        // A paused future is retained for resume or joined by the next command.
+        return global_searching && ai_status.ai_thinking;
+    }
+
+    bool is_analysis_running() const {
+        // The analysis queue stays alive while paused so calculation can resume.
+        // Only an executing analysis holds the board and history input locks.
+        return global_searching && ai_status.analyzing;
+    }
+
+    bool should_ai_move() {
+        // A paused search must release the AI-turn lock on history and graph controls.
+        if (!global_searching) {
+            return false;
+        }
+        bool ai_should_move =
+            !need_start_game_button &&
+            !getData().history_elem.board.is_end() &&
+            getData().graph_resources.branch == GRAPH_MODE_NORMAL &&
+            ((getData().history_elem.player == BLACK && getData().menu_elements.ai_put_black) || (getData().history_elem.player == WHITE && getData().menu_elements.ai_put_white)) &&
+            getData().history_elem.board.n_discs() == getData().graph_resources.nodes[GRAPH_MODE_NORMAL][getData().graph_resources.nodes[GRAPH_MODE_NORMAL].size() - 1].board.n_discs() &&
+            !pausing_in_pass;
+        ai_should_move |=
+            !getData().history_elem.board.is_end() &&
+            putting_1_move_by_ai;
+        return ai_should_move;
+    }
+
     void ai_move() {
         if (!changing_scene) {
+            if (!global_searching) {
+                return;
+            }
             uint64_t legal = getData().history_elem.board.get_legal();
             if (!ai_status.ai_thinking) {
                 if (legal) {
+                    // This reset prepares the requested move on the same board.
+                    const bool single_move_requested = putting_1_move_by_ai;
                     stop_calculating();
                     resume_calculating();
+                    putting_1_move_by_ai = single_move_requested;
                     bool specified_opening_moved = false;
                     if (getData().menu_elements.force_specified_openings) {
                         int selected_policy = getData().forced_openings.get_one(getData().history_elem.board);
@@ -1425,9 +1889,12 @@ private:
                     }
                     if (!specified_opening_moved) {
                         if (getData().menu_elements.accept_ai_loss) {
-                            double loss_ratio = 0.01 * getData().menu_elements.loss_percentage;
-                            if (myrandom() <= loss_ratio) {
-                                ai_status.ai_future = std::async(std::launch::async, ai_loss, getData().history_elem.board, getData().menu_elements.level, getData().menu_elements.use_book, 0, true, true, getData().menu_elements.max_loss);
+                            const int move_number = std::clamp(getData().history_elem.board.n_discs() - 3, 1, HW2 - 4);
+                            const int curve_max_loss = get_ai_loss_graph_value(getData().menu_elements.max_loss_by_move, move_number);
+                            const int curve_loss_percentage = get_ai_loss_graph_value(getData().menu_elements.loss_percentage_by_move, move_number);
+                            double loss_ratio = 0.01 * curve_loss_percentage;
+                            if (curve_max_loss > 0 && myrandom() <= loss_ratio) {
+                                ai_status.ai_future = std::async(std::launch::async, ai_loss, getData().history_elem.board, getData().menu_elements.level, getData().menu_elements.use_book, 0, true, true, curve_max_loss);
                             } else {
                                 ai_status.ai_future = std::async(std::launch::async, ai, getData().history_elem.board, getData().menu_elements.level, getData().menu_elements.use_book, 0, true, true);
                             }
@@ -1441,7 +1908,13 @@ private:
             else if (ai_status.ai_future.valid()) {
                 if (ai_status.ai_future.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
                     Search_result search_result = ai_status.ai_future.get();
-                    if (1 & (legal >> search_result.policy)) {
+                    if (ai_calculation_interrupted) {
+                        ai_status.ai_thinking = false;
+                        ai_calculation_interrupted = false;
+                        return;
+                    }
+                    // policy is MOVE_UNDEFINED (125) when the search was stopped: shifting by 64 or more is undefined
+                    if (is_valid_policy(search_result.policy) && (1 & (legal >> search_result.policy))) {
                         int player_bef = getData().history_elem.player;
                         int sgn = getData().history_elem.player == BLACK ? 1 : -1;
                         getData().graph_resources.nodes[getData().graph_resources.branch].back().v = sgn * search_result.value;
@@ -1453,6 +1926,7 @@ private:
                     }
                     ai_status.ai_thinking = false;
                     putting_1_move_by_ai = false;
+                    update_auto_ai_turn_timer();
                 }
             }
         }
@@ -1484,11 +1958,169 @@ private:
         }
     }
 
+    static Circle prediction_marker(int bit) {
+        const int cell = HW2_M1 - bit;
+        const int x = BOARD_SX + cell % HW * BOARD_CELL_SIZE + BOARD_CELL_SIZE / 2;
+        const int y = BOARD_SY + cell / HW * BOARD_CELL_SIZE + BOARD_CELL_SIZE / 2;
+        return Circle(x, y, 14);
+    }
+
+    void draw_endgame_prediction() {
+        const auto& position = getData().history_elem;
+        const auto result = prediction.get(position.board, position.player, global_searching);
+        const auto& colors = getData().colors;
+        if (result.samples == 0) {
+            return;
+        }
+        for (int cell = 0; cell < HW2; ++cell) {
+            const int bit = HW2_M1 - cell;
+            const int color = result.predicted_color(bit);
+            if (color == VACANT) {
+                continue;
+            }
+            prediction_marks[color] |= 1ULL << bit;
+            const Circle marker = prediction_marker(bit);
+            marker.draw(color == BLACK ? colors.black : colors.white);
+            const auto same_color = color == position.player ? position.board.player : position.board.opponent;
+            if (same_color & (1ULL << bit)) {
+                marker.drawFrame(1.5, 0, Color(128));
+            }
+        }
+    }
+
+    Color prediction_text_color(int marker, const Color& hint) {
+        const auto& colors = getData().colors;
+        const bool light_background = marker == WHITE;
+        if (hint == colors.cyan) {
+            return light_background ? Color(0, 124, 159) : Color(94, 211, 231);
+        }
+        if (hint == colors.yellow) {
+            return light_background ? Color(137, 94, 0) : Color(235, 211, 69);
+        }
+        if (hint == colors.light_green) {
+            return light_background ? Color(13, 112, 54) : Color(138, 218, 165);
+        }
+        return light_background ? Color(92) : Color(196);
+    }
+
+    template<class Draw>
+    void draw_board_text(uint64_t cells, Draw draw) {
+        if (!(cells & (prediction_marks[BLACK] | prediction_marks[WHITE]))) {
+            draw();
+            return;
+        }
+        const Size size = Graphics2D::GetRenderTargetSize();
+        if (prediction_text.size() != size) {
+            prediction_text = MSRenderTexture{size};
+        }
+        if (!prediction_text) {
+            draw();
+            return;
+        }
+        // Move numbers and umigame values are monochrome. Hints and book labels
+        // record their original color per square during this draw pass.
+        prediction_hint_colors.fill(Palette::White);
+        {
+            const ScopedRenderTarget2D target{prediction_text.clear(ColorF{0.0, 0.0})};
+            {
+                // Keep glyph coverage in alpha, including antialiased edges.
+                const ScopedRenderStates2D text{BlendState{true, Blend::SrcAlpha, Blend::InvSrcAlpha,
+                    BlendOp::Add, Blend::One, Blend::InvSrcAlpha, BlendOp::Add}};
+                draw();
+            }
+            // Replace only the ink under each marker, preserving its coverage.
+            const ScopedRenderStates2D ink{BlendState{true, Blend::DestAlpha, Blend::Zero}};
+            for (int color : {BLACK, WHITE}) {
+                uint64_t marks = cells & prediction_marks[color];
+                for (auto bit = first_bit(&marks); marks; bit = next_bit(&marks)) {
+                    prediction_marker(bit).draw(prediction_text_color(color, prediction_hint_colors[bit]));
+                }
+            }
+            Graphics2D::Flush();
+        }
+        prediction_text.resolve();
+        // The text layer already includes the window scale.
+        const Transformer2D identity{Mat3x2::Identity(), Transformer2D::Target::SetLocal};
+        const ScopedRenderStates2D composite{BlendState::Premultiplied, SamplerState::ClampNearest};
+        prediction_text.draw(0, 0);
+    }
+
     void draw_last_move() {
         if (getData().history_elem.policy != -1) {
             int x = BOARD_SX + (HW_M1 - getData().history_elem.policy % HW) * BOARD_CELL_SIZE + BOARD_CELL_SIZE / 2;
             int y = BOARD_SY + (HW_M1 - getData().history_elem.policy / HW) * BOARD_CELL_SIZE + BOARD_CELL_SIZE / 2;
             Circle(x, y, LEGAL_SIZE).draw(getData().colors.red);
+        }
+    }
+
+    void draw_last_flipped_discs() {
+        const int policy = getData().history_elem.policy;
+        if (policy < 0 || HW2 <= policy) {
+            return;
+        }
+
+        const int branch = getData().graph_resources.branch;
+        const std::vector<History_elem>& nodes = getData().graph_resources.nodes[branch];
+        if (nodes.size() < 2) {
+            return;
+        }
+
+        int current_node_idx = getData().graph_resources.node_find(branch, getData().history_elem.board.n_discs());
+        if (current_node_idx < 0 || current_node_idx >= (int)nodes.size() ||
+            nodes[current_node_idx].board != getData().history_elem.board ||
+            nodes[current_node_idx].player != getData().history_elem.player) {
+            current_node_idx = -1;
+            for (int i = 0; i < (int)nodes.size(); ++i) {
+                if (nodes[i].board == getData().history_elem.board &&
+                    nodes[i].player == getData().history_elem.player &&
+                    nodes[i].policy == getData().history_elem.policy) {
+                    current_node_idx = i;
+                    break;
+                }
+            }
+        }
+        if (current_node_idx <= 0) {
+            return;
+        }
+
+        const History_elem& previous_history_elem = nodes[current_node_idx - 1];
+        if ((previous_history_elem.board.get_legal() & (1ULL << policy)) == 0ULL) {
+            return;
+        }
+
+        const int move_cell = HW2_M1 - policy;
+        const int move_x = move_cell % HW;
+        const int move_y = move_cell / HW;
+        const int move_draw_x = BOARD_SX + move_x * BOARD_CELL_SIZE + BOARD_CELL_SIZE / 2;
+        const int move_draw_y = BOARD_SY + move_y * BOARD_CELL_SIZE + BOARD_CELL_SIZE / 2;
+
+        int board_arr[HW2];
+        Board previous_board = previous_history_elem.board;
+        previous_board.translate_to_arr(board_arr, previous_history_elem.player);
+        const int self_color = previous_history_elem.player;
+        const int opponent_color = self_color ^ 1;
+
+        constexpr int dir_x[8] = { -1, 0, 1, -1, 1, -1, 0, 1 };
+        constexpr int dir_y[8] = { -1, -1, -1, 0, 0, 1, 1, 1 };
+        for (int dir = 0; dir < 8; ++dir) {
+            int x = move_x + dir_x[dir];
+            int y = move_y + dir_y[dir];
+            bool has_flipped_discs_in_direction = false;
+            while (0 <= x && x < HW && 0 <= y && y < HW && board_arr[y * HW + x] == opponent_color) {
+                has_flipped_discs_in_direction = true;
+                x += dir_x[dir];
+                y += dir_y[dir];
+            }
+            if (!has_flipped_discs_in_direction) {
+                continue;
+            }
+            if (!(0 <= x && x < HW && 0 <= y && y < HW) || board_arr[y * HW + x] != self_color) {
+                continue;
+            }
+
+            const int seed_draw_x = BOARD_SX + x * BOARD_CELL_SIZE + BOARD_CELL_SIZE / 2;
+            const int seed_draw_y = BOARD_SY + y * BOARD_CELL_SIZE + BOARD_CELL_SIZE / 2;
+            Line(move_draw_x, move_draw_y, seed_draw_x, seed_draw_y).draw(4, getData().colors.red);
         }
     }
 
@@ -1514,7 +2146,6 @@ private:
     }
 
     void draw_play_ordering() {
-        int history_elem_n_discs = getData().history_elem.board.n_discs();
         std::vector<int> put_order = get_put_order(getData().graph_resources, getData().history_elem);
         std::vector<int> put_player = get_put_player(getData().graph_resources.nodes[0][0].board, getData().graph_resources.nodes[0][0].player, put_order);
         for (int i = 0; i < put_order.size(); ++i) {
@@ -1539,10 +2170,16 @@ private:
     uint64_t draw_hint(bool ignore_book_info) {
         uint64_t res = 0ULL;
         if (ai_status.hint_calculating || ai_status.hint_calculated) {
-            bool simplified_hint_mode = !getData().menu_elements.show_hint_level && !getData().menu_elements.show_book_accuracy && !getData().menu_elements.use_umigame_value;
+            auto is_hint_value_valid = [&](int idx) {
+                return -HW2 <= ai_status.hint_values[idx] && ai_status.hint_values[idx] <= (double)HW2 + HINT_PRIORITY + 0.009;
+            };
+            bool simplified_hint_mode = !getData().menu_elements.show_hint_level;
+#ifndef NO_BOOK
+            simplified_hint_mode = simplified_hint_mode && !getData().menu_elements.show_book_accuracy && !getData().menu_elements.use_umigame_value;
+#endif
             std::vector<Hint_info> hint_infos;
             for (int cell = 0; cell < HW2; ++cell) {
-                if (ai_status.hint_use[HW2_M1 - cell] && -HW2 <= ai_status.hint_values[HW2_M1 - cell] && ai_status.hint_values[HW2_M1 - cell] <= (double)HW2 + HINT_PRIORITY + 0.009) {
+                if (ai_status.hint_use[HW2_M1 - cell] && is_hint_value_valid(HW2_M1 - cell)) {
                     Hint_info hint_info;
                     hint_info.value = ai_status.hint_values[HW2_M1 - cell];
                     hint_info.cell = cell;
@@ -1552,13 +2189,30 @@ private:
             }
             if (hint_infos.size()) {
                 sort(hint_infos.begin(), hint_infos.end(), compare_hint_info);
+                double best_completed_score = -SCORE_INF;
+                int lowest_completed_level = AI_TYPE_BOOK;
+                bool has_non_book_hint = false;
+                for (const Hint_info& hint_info : hint_infos) {
+                    best_completed_score = std::max(best_completed_score, hint_info.value);
+                    if (hint_info.type != AI_TYPE_BOOK) {
+                        lowest_completed_level = std::min(lowest_completed_level, hint_info.type);
+                        has_non_book_hint = true;
+                    }
+                }
+                bool all_hint_completed = true;
+                for (int cell = 0; cell < HW2; ++cell) {
+                    if (ai_status.hint_use[cell] && !is_hint_value_valid(cell)) {
+                        all_hint_completed = false;
+                        break;
+                    }
+                }
                 int sgn = getData().history_elem.player == BLACK ? 1 : -1;
                 int node_idx = getData().graph_resources.node_find(getData().graph_resources.branch, getData().graph_resources.n_discs);
-                if (node_idx != -1) {
-                    int value_signed = sgn * (int)round(hint_infos[0].value);
-                    if (getData().graph_resources.nodes[getData().graph_resources.branch][node_idx].level < hint_infos[0].type) {
+                if (node_idx != -1 && (has_non_book_hint || all_hint_completed)) {
+                    int value_signed = sgn * (int)round(best_completed_score);
+                    if (getData().graph_resources.nodes[getData().graph_resources.branch][node_idx].level < lowest_completed_level) {
                         getData().graph_resources.nodes[getData().graph_resources.branch][node_idx].v = value_signed;
-                        getData().graph_resources.nodes[getData().graph_resources.branch][node_idx].level = hint_infos[0].type;
+                        getData().graph_resources.nodes[getData().graph_resources.branch][node_idx].level = lowest_completed_level;
                     }
                 }
             }
@@ -1575,6 +2229,7 @@ private:
                 int value = (int)round(hint_infos[i].value);
                 Font font = get_hint_font(is_best_score);
                 Color color = get_hint_color(value, hint_infos[i].type, is_best_score);
+                prediction_hint_colors[HW2_M1 - hint_infos[i].cell] = color;
                 if (simplified_hint_mode) {
                     // main value
                     font(value).draw(23, Arg::center(sx + BOARD_CELL_SIZE / 2, sy + BOARD_CELL_SIZE / 2), color);
@@ -1620,12 +2275,14 @@ private:
             Flip flip;
             calc_flip(&flip, &board, cell);
             board.move_board(&flip);
+#ifndef NO_BOOK
                 if (use_book && book.contain(board)) {
                     hint_info.type = AI_TYPE_BOOK;
                     hint_info.value = -book.get(board).value;
                     book_found = true;
                     value_found = true;
                 }
+#endif
                 if (!book_found) {
                     int lower = -SCORE_MAX, upper = SCORE_MAX;
                     uint_fast8_t moves[2];
@@ -1689,12 +2346,62 @@ private:
     }
 
     void draw_stable_discs() {
-        uint64_t stable = calc_stability_bits(&getData().history_elem.board);
+        const uint64_t stable = display_stability.get(getData().history_elem.board, global_searching && !changing_scene);
         for (int cell = 0; cell < HW2; ++cell) {
             int x = BOARD_SX + (cell % HW) * BOARD_CELL_SIZE + BOARD_CELL_SIZE / 2;
             int y = BOARD_SY + (cell / HW) * BOARD_CELL_SIZE + BOARD_CELL_SIZE / 2;
             if (1 & (stable >> (HW2_M1 - cell))) {
                 Circle(x, y, STABLE_SIZE).draw(getData().colors.burlywood);
+            }
+        }
+    }
+
+    void draw_to_be_flipped_discs() {
+        if (getData().menu.active()) {
+            return;
+        }
+        const Point cursor_pos = Cursor::Pos();
+        if (cursor_pos.x < BOARD_SX || cursor_pos.x >= BOARD_SX + BOARD_SIZE || cursor_pos.y < BOARD_SY || cursor_pos.y >= BOARD_SY + BOARD_SIZE) {
+            return;
+        }
+
+        const int cell_x = (cursor_pos.x - BOARD_SX) / BOARD_CELL_SIZE;
+        const int cell_y = (cursor_pos.y - BOARD_SY) / BOARD_CELL_SIZE;
+        const int hovered_cell = cell_y * HW + cell_x;
+        const uint64_t legal = getData().history_elem.board.get_legal();
+        if ((legal & (1ULL << (HW2_M1 - hovered_cell))) == 0ULL) {
+            return;
+        }
+
+        const Color mark_color = getData().colors.purple;
+        int board_arr[HW2];
+        getData().history_elem.board.translate_to_arr(board_arr, getData().history_elem.player);
+        const int self_color = getData().history_elem.player;
+        const int opponent_color = self_color ^ 1;
+
+        constexpr int dir_x[8] = { -1, 0, 1, -1, 1, -1, 0, 1 };
+        constexpr int dir_y[8] = { -1, -1, -1, 0, 0, 1, 1, 1 };
+        for (int dir = 0; dir < 8; ++dir) {
+            int x = cell_x + dir_x[dir];
+            int y = cell_y + dir_y[dir];
+            std::vector<Point> flipped_cells;
+            while (0 <= x && x < HW && 0 <= y && y < HW && board_arr[y * HW + x] == opponent_color) {
+                flipped_cells.emplace_back(x, y);
+                x += dir_x[dir];
+                y += dir_y[dir];
+            }
+
+            if (flipped_cells.empty()) {
+                continue;
+            }
+            if (!(0 <= x && x < HW && 0 <= y && y < HW) || board_arr[y * HW + x] != self_color) {
+                continue;
+            }
+
+            for (const Point& flipped_cell : flipped_cells) {
+                const int flipped_draw_x = BOARD_SX + flipped_cell.x * BOARD_CELL_SIZE + BOARD_CELL_SIZE / 2;
+                const int flipped_draw_y = BOARD_SY + flipped_cell.y * BOARD_CELL_SIZE + BOARD_CELL_SIZE / 2;
+                Circle(flipped_draw_x, flipped_draw_y, DISC_SIZE - 1).draw(ColorF(mark_color, 0.35)).drawFrame(3, 0, mark_color);
             }
         }
     }
@@ -1737,6 +2444,9 @@ private:
     }
 
     void hint_calculate() {
+        if (!global_searching) {
+            return;
+        }
         ai_status.hint_calculating = true;
         ai_status.hint_calculated = false;
         for (int i = 0; i < HW2; ++i) {
@@ -1757,13 +2467,19 @@ private:
             if (ai_status.hint_future.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
                 ai_status.hint_future.get();
                 ai_status.hint_calculating = false;
-                ai_status.hint_calculated = true;
+                ai_status.hint_calculated = !(hint_calculation_interrupted && global_searching);
+                if (global_searching) {
+                    hint_calculation_interrupted = false;
+                }
                 std::cerr << "finish hint calculation" << std::endl;
             }
         }
     }
 
     void pv_calculate() {
+        if (!global_searching) {
+            return;
+        }
         ai_status.pv_calculating = true;
         ai_status.pv_calculated = false;
         std::cerr << "start pv calculation" << std::endl;
@@ -1775,13 +2491,19 @@ private:
             if (ai_status.pv_future.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
                 ai_status.pv_future.get();
                 ai_status.pv_calculating = false;
-                ai_status.pv_calculated = true;
+                ai_status.pv_calculated = !(pv_calculation_interrupted && global_searching);
+                if (global_searching) {
+                    pv_calculation_interrupted = false;
+                }
                 std::cerr << "finish pv calculation" << std::endl;
             }
         }
     }
 
     void local_strategy_calculate() {
+        if (!global_searching) {
+            return;
+        }
         ai_status.local_strategy_calculating = true;
         ai_status.local_strategy_calculated = false;
         ai_status.local_strategy_done_level = 0;
@@ -1790,6 +2512,9 @@ private:
     }
 
     void local_strategy_policy_calculate() {
+        if (!global_searching) {
+            return;
+        }
         ai_status.local_strategy_policy_calculating = true;
         ai_status.local_strategy_policy_calculated = false;
         ai_status.local_strategy_policy_done_level = 0;
@@ -1802,7 +2527,10 @@ private:
             if (ai_status.local_strategy_future.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
                 ai_status.local_strategy_future.get();
                 ai_status.local_strategy_calculating = false;
-                ai_status.local_strategy_calculated = true;
+                ai_status.local_strategy_calculated = !(local_strategy_calculation_interrupted && global_searching);
+                if (global_searching) {
+                    local_strategy_calculation_interrupted = false;
+                }
                 std::cerr << "finish local strategy calculation" << std::endl;
             }
         }
@@ -1813,7 +2541,10 @@ private:
             if (ai_status.local_strategy_policy_future.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
                 ai_status.local_strategy_policy_future.get();
                 ai_status.local_strategy_policy_calculating = false;
-                ai_status.local_strategy_policy_calculated = true;
+                ai_status.local_strategy_policy_calculated = !(local_strategy_policy_calculation_interrupted && global_searching);
+                if (global_searching) {
+                    local_strategy_policy_calculation_interrupted = false;
+                }
                 std::cerr << "finish local strategy policy calculation" << std::endl;
             }
         }
@@ -1846,8 +2577,6 @@ private:
                 for (uint_fast8_t cell = 0; cell < HW2; ++cell) {
                     int sx = BOARD_SX + ((HW2_M1 - cell) % HW) * BOARD_CELL_SIZE;
                     int sy = BOARD_SY + ((HW2_M1 - cell) / HW) * BOARD_CELL_SIZE;
-                    int cx = sx + BOARD_CELL_SIZE / 2;
-                    int cy = sy + BOARD_CELL_SIZE / 2;
                     Color frame_color;
                     // if (ai_status.local_strategy_policy[policy][cell] == LOCAL_STRATEGY_POLICY_CHANGED_GOOD_MOVE_DISC) {
                     //     frame_color = getData().colors.blue;
@@ -1904,10 +2633,14 @@ private:
 
     void init_analyze() {
         ai_status.analyze_task_stack.clear();
-        int idx = 0;
-        for (History_elem& node : getData().graph_resources.nodes[getData().graph_resources.branch]) {
+        const int graph_value_start_n_discs = get_graph_value_start_n_discs();
+        for (int idx = 0; idx < (int)getData().graph_resources.nodes[getData().graph_resources.branch].size(); ++idx) {
+            History_elem& node = getData().graph_resources.nodes[getData().graph_resources.branch][idx];
+            if (graph_value_start_n_discs != -1 && node.board.n_discs() < graph_value_start_n_discs) {
+                continue;
+            }
             Analyze_info analyze_info;
-            analyze_info.idx = idx++;
+            analyze_info.idx = idx;
             analyze_info.sgn = node.player ? -1 : 1;
             analyze_info.board = node.board;
             ai_status.analyze_task_stack.emplace_back(std::make_pair(analyze_info, std::bind(ai, node.board, getData().menu_elements.level, getData().menu_elements.use_book, 0, true, true)));
@@ -1919,6 +2652,9 @@ private:
 
     void analyze_do_task() {
         if (!changing_scene) {
+            if (!global_searching) {
+                return;
+            }
             if (ai_status.analyze_task_stack.size() == 0) {
                 ai_status.analyzing = false;
                 getData().history_elem = getData().graph_resources.nodes[getData().graph_resources.branch].back();
@@ -1938,17 +2674,37 @@ private:
     }
 
     void analyze_get_task() {
+        if (!global_searching) {
+            return;
+        }
         bool task_finished = false;
+        bool interrupted_task_pending = false;
         for (int i = 0; i < ANALYZE_SIZE; ++i) {
             if (ai_status.analyze_future[i].valid()) {
                 if (ai_status.analyze_future[i].wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
                     Search_result search_result = ai_status.analyze_future[i].get();
-                    int value = ai_status.analyze_sgn[i] * search_result.value;
-                    getData().graph_resources.nodes[getData().graph_resources.branch][i].v = value;
-                    getData().graph_resources.nodes[getData().graph_resources.branch][i].level = calc_ai_type(search_result);
+                    if (analyze_calculation_interrupted) {
+                        if (i < (int)getData().graph_resources.nodes[getData().graph_resources.branch].size()) {
+                            History_elem& node = getData().graph_resources.nodes[getData().graph_resources.branch][i];
+                            Analyze_info analyze_info;
+                            analyze_info.idx = i;
+                            analyze_info.sgn = node.player ? -1 : 1;
+                            analyze_info.board = node.board;
+                            ai_status.analyze_task_stack.emplace_back(std::make_pair(analyze_info, std::bind(ai, node.board, getData().menu_elements.level, getData().menu_elements.use_book, 0, true, true)));
+                        }
+                    } else {
+                        int value = ai_status.analyze_sgn[i] * search_result.value;
+                        getData().graph_resources.nodes[getData().graph_resources.branch][i].v = value;
+                        getData().graph_resources.nodes[getData().graph_resources.branch][i].level = calc_ai_type(search_result);
+                    }
                     task_finished = true;
+                } else if (analyze_calculation_interrupted) {
+                    interrupted_task_pending = true;
                 }
             }
+        }
+        if (task_finished && !interrupted_task_pending) {
+            analyze_calculation_interrupted = false;
         }
         if (task_finished) {
             analyze_do_task();
@@ -2028,22 +2784,51 @@ private:
             getData().graph_resources.branch == GRAPH_MODE_NORMAL;
     }
 
+#ifndef NO_BOOK
+    bool is_umigame_value_displayed(Board board, int player, const Umigame_condition& condition) {
+        if (!book.contain(board)) {
+            return false;
+        }
+        Book_elem elem = book.get(board);
+        return condition.accepts_black_score(umigame_book_value_to_black_score(elem.value, player));
+    }
+
+    void add_umigame_job_if_displayed(int cell, Board board, int player, int request_id, const Umigame_condition& condition) {
+        if (!is_umigame_value_displayed(board, player, condition)) {
+            return;
+        }
+        add_umigame_future_job(
+            cell,
+            request_id,
+            std::async(std::launch::async, get_umigame, board, player, umigame_value_applied_depth, condition)
+        );
+    }
+
     void calculate_umigame() {
         if (!changing_scene) {
             uint64_t legal = getData().history_elem.board.get_legal();
             if (!umigame_status.umigame_calculating) {
+                if (!global_searching) {
+                    return;
+                }
+                if (!book.contain(getData().history_elem.board)) {
+                    umigame_status.umigame_calculated = true;
+                    return;
+                }
                 Board board = getData().history_elem.board;
                 int n_player = getData().history_elem.player ^ 1;
+                const int request_id = umigame_status.request_id;
+                const Umigame_condition condition = umigame_value_applied_condition;
                 Flip flip;
                 for (uint_fast8_t cell = first_bit(&legal); legal; cell = next_bit(&legal)) {
                     calc_flip(&flip, &board, cell);
                     board.move_board(&flip);
                         if (board.get_legal() == 0ULL) {
                             board.pass();
-                                umigame_status.umigame_future[cell] = std::async(std::launch::async, get_umigame, board, n_player ^ 1, getData().menu_elements.umigame_value_depth);
+                                add_umigame_job_if_displayed(cell, board, n_player ^ 1, request_id, condition);
                             board.pass();
                         } else {
-                            umigame_status.umigame_future[cell] = std::async(std::launch::async, get_umigame, board, n_player, getData().menu_elements.umigame_value_depth);
+                            add_umigame_job_if_displayed(cell, board, n_player, request_id, condition);
                         }
                     board.undo_board(&flip);
                 }
@@ -2051,22 +2836,50 @@ private:
                 std::cerr << "start umigame calculation" << std::endl;
             }
             else {
-                bool all_done = true;
-                for (uint_fast8_t cell = first_bit(&legal); legal; cell = next_bit(&legal)) {
-                    if (umigame_status.umigame_future[cell].valid()) {
-                        if (umigame_status.umigame_future[cell].wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-                            umigame_status.umigame[cell] = umigame_status.umigame_future[cell].get();
-                        } else {
-                            all_done = false;
-                        }
+                const int future_update_status = update_umigame_future_jobs();
+                if (future_update_status == UMIGAME_FUTURE_UPDATE_DONE) {
+                    umigame_status.umigame_calculating = false;
+                    umigame_status.umigame_calculated = !(umigame_calculation_interrupted && global_searching);
+                    if (global_searching) {
+                        umigame_calculation_interrupted = false;
                     }
-                }
-                if (all_done) {
-                    umigame_status.umigame_calculated = all_done;
                     std::cerr << "finish umigame calculation" << std::endl;
                 }
             }
         }
+    }
+
+    static constexpr int UMIGAME_FUTURE_UPDATE_WAITING = 0;
+    static constexpr int UMIGAME_FUTURE_UPDATE_DONE = 1;
+
+    void add_umigame_future_job(int cell, int request_id, std::future<Umigame_result> future) {
+        Umigame_future_job job;
+        job.cell = cell;
+        job.request_id = request_id;
+        job.future = std::move(future);
+        umigame_status.umigame_future_jobs.emplace_back(std::move(job));
+    }
+
+    int update_umigame_future_jobs() {
+        bool all_current_jobs_done = true;
+        const int current_request_id = umigame_status.request_id;
+        for (auto it = umigame_status.umigame_future_jobs.begin(); it != umigame_status.umigame_future_jobs.end();) {
+            if (!it->future.valid()) {
+                it = umigame_status.umigame_future_jobs.erase(it);
+            } else if (it->future.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+                Umigame_result result = it->future.get();
+                if (it->request_id == current_request_id) {
+                    umigame_status.umigame[it->cell] = result;
+                }
+                it = umigame_status.umigame_future_jobs.erase(it);
+            } else {
+                if (it->request_id == current_request_id) {
+                    all_current_jobs_done = false;
+                }
+                ++it;
+            }
+        }
+        return all_current_jobs_done ? UMIGAME_FUTURE_UPDATE_DONE : UMIGAME_FUTURE_UPDATE_WAITING;
     }
 
     void draw_umigame(uint64_t legal_ignore) {
@@ -2131,6 +2944,7 @@ private:
                         }
                     }
                     Color color = get_hint_color(-book_elem.value, AI_TYPE_BOOK, round(-book_elem.value) == round(best_score));
+                    prediction_hint_colors[cell] = color;
                     getData().fonts.font_bold(n_lines_str).draw(9.5, sx + 3, sy + 21, color);
                 }
             }
@@ -2141,6 +2955,9 @@ private:
         if (!changing_scene) {
             uint64_t legal = getData().history_elem.board.get_legal();
             if (!book_accuracy_status.book_accuracy_calculating) {
+                if (!global_searching) {
+                    return;
+                }
                 Board board = getData().history_elem.board;
                 Flip flip;
                 for (uint_fast8_t cell = first_bit(&legal); legal; cell = next_bit(&legal)) {
@@ -2170,7 +2987,11 @@ private:
                     }
                 }
                 if (all_done) {
-                    book_accuracy_status.book_accuracy_calculated = true;
+                    book_accuracy_status.book_accuracy_calculating = false;
+                    book_accuracy_status.book_accuracy_calculated = !(book_accuracy_calculation_interrupted && global_searching);
+                    if (global_searching) {
+                        book_accuracy_calculation_interrupted = false;
+                    }
                     std::cerr << "finish book accuracy calculation" << std::endl;
                 }
             }
@@ -2210,6 +3031,7 @@ private:
                         book_level_info = U"S";
                     }
                     Color color = get_hint_color(-book_elem.value, AI_TYPE_BOOK, round(-book_elem.value) == round(best_score));
+                    prediction_hint_colors[cell] = color;
                     getData().fonts.font_bold(Unicode::Widen(judge) + U" " + book_level_info).draw(9.5, sx + 3, sy + 33, color);
                 }
             }
@@ -2319,6 +3141,7 @@ private:
             }
         }
     }
+#endif
 
     void re_calculate_openings() {
         for (int i = 0; i < 2; ++i) {
@@ -2369,7 +3192,7 @@ private:
             return AI_TYPE_BOOK;
         }
         if (search_result.is_end_search) {
-            return search_result.probability;
+            return (int)search_result.probability;
         }
         return search_result.depth;
     }
@@ -2398,6 +3221,7 @@ private:
                     }
                     getData().graph_resources.nodes[getData().graph_resources.branch][i].opening_name = opening_name;
                 }
+                update_xot_start_n_discs(&getData().graph_resources);
                 getData().graph_resources.n_discs = getData().graph_resources.nodes[getData().graph_resources.branch].back().board.n_discs();
                 getData().graph_resources.need_init = false;
                 getData().history_elem = getData().graph_resources.nodes[getData().graph_resources.branch].back();
@@ -2408,11 +3232,104 @@ private:
         return res;
     }
 
+    int get_random_generated_position_n_discs() {
+        return get_marked_random_generated_position_n_discs();
+    }
+
+    int get_marked_random_generated_position_n_discs() {
+        int random_generated_n_discs = -1;
+        for (const History_elem& history_elem : getData().graph_resources.nodes[GRAPH_MODE_NORMAL]) {
+            if (history_elem.is_random_generated_position) {
+                random_generated_n_discs = history_elem.board.n_discs();
+            }
+        }
+        return random_generated_n_discs;
+    }
+
+    int get_random_board_graph_value_start_n_discs() {
+        if (getData().menu_elements.show_random_board_graph) {
+            return -1;
+        }
+        const int random_generated_n_discs = get_marked_random_generated_position_n_discs();
+        if (random_generated_n_discs != -1) {
+            return random_generated_n_discs;
+        }
+        return -1;
+    }
+
+    int get_graph_value_start_n_discs() {
+        return get_random_board_graph_value_start_n_discs();
+    }
+
+    void clear_random_generated_position_flags() {
+        for (History_elem& history_elem : getData().graph_resources.nodes[GRAPH_MODE_NORMAL]) {
+            history_elem.is_random_generated_position = false;
+        }
+    }
+
+    void mark_current_position_as_random_generated() {
+        clear_random_generated_position_flags();
+        int current_node_idx = getData().graph_resources.node_find(GRAPH_MODE_NORMAL, getData().history_elem.board.n_discs());
+        if (current_node_idx == -1) {
+            return;
+        }
+        getData().graph_resources.nodes[GRAPH_MODE_NORMAL][current_node_idx].is_random_generated_position = true;
+        getData().history_elem.is_random_generated_position = true;
+    }
+
+    void move_to_random_generated_position() {
+        int random_generated_n_discs = get_random_generated_position_n_discs();
+        if (random_generated_n_discs == -1) {
+            return;
+        }
+        stop_calculating();
+        getData().graph_resources.branch = GRAPH_MODE_NORMAL;
+        getData().graph_resources.n_discs = random_generated_n_discs;
+        getData().graph_resources.delta = 0;
+        resume_calculating();
+    }
+
+    void generate_xot_board() {
+        const std::vector<int> moves = get_random_xot_moves();
+        if (moves.empty()) {
+            std::cerr << "[WARNING] no XOT opening available" << std::endl;
+            return;
+        }
+
+        stop_calculating();
+        getData().history_elem.reset();
+        getData().graph_resources.init();
+        getData().graph_resources.nodes[getData().graph_resources.branch].emplace_back(getData().history_elem);
+        getData().game_information.init();
+        pausing_in_pass = false;
+        reset_turn_timer_state();
+        resume_calculating();
+        for (int policy : moves) {
+            move_processing(HW2_M1 - policy);
+        }
+        mark_current_position_as_random_generated();
+        need_start_game_button_calculation();
+    }
+
+    void start_random_board_generation() {
+        const int light_level = 1;
+        const int mid_level = 15;
+        const int adjustment_level = getData().menu_elements.level;
+        ai_status.random_board_generator_calculating = true;
+        ai_status.random_board_generator_future = std::async(std::launch::async, random_board_generator, getData().menu_elements.generate_random_board_score_range_min, getData().menu_elements.generate_random_board_score_range_max, getData().menu_elements.generate_random_board_moves, light_level, mid_level, adjustment_level, &ai_status.random_board_generator_calculating);
+    }
+
     void check_random_board_generater() {
+        if (!global_searching) {
+            return;
+        }
         if (ai_status.random_board_generator_future.valid() && ai_status.random_board_generator_calculating) {
             if (ai_status.random_board_generator_future.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
                 std::vector<int> moves = ai_status.random_board_generator_future.get();
                 ai_status.random_board_generator_calculating = false;
+                if (moves.empty()) {
+                    return;  // Cancelled or failed: retain the current game.
+                }
                 std::cerr << "finish random board generation" << std::endl;
                 stop_calculating();
                 getData().history_elem.reset();
@@ -2420,10 +3337,12 @@ private:
                 getData().graph_resources.nodes[getData().graph_resources.branch].emplace_back(getData().history_elem);
                 getData().game_information.init();
                 pausing_in_pass = false;
+                reset_turn_timer_state();
                 resume_calculating();
                 for (int policy : moves) {
                     move_processing(HW2_M1 - policy);
                 }
+                mark_current_position_as_random_generated();
                 need_start_game_button_calculation();
             }
         }

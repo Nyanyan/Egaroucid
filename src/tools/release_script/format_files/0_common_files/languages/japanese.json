@@ -10,7 +10,9 @@
         "level": "レベル",
         "othello_ai": "オセロAI",
         "characters": "文字",
-        "edit": "編集"
+        "edit": "編集",
+        "search": "検索",
+        "no_match": "一致なし"
     },
     "loading": {
         "loading": "起動中...",
@@ -55,6 +57,35 @@
             "special_key_error_message": "Ctrl/Shift/Altのみのキーは登録できません",
             "multi_input_error_message_mac": "同時押しに対応しているのはCtrl/Shift/Alt/Commandのみです",
             "special_key_error_message_mac": "Ctrl/Shift/Alt/Commandのみのキーは登録できません"
+        },
+        "shortcut_buttons": {
+            "settings": "ショートカットボタン設定",
+            "button": "ボタン",
+            "choose_function_message": "割り当てる機能を選んでください (Escで戻る)",
+            "changing_message": "選択した機能を割り当て",
+            "function_duplicate_message": "この機能はすでに次のボタンに割り当て済みです:"
+        },
+        "mouse_additional_buttons": {
+            "settings": "マウス追加ボタン設定",
+            "press_to_highlight_message": "マウス追加ボタンを押すと対応する行がハイライトされます"
+        },
+        "profile": {
+            "profile": "AIプロファイル",
+            "load": "読み込み",
+            "new_save": "新規保存",
+            "edit_name": "名前編集",
+            "save": "保存",
+            "overwrite": "上書き保存",
+            "name": "プロファイル名",
+            "name_required": "名前をつけてください",
+            "saved": "保存しました",
+            "save_failed": "保存に失敗しました",
+            "load_failed": "読み込みに失敗しました",
+            "no_profile": "プロファイルがありません",
+            "double_click_to_load": "ダブルクリックで読み込み",
+            "current": "現在",
+            "modified_from_profile": "このプロファイルから変更済み",
+            "auto_save": "AIプロファイルの自動保存設定"
         }
     },
     "ai_settings": {
@@ -111,6 +142,9 @@
         "export_with_specified_level": "指定レベルで書き出し",
         "egaroucid_format": "Egaroucid形式",
         "edax_format": "Edax形式",
+        "edax_additional_calculation": "追加計算あり",
+        "edax_no_additional_calculation": "追加計算なし",
+        "edax_leaf_recalculation_level": "リーフレベル",
         "undefined_format": "egbk3形式(Egaroucid)かdat形式(Edax)で入力してください",
         "book_reduce": "Book削減",
         "reducing": "削減中",
@@ -133,8 +167,21 @@
         "output_board": "盤面を文字列でコピー",
         "output_game": "対局保存",
         "edit_game": "対局編集",
+        "game_library": "対局ライブラリ",
+        "enable_recycle_bin": "ごみ箱を有効にする",
+        "game_library_select_all": "すべて選択",
+        "game_library_deselect_all": "すべて選択解除",
+        "game_library_copy": "コピー",
+        "game_library_cut": "切り取り",
+        "game_library_paste": "貼り付け",
+        "game_library_delete": "削除",
+        "game_library_permanently_delete": "完全に削除",
         "input_from_clipboard": "クリップボードから形式を指定せず入力",
         "input_text": "テキストで形式を指定せず入力",
+        "input_othello_quest": "オセロクエストから入力",
+        "othello_quest_username": "ユーザー名",
+        "othello_quest_mode": "対局モード",
+        "othello_quest_not_implemented": "オセロクエスト取り込みはここに接続されます。",
         "format": {
             "egaroucid_recognizes_format": "Egaroucidが形式を自動判定します",
             "error": "対応していない形式です",
@@ -157,6 +204,7 @@
         "no_game_available": "対局が保存されていません",
         "empty_folder": "このフォルダは空です",
         "import": "取り込む",
+        "save_to_game_library": "対局ライブラリに保存",
         "export_main": "本筋を保存",
         "export_until_this_board": "設定局面までを保存",
         "player_name": "プレイヤー名",
@@ -182,6 +230,10 @@
     },
     "display": {
         "display": "表示",
+        "profile": {
+            "profile": "表示プロファイル",
+            "auto_save": "表示プロファイルの自動保存設定"
+        },
         "cell": {
             "display_on_cell": "合法手への表示",
             "legal": "合法手",
@@ -189,6 +241,7 @@
             "disc_value_number": "表示個数",
             "umigame_value": "うみがめ数",
             "depth": "深さ",
+            "integration_error": "累積石損",
             "opening": "定石",
             "next_move": "直後の手",
             "next_move_change_view": "表示変更",
@@ -200,7 +253,9 @@
         "disc": {
             "display_on_disc": "石への表示",
             "last_move": "直前の手",
+            "last_flipped_discs": "直前に返った石",
             "stable": "確定石",
+            "to_be_flipped_discs": "返る石",
             "play_ordering": "着手順",
             "play_ordering_board_format": "盤面形式",
             "play_ordering_transcript_format": "棋譜形式"
@@ -208,15 +263,22 @@
         "info": {
             "display_on_info_area": "情報エリアへの表示",
             "opening_name": "定石",
-            "principal_variation": "最善筋"
+            "principal_variation": "最善筋",
+            "timer": "タイマー (分)",
+            "timer_time_limit": "時間制限",
+            "timer_time_limit_none": "なし"
         },
         "graph": {
             "display_on_graph_area": "グラフエリアへの表示",
             "graph": "グラフ",
             "value": "評価値",
             "sum_of_loss": "累積石損",
-            "endgame_error": "終盤石損"
+            "show_random_board_graph": "ランダム局面のグラフを表示",
+            "endgame_error": "終盤石損",
+            "endgame_error_40_to_60": "40~60手目",
+            "endgame_error_41_to_60": "41~60手目"
         },
+        "endgame_prediction": "10手後の予想図",
         "ai_focus": "AIの注目する場所",
         "laser_pointer": "レーザーポインタ",
         "log": "ログ",
@@ -229,6 +291,10 @@
         "backward": "戻る",
         "undo": "待った",
         "save_this_branch": "この分岐を保存",
+        "go_to_first_position": "最初の局面に戻る",
+        "go_to_last_position": "最後の局面に進む",
+        "go_to_random_generated_position": "ランダム生成局面に戻る",
+        "generate_xot_board": "XOT局面を生成",
         "generate_random_board": {
             "generate_random_board": "ランダム局面を生成",
             "generate": "生成",
@@ -248,6 +314,7 @@
         "ai_operation": {
             "ai_operation": "AI操作",
             "stop_calculating": "計算停止",
+            "resume_calculating": "計算再開",
             "cache_clear": "キャッシュクリア"
         }
     },
@@ -274,14 +341,23 @@
         "good_point": "良いところ",
         "bad_point": "悪いところ",
         "probability": "探索確率",
-        "forced": "強制中"
+        "forced": "強制中",
+        "forced_out": "強制進行外",
+        "forced_finished": "強制進行終了",
+        "playing": "対局中",
+        "analyzing": "分析中",
+        "calculation_stopped": "計算停止中",
+        "timer_start": "開始",
+        "timer_pause": "一時停止",
+        "timer_reset": "リセット"
     },
     "edit_board": {
         "player": "手番",
         "stone": "石の色",
         "black": "黒(B)",
         "white": "白(W)",
-        "empty": "空(E)"
+        "empty": "空(E)",
+        "update_following_positions": "以後の局面も修正"
     },
     "help": {
         "help": "ヘルプ",
@@ -299,15 +375,56 @@
         "skip": "スキップ",
         "license": "ライセンス"
     },
+    "data_migration": {
+        "data_migration": "データ移行",
+        "export": "データの書き出し",
+        "import": "データの読み込み",
+        "export_title": "データ移行用の書き出し",
+        "export_description": "保存先フォルダを入力 / ドラッグ&ドロップ",
+        "import_title": "移行データの読み込み",
+        "import_description": "Egaroucid_Settings_... フォルダを入力 / ドラッグ&ドロップ",
+        "import_warning": "設定は上書きし、Document内のデータはそのままコピーします",
+        "exporting": "書き出し中...",
+        "importing": "読み込み中...",
+        "complete": "完了しました",
+        "failed": "失敗しました",
+        "directory_not_found": "ディレクトリが見つかりません",
+        "export_destination_forbidden": "EgaroucidのDocument/AppData内には書き出せません",
+        "invalid_backup": "有効なデータ移行フォルダではありません",
+        "zip_not_supported": "zipファイルは未対応です。書き出されたフォルダを指定してください",
+        "unsafe_source": "EgaroucidのDocument/AppData内のバックアップは読み込めません",
+        "restart_recommended": "Bookなど一部のデータは再起動後に反映されます",
+        "open_folder": "フォルダを開く"
+    },
     "board_image": {
-        "save_image": "画像を保存",
+        "save_image": "保存",
         "rect": "■",
         "star": "★",
-        "nomark": "削除 (同じマークでクリックでも可)",
+        "circle": "●",
+        "flip": "反転",
+        "arrow": "矢印",
+        "mark_style": "表示方法",
+        "black": "黒",
+        "outline": "縁取り",
+        "clear": "全消去",
+        "arrow_hint": "始点 → 終点（2回クリック）",
+        "nomark": "削除",
         "default": "デフォルト",
         "monochrome": "モノクロ",
         "mark": "マーク",
-        "color": "色"
+        "value": "評価値",
+        "color": "色",
+        "outer_frame_color": "外枠の色",
+        "white": "白",
+        "dark_gray": "濃灰",
+        "coordinate": "座標",
+        "include_coordinate": "含む",
+        "exclude_coordinate": "含まない",
+        "file_format": "保存形式",
+        "png": "PNG",
+        "svg": "SVG",
+        "eps": "EPS",
+        "pdf": "PDF"
     },
     "opening_setting": {
         "opening_setting": "強制する進行の設定",

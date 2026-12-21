@@ -1,0 +1,5 @@
+*.egcb
+*.egcb.tmp
+.flipsight.lock
+*.learning.json
+*.learning.json.tmp

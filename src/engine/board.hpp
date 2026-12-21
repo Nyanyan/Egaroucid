@@ -9,6 +9,7 @@
 */
 
 #pragma once
+#include <algorithm>
 #include <iostream>
 #include "common.hpp"
 #include "mobility.hpp"
@@ -17,6 +18,11 @@
 #include "hash.hpp"
 
 #if USE_CRC32C_HASH
+    #ifdef _MSC_VER
+        #include <intrin.h>
+    #else
+        #include <x86intrin.h>
+    #endif
 uint32_t global_hash_bit_mask = (1U << DEFAULT_HASH_LEVEL) - 1;
 #endif
 
@@ -79,7 +85,7 @@ class Board {
         }
 #else
         inline uint32_t hash() const {
-            const uint16_t *p = (uint16_t*)&player;     const uint16_t *o = (uint16_t*)&opponent;
+            const Bit_groups16 p(player), o(opponent);
             uint32_t h1 = hash_rand_player[0][p[0]];    uint32_t h2 = hash_rand_opponent[0][o[0]];
             h1 ^= hash_rand_player[1][p[1]];            h2 ^= hash_rand_opponent[1][o[1]];
             h1 ^= hash_rand_player[2][p[2]];            h2 ^= hash_rand_opponent[2][o[2]];
@@ -575,3 +581,35 @@ bool operator!=(const Board& a, const Board& b) {
 inline uint64_t calc_flip(Flip *flip, Board *board, uint_fast8_t place) {
     return flip->calc_flip(board->player, board->opponent, place);
 }
+
+/*
+    @brief Stable board hash for the book and forced openings
+
+    All 64 bits are well mixed: the book table uses the upper bits to select a segment,
+    the middle bits to select a group, and the lower 7 bits as a tag.
+
+    @param player               a bitboard representing player
+    @param opponent             a bitboard representing opponent
+    @return hash code
+*/
+inline uint64_t book_hash_board(uint64_t player, uint64_t opponent) {
+    uint64_t h = player * 0x9E3779B97F4A7C15ULL;
+    h ^= h >> 32;
+    h = (h ^ opponent) * 0xD6E8FEB86659FD93ULL;
+    h ^= h >> 32;
+    h *= 0xD6E8FEB86659FD93ULL;
+    h ^= h >> 32;
+    return h;
+}
+
+/*
+    @brief Stable board hash for the book and forced openings
+
+    @param board                board
+    @return hash code
+*/
+struct Book_hash {
+    size_t operator()(const Board &board) const {
+        return (size_t)book_hash_board(board.player, board.opponent);
+    }
+};

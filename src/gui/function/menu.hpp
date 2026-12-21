@@ -27,6 +27,7 @@ constexpr int menu_offset_x = 10;
 constexpr int menu_offset_y = 1;
 constexpr int menu_image_offset_y = 3;
 constexpr int menu_child_offset = 2;
+constexpr uint64_t MENU_SUBMENU_DELAY_MS = 100;
 constexpr int bar_additional_offset = 6;
 constexpr double radio_ratio = 0.2;
 
@@ -36,6 +37,7 @@ constexpr int MENU_MODE_2BARS = 2;
 constexpr int MENU_MODE_CHECK = 3;
 constexpr int MENU_MODE_RADIO = 4;
 constexpr int MENU_MODE_BAR_CHECK = 5;
+constexpr int MENU_MODE_SEPARATOR = 6;
 
 constexpr int MENU_BAR_SIZE = 150;
 constexpr int MENU_BAR_HEIGHT = 14;
@@ -107,6 +109,7 @@ private:
     std::vector<menu_elem> children;
     bool is_active;
     bool was_active;
+    uint64_t submenu_hold_until = 0;
     Click_supporter click_supporter;
     bool is_clicked;
 
@@ -140,6 +143,22 @@ private:
     // display image on the menu (for language selection)
     bool use_image;
     Texture image;
+    int (*bar_display_mapper)(int);
+    String (*bar_display_formatter)(int);
+
+    String format_bar_value(int value) const {
+        if (bar_display_formatter != nullptr) {
+            return bar_display_formatter(value);
+        }
+        if (bar_display_mapper == nullptr) {
+            return Format(value);
+        }
+        const int display_value = bar_display_mapper(value);
+        if (display_value >= INF) {
+            return U"Inf";
+        }
+        return Format(display_value);
+    }
 
     int cursor_to_bar_value(double cursor_x, bool is_right_elem = false) const {
         if (max_elem == min_elem) {
@@ -188,6 +207,19 @@ private:
             bar_circle.y = bar_center_y;
             bar_circle.r = MENU_BAR_RADIUS;
         }
+    }
+
+    int bar_value_display_width() {
+        int width = 0;
+        if (mode == MENU_MODE_BAR_CHECK) {
+            width = std::max(width, static_cast<int>(font(unchecked_str).region(font_size, Vec2{ 0, 0 }).w));
+        }
+        if (mode == MENU_MODE_BAR || mode == MENU_MODE_BAR_CHECK) {
+            width = std::max(width, static_cast<int>(font(format_bar_value(min_elem)).region(font_size, Vec2{ 0, 0 }).w));
+            width = std::max(width, static_cast<int>(font(format_bar_value(max_elem)).region(font_size, Vec2{ 0, 0 }).w));
+            width = std::max(width, static_cast<int>(font(format_bar_value(*bar_elem)).region(font_size, Vec2{ 0, 0 }).w));
+        }
+        return width;
     }
 
 public:
@@ -242,6 +274,8 @@ public:
         is_clicked = false;
         use_image = false;
         arrow_left = al;
+        bar_display_mapper = nullptr;
+        bar_display_formatter = nullptr;
     }
 
     void init_bar(String s, int *c, int d, int mn, int mx) {
@@ -260,6 +294,16 @@ public:
         max_elem = mx;
         is_clicked = false;
         use_image = false;
+        bar_display_mapper = nullptr;
+        bar_display_formatter = nullptr;
+    }
+
+    void set_bar_display_mapper(int (*mapper)(int)) {
+        bar_display_mapper = mapper;
+    }
+
+    void set_bar_display_formatter(String (*formatter)(int)) {
+        bar_display_formatter = formatter;
     }
 
     void init_check(String s, bool *c, bool d) {
@@ -372,9 +416,59 @@ public:
         }
     }
 
-    void update() {
+private:
+    bool should_hold_submenu() const {
+        if (!is_active || children.size() < 2 || MouseL.pressed() || Time::GetMillisec() >= submenu_hold_until) {
+            return false;
+        }
+        // The submenu is top-aligned. Only the part of the trapezoid below
+        // this row needs protection while crossing other rows.
+        const Vec2 cursor = Cursor::PosF();
+        const Rect& last = children.back().rect;
+        const int bottom = rect.y + rect.h;
+        if (cursor.x < rect.x || cursor.x >= last.x || cursor.y < bottom) {
+            return false;
+        }
+        const double t = (cursor.x - rect.x) / (last.x - rect.x);
+        return cursor.y <= bottom + t * (last.y + last.h - bottom);
+    }
+
+public:
+    static void update_children(std::vector<menu_elem>& items) {
+        // Decide which row owns the hover before updating any siblings.
+        const menu_elem* held = nullptr;
+        for (const menu_elem& item : items) {
+            if (item.should_hold_submenu()) {
+                held = &item;
+                break;
+            }
+        }
+        bool active_child_bar_found = false;
+        for (menu_elem& item : items) {
+            item.update(held ? held == &item : item.rect.mouseOver());
+            // Never extend the deadline just because the cursor is in the trapezoid.
+            if (!held && item.has_child && item.is_active) {
+                item.submenu_hold_until = Time::GetMillisec() + MENU_SUBMENU_DELAY_MS;
+            }
+            active_child_bar_found |= item.bar_active();
+        }
+        if (active_child_bar_found) {
+            for (menu_elem& item : items) {
+                if (!item.bar_active()) {
+                    item.set_inactive();
+                }
+            }
+        }
+    }
+
+    void update(bool hovered) {
         was_active = is_active;
-        is_active = rect.mouseOver();
+        is_active = hovered;
+        if (mode == MENU_MODE_SEPARATOR) {
+            bar_changeable = false;
+            is_clicked = false;
+            return;
+        }
         if (mode == MENU_MODE_BAR || mode == MENU_MODE_2BARS || mode == MENU_MODE_BAR_CHECK) {
             refresh_bar_circles();
         }
@@ -459,26 +553,12 @@ public:
             bar_changeable = false;
             bar_active_circle = 0;
         }
-        // if a child bar is active, other children must be inactive
-        // Only update children when this element is currently active or was active
-        // (to allow smooth transitions). When the parent is inactive, avoid
-        // calling child.update() so children don't react while parent is closed.
-        bool active_child_bar_found = false;
-        for (menu_elem& child: children) {
-            if (is_active || was_active) {
-                child.update();
-                active_child_bar_found |= child.bar_active();
-            } else {
-                // Make sure inactive parent's children remain inactive and don't
-                // keep stale states (like bar_changeable) from previous frames.
-                child.set_inactive();
-            }
-        }
-        if (active_child_bar_found) {
+        // Keep updating the previously open branch as the cursor enters it.
+        if (is_active || was_active) {
+            update_children(children);
+        } else {
             for (menu_elem& child: children) {
-                if (!child.bar_active()) {
-                    child.set_inactive();
-                }
+                child.set_inactive();
             }
         }
         // if a child is active, this element is active
@@ -487,7 +567,7 @@ public:
         }
         // check clicked
         if (mode == MENU_MODE_BAR_CHECK) {
-            Rect bar_check_rect = Rect(rect.x, rect.y, bar_sx - bar_value_offset - rect.x, rect.h);
+            Rect bar_check_rect = Rect(rect.x, rect.y, bar_sx - std::max(bar_value_offset, bar_value_display_width()) - 8 - rect.x, rect.h);
             click_supporter.update(bar_check_rect);
             is_clicked = click_supporter.clicked();
         } else {
@@ -503,6 +583,16 @@ public:
     }
 
     void draw_noupdate() {
+        if (mode == MENU_MODE_SEPARATOR) {
+            if (is_active) {
+                rect.draw(menu_active_color);
+            } else {
+                rect.draw(menu_select_color);
+            }
+            const int y = rect.y + rect.h / 2;
+            Line(rect.x + menu_offset_x, y, rect.x + rect.w - menu_offset_x, y).draw(1.5, Palette::Gray);
+            return;
+        }
         if (mode == MENU_MODE_BUTTON) {
             *is_clicked_p = is_clicked;
         }
@@ -522,11 +612,13 @@ public:
             font(str).draw(font_size, rect.x + rect.h - menu_offset_y, rect.y + menu_offset_y, menu_font_color);
         }
         if (mode == MENU_MODE_BAR || mode == MENU_MODE_BAR_CHECK) {
+            String bar_value_text;
             if (mode == MENU_MODE_BAR_CHECK && !(*is_checked)) {
-                font(unchecked_str).draw(font_size, Arg::topRight(bar_sx - menu_child_offset - 4, rect.y + menu_offset_y), menu_font_color);
+                bar_value_text = unchecked_str;
             } else {
-                font(*bar_elem).draw(font_size, Arg::topRight(bar_sx - menu_child_offset - 4, rect.y + menu_offset_y), menu_font_color);
+                bar_value_text = format_bar_value(*bar_elem);
             }
+            font(bar_value_text).draw(font_size, Arg::topRight(bar_sx - menu_child_offset - 4, rect.y + menu_offset_y), menu_font_color);
             if (mode == MENU_MODE_BAR_CHECK && !(*is_checked)) {
                 bar_rect.draw(ColorF(bar_color, 0.5));
             } else {
@@ -539,7 +631,7 @@ public:
                 bar_circle.draw(bar_circle_color);
             }
         } else if (mode == MENU_MODE_2BARS) {
-            String range_str = Format(*bar_elem1, U"~", *bar_elem2);
+            String range_str = format_bar_value(*bar_elem1) + U"~" + format_bar_value(*bar_elem2);
             font(range_str).draw(font_size, Arg::topRight(bar_sx - menu_child_offset - 4, rect.y + menu_offset_y), menu_font_color);
             Rect left_label(bar_rect.x, bar_rect.y, bar_rect.w / 2, bar_rect.h);
             Rect right_label(bar_rect.x + bar_rect.w / 2, bar_rect.y, bar_rect.w - bar_rect.w / 2, bar_rect.h);
@@ -593,7 +685,7 @@ public:
     }
 
     void draw() {
-        update();
+        update(rect.mouseOver());
         draw_noupdate();
     }
 
@@ -614,6 +706,11 @@ public:
     }
 
     std::pair<int, int> size(std::string lang_name) {
+        if (mode == MENU_MODE_SEPARATOR) {
+            int h = font_size;
+            int w = h + menu_offset_x * 2;
+            return std::make_pair(h, w);
+        }
         int h, w;
         if (use_image) {
             h = rect.h - 2 * menu_image_offset_y;
@@ -632,7 +729,7 @@ public:
         }
         w += h;
         if (mode == MENU_MODE_BAR || mode == MENU_MODE_BAR_CHECK) {
-            w += MENU_BAR_SIZE + bar_value_offset + bar_additional_offset;
+            w += MENU_BAR_SIZE + std::max(bar_value_offset, bar_value_display_width()) + 8 + bar_additional_offset;
         } else if (mode == MENU_MODE_2BARS) {
             w += MENU_BAR_SIZE + bar_value_offset * 3 + bar_additional_offset;
         }
@@ -653,6 +750,8 @@ public:
         children.clear();
         str = U"";
         bar_active_circle = 0;
+        bar_display_mapper = nullptr;
+        bar_display_formatter = nullptr;
     }
 
     int menu_mode() const {
@@ -665,6 +764,19 @@ public:
 
     bool checked() {
         return *is_checked;
+    }
+
+    void init_separator() {
+        clear();
+        click_supporter.init();
+        mode = MENU_MODE_SEPARATOR;
+        has_child = false;
+        is_active = false;
+        was_active = false;
+        str.clear();
+        bar_changeable = false;
+        is_clicked = false;
+        use_image = false;
     }
 
 };
@@ -727,17 +839,14 @@ public:
             n_is_open = true;
         }
         if (is_open) {
+            menu_elem::update_children(children);
             int radio_checked = -1;
-            bool active_child_bar_found = false;
             int idx = 0;
             for (menu_elem& child: children) {
-                child.update();
                 // radio button check
                 if (child.clicked() && child.menu_mode() == MENU_MODE_RADIO && !child.checked()) {
                     radio_checked = idx;
                 }
-                // active bar check
-                active_child_bar_found |= child.bar_active();
                 ++idx;
             }
             // radio button update
@@ -747,14 +856,6 @@ public:
                     child.set_checked(idx == radio_checked);
                 }
                 ++idx;
-            }
-            // bar update
-            if (active_child_bar_found) {
-                for (menu_elem& child: children) {
-                    if (!child.bar_active()) {
-                        child.set_inactive();
-                    }
-                }
             }
             // draw children
             for (menu_elem& child: children) {

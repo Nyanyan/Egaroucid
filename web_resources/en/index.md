@@ -1,7 +1,5 @@
 # Othello AI Egaroucid
 
-**This page is a machine translation of the [Japanese version](https://www.egaroucid.nyanyan.dev/ja/). Please refer to the Japanese version for the official content.**
-
 <div style="text-align:center">Othello Application with one of the strongest AI in the world</div>
 
 
@@ -25,7 +23,7 @@ Completely free software. Egaroucid and Egaroucid for Console use the same (stro
     </tr>
     <tr>
         <td>[Egaroucid](./download/)</td>
-        <td>Windows</td>
+        <td>Windows 8 or later</td>
     </tr>
     <tr>
         <td>[Egaroucid for Console](./console/)</td>
@@ -40,6 +38,7 @@ Completely free software. Egaroucid and Egaroucid for Console use the same (stro
 
 
 
+
 <div class="centering_box">
 	<img class="pic" src="img/egaroucid_family_en.png" alt="Egaroucid Family">
 </div>
@@ -47,6 +46,7 @@ Completely free software. Egaroucid and Egaroucid for Console use the same (stro
 
 ## Competitive Results
 
+- 3rd Place in Othello AI Tournament @[Generic Game Server](https://skatgame.net/mburo/ggs/) (2026/06/27)
 - Runner-up in Othello AI Tournament @[Generic Game Server](https://skatgame.net/mburo/ggs/) (2025/11/01)
 - Othello AI Tournament Champion @[Generic Game Server](https://skatgame.net/mburo/ggs/) (2024/12/08)
 - [CodinGame Othello](https://www.codingame.com/multiplayer/bot-programming/othello-1) World Champion (2021/11/22, 2023/09/08, 2025/02/01)
@@ -175,22 +175,29 @@ I would like to thank these people for great contributions (in no particular ord
 - Technical Contribution / [GitHub Contribution](https://github.com/Nyanyan/Egaroucid/graphs/contributors)
   - Toshihiko Okuhara
   - Hayato Sasakura
+  - RuiRui
   - acepck
   - Sotaro Ishii
+  - Benson Muite
   - Folkert van Heusden
   - HiraokaTakuya
+  - Nolan Chu
   - Ben Stokmans
   - seigot
+  - Wanryu
+  - Keshii Ethereal
 - Translation
   - ZhangHengge (Simplified Chinese)
   - YuYutw123 (Traditional Chinese (Taiwan))
 - Technical Advice
   - Jon Marc Hornstein
 - Opening names Organize / Provision
-  - Kyrin
-  - Wanryu
-  - Uenon
-  - Matthias Berg
+  - Kyrin (Japanese)
+  - Wanryu (Japanese)
+  - Uenon (Japanese)
+  - Matthias Berg (English)
+  - Partly by the Taiwanese Othello community (Traditional Chinese translation and review)
+  - James Chiu, developer of OTHELLO KING (Traditional Chinese compilation and additional translation)
 - Book Provision
   - Gunnar Andersson
 - User Test
@@ -230,10 +237,17 @@ Below is a list of Egaroucid-related links provided by third parties. The author
 
 These are works developed by third parties using Egaroucid or Egaroucid's training data, etc.
 
-- [Reversi Web](https://reversi.yuki-lab.com/en/): Othello AI that can be played on the website. The Egaroucid for Web engine is used as the top-level AI that you can play against by registering an account.
+- [Deft Reversi](https://github.com/ikepggthb/deft-reversi). This Reversi AI is written in Rust. The developer used Egaroucid's code as a reference for parts of the implementation. The evaluation function was trained on Egaroucid's [training data](./technology/train-data/).
+- [OTHELLO KING](https://apps.apple.com/us/app/othello-king/id6804113010). This iPhone app from Taiwan lets you play Othello against AI opponents and analyze games. To evaluate opening positions, the app uses scores from the [default opening book](./usage/book/) bundled with Egaroucid. The app's developer also provided the Traditional Chinese opening names used in Egaroucid.
+- Reversi Ultimate: AI & Friends ([Google Play](https://play.google.com/store/apps/details?id=com.tools1224.reversi&hl=en) · [App Store](https://apps.apple.com/us/app/reversi-ultimate-ai-friends/id6837666962)). Play Reversi against AI or other players on your phone. The app's developers appear to have used Egaroucid's [training data](./technology/train-data/) to build their own AI.
+- [edax-fm-reversi](https://github.com/Yoka0014/edax-fm-reversi): This Othello AI incorporates Factorization Machines into Edax's evaluation function and is very robust. The evaluation function is trained using Egaroucid's [training data](./technology/train-data/). Related papers have also been published in Japanese:
+  - 岡下, 雄市朗，首藤, 裕一：リバーシにおけるFactorization Machineを用いた新たな評価関数の提案，研究報告ゲーム情報学（GI），Vol.2026-GI-57，pp.1-8（2026）．[https://ipsj.ixsq.nii.ac.jp/records/2007474](https://ipsj.ixsq.nii.ac.jp/records/2007474)
+- [Reversi Board](https://reversi.shiroshiba-lab.jp/) (Japanese): An Web app with reversi AI. [Egaroucid for Web](./web/) is used as "high performance AI" in this app.
+- [iSReversi](https://github.com/bkmgit/isreversi): A Reversi app development project by Benson Muite that uses Egaroucid. The app is being developed using LambdaNative, a cross-platform application development framework.
+- [Smatch Reversi / Chess / Shogi / Go](https://smatch-jp.com/games/) (Japanese): A Web app where you can play against AI in various games. [Egaroucid for Web](./web/) is used as the "Strongest" AI opponent in Reversi.
+- [PAPP Tournament Suite](https://github.com/venylol/papp): This is software for generating match pairings for Othello tournaments. It utilizes Egaroucid for Console as its game analysis engine. The software's creator, [RuiRui](https://github.com/venylol), has also contributed significantly to Egaroucid through numerous pull requests and issues.
+- [Reversi Web](https://reversi.yuki-lab.com/en/): Othello AI that can be played on the website. The [Egaroucid for Web](./web/) engine is used as the top-level AI that you can play against by winning and advancing.
 - [Reversi Nexus](https://reversi.nexus/): Othello AI that can be played on websites, desktops, and mobiles. It seems they referred to Egaroucid's [training data](./technology/train-data/) and [technical explanation](./technology/explanation/).
-
-
 
 
 

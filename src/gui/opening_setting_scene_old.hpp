@@ -75,6 +75,7 @@ class Opening_setting : public App::Scene {
     
     public:
         Opening_setting(const InitData& init) : IScene{ init } {
+            set_scene_ime_enabled(true);
             add_button.init(BUTTON3_1_SX, BUTTON3_SY, BUTTON3_WIDTH, BUTTON3_HEIGHT, BUTTON3_RADIUS, language.get("opening_setting", "add"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
             add_csv_button.init(BUTTON3_2_SX, BUTTON3_SY, BUTTON3_WIDTH, BUTTON3_HEIGHT, BUTTON3_RADIUS, language.get("in_out", "new_folder"), 20, getData().fonts.font, getData().colors.white, getData().colors.black);
             ok_button.init(BUTTON3_3_SX, BUTTON3_SY, BUTTON3_WIDTH, BUTTON3_HEIGHT, BUTTON3_RADIUS, language.get("common", "ok"), 25, getData().fonts.font, getData().colors.white, getData().colors.black);
@@ -107,7 +108,7 @@ class Opening_setting : public App::Scene {
             // Handle CSV creation mode
             if (creating_csv) {
                 back_button.draw();
-                if (back_button.clicked() || KeyEscape.down()) {
+                if (back_button.clicked() || gui_textarea_ime::escape_down_for_scene_change()) {
                     creating_csv = false;
                 }
                 
@@ -141,11 +142,11 @@ class Opening_setting : public App::Scene {
                 // Draw CSV name input area
                 int sy = OPENING_SETTING_SY + 8;
                 getData().fonts.font(language.get("in_out", "new_folder") + U":").draw(20, Arg::leftCenter(OPENING_SETTING_SX + OPENING_SETTING_LEFT_MARGIN + 8, sy + OPENING_SETTING_HEIGHT / 2), getData().colors.white);
-                SimpleGUI::TextArea(csv_name_area, Vec2{OPENING_SETTING_SX + OPENING_SETTING_LEFT_MARGIN + 150, sy + OPENING_SETTING_HEIGHT / 2 - 17}, SizeF{400, 30}, SimpleGUI::PreferredTextAreaMaxChars);
+                text_area_with_ime_candidate_window(csv_name_area, Vec2{OPENING_SETTING_SX + OPENING_SETTING_LEFT_MARGIN + 150, sy + OPENING_SETTING_HEIGHT / 2 - 17}, SizeF{400, 30}, SimpleGUI::PreferredTextAreaMaxChars);
                 
             } else if (adding_elem || editing_elem) {
                 back_button.draw();
-                if (back_button.clicked() || KeyEscape.down()) {
+                if (back_button.clicked() || gui_textarea_ime::escape_down_for_scene_change()) {
                     adding_elem = false;
                     editing_elem = false;
                     editing_index = -1;
@@ -732,9 +733,9 @@ class Opening_setting : public App::Scene {
                 rect.draw(getData().colors.green).drawFrame(1.0, getData().colors.white);
             }
             
-            SimpleGUI::TextArea(text_area[0], Vec2{OPENING_SETTING_SX + OPENING_SETTING_LEFT_MARGIN + 8, sy + OPENING_SETTING_HEIGHT / 2 - 17}, SizeF{600, 30}, SimpleGUI::PreferredTextAreaMaxChars);
+            text_area_with_ime_candidate_window(text_area[0], Vec2{OPENING_SETTING_SX + OPENING_SETTING_LEFT_MARGIN + 8, sy + OPENING_SETTING_HEIGHT / 2 - 17}, SizeF{600, 30}, SimpleGUI::PreferredTextAreaMaxChars);
             getData().fonts.font(language.get("opening_setting", "weight") + U": ").draw(15, Arg::rightCenter(OPENING_SETTING_SX + OPENING_SETTING_LEFT_MARGIN + OPENING_SETTING_WIDTH - 70, sy + OPENING_SETTING_HEIGHT / 2), getData().colors.white);
-            SimpleGUI::TextArea(text_area[1], Vec2{OPENING_SETTING_SX + OPENING_SETTING_LEFT_MARGIN + OPENING_SETTING_WIDTH - 70, sy + OPENING_SETTING_HEIGHT / 2 - 17}, SizeF{60, 30}, SimpleGUI::PreferredTextAreaMaxChars);
+            text_area_with_ime_candidate_window(text_area[1], Vec2{OPENING_SETTING_SX + OPENING_SETTING_LEFT_MARGIN + OPENING_SETTING_WIDTH - 70, sy + OPENING_SETTING_HEIGHT / 2 - 17}, SizeF{60, 30}, SimpleGUI::PreferredTextAreaMaxChars);
             
             for (int i = 0; i < 2; ++i) {
                 std::string str = text_area[i].text.narrow();

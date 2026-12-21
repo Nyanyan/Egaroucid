@@ -34,7 +34,7 @@ int update_font_size_overfull(Font font, String str, int font_size, int h, int w
 
 class Button {
 public:
-    RoundRect rect;
+    s3d::RoundRect rect;
     String str;
     Font font;
     int font_size;
@@ -111,7 +111,7 @@ public:
 
 class FrameButton {
 public:
-    RoundRect rect;
+    s3d::RoundRect rect;
     String str;
     Font font;
     int font_size;

@@ -1,7 +1,5 @@
 # Egaroucid for Console
 
-**This page is a machine translation of the [Japanese version](https://www.egaroucid.nyanyan.dev/ja/console/) for official content. Please refer to the Japanese version for the official content.**
-
 Operations differ depending on your OS. This software is for Windows, Linux and MacOS.
 
 
@@ -231,6 +229,14 @@ or
 
 
 to see how to use.
+
+### Changing the Thread Count While Running
+
+At the normal interactive prompt, enter `chthread N` to change the thread count without restarting. N must be a positive integer and includes the main thread.
+
+<code>chthread 4</code>
+
+This example selects four threads. Use `chthread 1` for a single thread. Any active ponder search is stopped and joined before the change. The position, game history, and remaining time are preserved.
 
 
 

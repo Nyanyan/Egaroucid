@@ -18,16 +18,55 @@
 <title>Egaroucid オセロAI</title>
 </head>
 <body>
-<div class="menu_bar">
-<div class="menu_button"><a class="menu_a" href="https://www.egaroucid.nyanyan.dev/ja/">ホーム</a></div><div class="menu_button"><a class="menu_a" href="https://www.egaroucid.nyanyan.dev/ja/download/">ダウンロード</a></div><div class="menu_button"><a class="menu_a" href="https://www.egaroucid.nyanyan.dev/ja/usage/">使い方</a></div><div class="menu_button"><a class="menu_a" href="https://www.egaroucid.nyanyan.dev/ja/console/">コンソール版</a></div><div class="menu_button"><a class="menu_a" href="https://www.egaroucid.nyanyan.dev/ja/web/">Web版</a></div><div class="menu_button"><a class="menu_a" href="https://www.egaroucid.nyanyan.dev/ja/technology/">技術</a></div></div>
+<nav class="menu_bar">
+<input id="menu_toggle" class="menu_toggle" type="checkbox" aria-label="Toggle navigation menu">
+<label class="menu_toggle_button" for="menu_toggle">&#9776;</label>
+<div class="menu_items">
+<div class="menu_button"><a class="menu_a" href="https://www.egaroucid.nyanyan.dev/ja/">﻿ホーム</a></div><div class="menu_button"><a class="menu_a" href="https://www.egaroucid.nyanyan.dev/ja/download/">ダウンロード</a></div><div class="menu_button"><a class="menu_a" href="https://www.egaroucid.nyanyan.dev/ja/usage/">使い方</a></div><div class="menu_button"><a class="menu_a" href="https://www.egaroucid.nyanyan.dev/ja/console/">コンソール版</a></div><div class="menu_button"><a class="menu_a" href="https://www.egaroucid.nyanyan.dev/ja/web/">Web版</a></div><div class="menu_button"><a class="menu_a" href="https://www.egaroucid.nyanyan.dev/ja/technology/">技術</a></div><div class="menu_button"><a class="menu_a" href="https://www.egaroucid.nyanyan.dev/ja/library/">ライブラリ</a></div></div>
+</nav>
+<script>
+(function() {
+    function updateMenuLayout() {
+        var menuBars = document.querySelectorAll('.menu_bar');
+        for (var i = 0; i < menuBars.length; ++i) {
+            var menuBar = menuBars[i];
+            var menuItems = menuBar.querySelector('.menu_items');
+            var menuToggle = menuBar.querySelector('.menu_toggle');
+            if (!menuItems || !menuToggle) {
+                continue;
+            }
+            menuBar.classList.remove('menu_compact');
+            menuItems.style.display = 'flex';
+            var needCompact = menuItems.scrollWidth > menuBar.clientWidth;
+            menuItems.style.display = '';
+            if (needCompact) {
+                menuBar.classList.add('menu_compact');
+            } else {
+                menuToggle.checked = false;
+            }
+        }
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', updateMenuLayout);
+    } else {
+        updateMenuLayout();
+    }
+    window.addEventListener('resize', updateMenuLayout);
+    window.addEventListener('load', updateMenuLayout);
+    if (document.fonts && document.fonts.ready) {
+        document.fonts.ready.then(updateMenuLayout);
+    }
+})();
+</script>
 <div class="box">
 <p></p>
 <div class="util_wrapper"><a href="https://twitter.com/share?ref_src=twsrc%5Etfw" class="twitter-share-button" data-text="Egaroucid オセロAI - 最強レベルオセロAI" data-url="https://www.egaroucid.nyanyan.dev/ja" data-hashtags="egaroucid" data-related="takuto_yamana" data-show-count="false">Tweet</a><script async src="https://platform.twitter.com/widgets.js" charset="utf-8"></script> 
 <a font-size="1.5em" href="https://www.egaroucid.nyanyan.dev/en/">English</a> 
-</div><p><h1>オセロAI Egaroucid</h1></p><p><div style="text-align:center">世界最強レベルAI搭載 オセロ研究支援アプリ</div></p><p>Egaroucidは世界最強クラスのオセロAIを搭載した無料のオセロ研究・対戦用アプリです。発音は [ɪɡɑɻˈəʊsid] (えがろーしっ＼ど　えがろ＼うしっど) を想定しています。</p><p><div class="download_button_container"><a class="download_button" href="https://github.com/Nyanyan/Egaroucid/releases/download/v7.8.0/Egaroucid_7_8_0_Installer.exe" aria-label="Egaroucidをダウンロード">
-<img class="download_icon" style="padding-right: 2%" src="img/download.png" alt="ダウンロードアイコン">Egaroucid 7.8.0 をダウンロード
-</a></div></p><p><h2 id="ラインナップ">ラインナップ</h2></p><p>全てフリーソフトとして公開しています。EgaroucidとEgaroucid for Consoleは同一の強い思考エンジンですが、Egaroucid for Webは簡易的な思考エンジンを搭載しています。</p><div class="table_wrapper"><table><tr><th>名称</th><th>動作環境</th></tr><tr><td><a font-size="1.5em" href="./download/">Egaroucid</a></td><td>Windows</td></tr><tr><td><a font-size="1.5em" href="./console/">Egaroucid for Console</a></td><td>Windows MacOS Linux</td></tr><tr><td><a font-size="1.5em" href="./web/">Egaroucid for Web</a></td><td>任意のWebブラウザ</td></tr><p></table></div></p><div class="centering_box"><img width="853" height="600" class="pic" src="img/egaroucid_family_ja.png" alt="Egaroucid Family"><p></div></p><p><h2 id="対戦実績">対戦実績</h2></p><ul>
-<li>オセロAI大会 準優勝 @<a href="https://skatgame.net/mburo/ggs/" target="_blank" el="noopener noreferrer">Generic Game Server</a> (2025/11/01)</li><li>オセロAI大会 優勝 @<a href="https://skatgame.net/mburo/ggs/" target="_blank" el="noopener noreferrer">Generic Game Server</a> (2024/12/08)</li><li><a href="https://www.codingame.com/multiplayer/bot-programming/othello-1" target="_blank" el="noopener noreferrer">CodinGame Othello</a> 世界1位 (2021/11/22、2023/09/08、2025/02/01)</li>
+</div><p><h1>オセロAI Egaroucid</h1></p><p><div style="text-align:center">世界最強レベルAI搭載 オセロ研究支援アプリ</div></p><p>Egaroucidは世界最強クラスのオセロAIを搭載した無料のオセロ研究・対戦用アプリです。発音は [ɪɡɑɻˈəʊsid] (えがろーしっ＼ど　えがろ＼うしっど) を想定しています。</p><p><div class="download_button_container"><a class="download_button" href="https://github.com/Nyanyan/Egaroucid/releases/download/v7.8.4/Egaroucid_7_8_4_Installer.exe" aria-label="Egaroucidをダウンロード">
+<img class="download_icon" style="padding-right: 2%" src="img/download.png" alt="ダウンロードアイコン">Egaroucid 7.8.4 をダウンロード
+</a></div></p><p><h2 id="ラインナップ">ラインナップ</h2></p><p>全てフリーソフトとして公開しています。EgaroucidとEgaroucid for Consoleは同一の強い思考エンジンですが、Egaroucid for Webは簡易的な思考エンジンを搭載しています。</p><div class="table_wrapper"><table><tr><th>名称</th><th>動作環境</th></tr><tr><td><a font-size="1.5em" href="./download/">Egaroucid</a></td><td>Windows8以上</td></tr><tr><td><a font-size="1.5em" href="./console/">Egaroucid for Console</a></td><td>Windows MacOS Linux</td></tr><tr><td><a font-size="1.5em" href="./web/">Egaroucid for Web</a></td><td>任意のWebブラウザ</td></tr><p></table></div></p><div class="centering_box"><img width="853" height="600" class="pic" src="img/egaroucid_family_ja.png" alt="Egaroucid Family"><p></div></p><p><h2 id="対戦実績">対戦実績</h2></p><ul>
+<li>オセロAI大会 3位 @<a href="https://skatgame.net/mburo/ggs/" target="_blank" el="noopener noreferrer">Generic Game Server</a> (2026/06/27)</li><li>オセロAI大会 準優勝 @<a href="https://skatgame.net/mburo/ggs/" target="_blank" el="noopener noreferrer">Generic Game Server</a> (2025/11/01)</li><li>オセロAI大会 優勝 @<a href="https://skatgame.net/mburo/ggs/" target="_blank" el="noopener noreferrer">Generic Game Server</a> (2024/12/08)</li><li><a href="https://www.codingame.com/multiplayer/bot-programming/othello-1" target="_blank" el="noopener noreferrer">CodinGame Othello</a> 世界1位 (2021/11/22、2023/09/08、2025/02/01)</li>
 </ul><p><h2 id="特徴">特徴</h2></p><ul>
 <li>正確で高速な独自の評価関数</li><li>高速な探索</li><li>AIとの対局</li><ul>
 <li>独自GUIでの対局</li><li>Go Text Protocol (GTP)対応GUIを用いた対局(Egaroucid for Console)</li><ul>
@@ -48,13 +87,13 @@
 <li>UIデザイン</li><ul>
 <li>金子映像</li></ul>
 <li>技術提供・<a href="https://github.com/Nyanyan/Egaroucid/graphs/contributors" target="_blank" el="noopener noreferrer">GitHubコントリビュータ</a></li><ul>
-<li>奥原俊彦</li><li>笹倉颯人</li><li>acepck</li><li>石井颯太郎</li><li>Folkert van Heusden</li><li>HiraokaTakuya</li><li>Ben Stokmans</li><li>seigot</li></ul>
+<li>奥原俊彦</li><li>笹倉颯人</li><li>RuiRui</li><li>acepck</li><li>石井颯太郎</li><li>Benson Muite</li><li>Folkert van Heusden</li><li>HiraokaTakuya</li><li>Nolan Chu</li><li>Ben Stokmans</li><li>seigot</li><li>わんりゅー</li><li>ケシイ</li></ul>
 <li>翻訳</li><ul>
 <li>ZhangHengge (簡体字)</li><li>YuYutw123 (繁体字(台湾))</li></ul>
 <li>技術的アドバイス</li><ul>
 <li>Jon Marc Hornstein</li></ul>
 <li>定石名整理・提供</li><ul>
-<li>Kyrin</li><li>わんりゅー</li><li>うえのん</li><li>Matthias Berg</li></ul>
+<li>Kyrin (日本語)</li><li>わんりゅー (日本語)</li><li>うえのん (日本語)</li><li>Matthias Berg (英語)</li><li>台湾オセロコミュニティ (繁体字中国語 翻訳・校閲)</li><li>黑白棋王者 (OTHELLO KING) 開発者 James Chiu (繁体字中国語 整理・補訳)</li></ul>
 <li>Book提供</li><ul>
 <li>Gunnar Andersson</li></ul>
 <li>ユーザテスト</li><ul>
@@ -65,7 +104,9 @@
 </ul><p><h2 id="第三者による関連リンク">第三者による関連リンク</h2></p><p>以下は第三者によるEgaroucid関連リンクの紹介です。Egaroucidの作者はこれらのリンクに対して責任を負いません。</p><ul>
 <li><a href="https://hasera.net/othello/Egaroucid-book.html" target="_blank" el="noopener noreferrer">Egaroucid形式のbook配布</a>: Egaroucidでそのまま使える高精度なbookを公開してくださっています。</li>
 </ul><p><h2 id="Egaroucid関連資料を使用した第三者の作品">Egaroucid関連資料を使用した第三者の作品</h2></p><p>EgaroucidやEgaroucidの学習データ等を使用した、第三者によって開発された作品です。</p><ul>
-<li><a href="https://reversi.yuki-lab.com/" target="_blank" el="noopener noreferrer">リバーシWeb</a>: Webサイトで遊べるオセロAIです。アカウント登録すると対戦できる最上級AIとして、Egaroucid for Webの思考エンジンが使われています。</li><li><a href="https://reversi.nexus/" target="_blank" el="noopener noreferrer">Reversi Nexus</a>: Webサイトやデスクトップ、モバイルで遊べるオセロAIです。Egaroucidの<a font-size="1.5em" href="./technology/train-data/">学習データ</a>や<a font-size="1.5em" href="./technology/explanation/">技術資料</a>を参考にしていただいたようです。</li>
+<li><a href="https://github.com/ikepggthb/deft-reversi" target="_blank" el="noopener noreferrer">Deft Reversi</a>: Rust製のリバーシAIです。一部の実装でEgaroucidの実装を参考にしていただきました。評価関数の学習にはEgaroucidの<a font-size="1.5em" href="./technology/train-data/">学習データ</a>が使われています。</li><li><a href="https://apps.apple.com/jp/app/id6804113010" target="_blank" el="noopener noreferrer">黑白棋王者（OTHELLO KING）</a>: 台湾で開発されたiPhone向けのオセロアプリです。AIとの対戦や対局の分析ができます。序盤の局面を評価する際に、Egaroucidに付属する<a font-size="1.5em" href="./usage/book/">標準book</a>のスコアが使われています。また、Egaroucidの繁体字の定石名は黑白棋王者開発者が提供してくださいました。</li><li>リバーシ Ultimate <a href="https://play.google.com/store/apps/details?id=com.tools1224.reversi" target="_blank" el="noopener noreferrer">Google Play</a> <a href="https://apps.apple.com/jp/app/id6837666962" target="_blank" el="noopener noreferrer">App Store</a>: AIや人間を相手にリバーシの対戦ができるスマホアプリです。アプリの独自AIの開発に、Egaroucidの<a font-size="1.5em" href="./technology/train-data/">学習データ</a>を使用していただけたようです。</li><li><a href="https://github.com/Yoka0014/edax-fm-reversi" target="_blank" el="noopener noreferrer">edax-fm-reversi</a>: Edaxの評価関数にFactorization Machineを取り入れたもので、非常に強いです。評価関数の学習にEgaroucidの<a font-size="1.5em" href="./technology/train-data/">学習データ</a>が使用されています。関連論文も発表されています：</li><ul>
+<li>岡下, 雄市朗，首藤, 裕一：リバーシにおけるFactorization Machineを用いた新たな評価関数の提案，研究報告ゲーム情報学（GI），Vol.2026-GI-57，pp.1-8（2026）．<a href="https://ipsj.ixsq.nii.ac.jp/records/2007474" target="_blank" el="noopener noreferrer">https://ipsj.ixsq.nii.ac.jp/records/2007474</a></li></ul>
+<li><a href="https://reversi.shiroshiba-lab.jp/" target="_blank" el="noopener noreferrer">リバーシ盤</a>: リバーシAIを搭載したWebアプリです。「高性能AI」として<a font-size="1.5em" href="./web/">Egaroucid for Web</a>が使用されています。</li><li><a href="https://github.com/bkmgit/isreversi" target="_blank" el="noopener noreferrer">iSReversi</a>: Benson Muiteさんによる、Egaroucidを活用したリバーシアプリの開発プロジェクトです。クロスプラットフォーム開発フレームワーク「LambdaNative」を使用して開発が進められています。</li><li><a href="https://smatch-jp.com/games/" target="_blank" el="noopener noreferrer">スマッチ リバーシ・チェス・将棋・囲碁</a>: 様々なゲームでAIと対戦できるWebアプリです。リバーシの「さいきょう」として<a font-size="1.5em" href="./web/">Egaroucid for Web</a>が使用されています。</li><li><a href="https://github.com/venylol/papp" target="_blank" el="noopener noreferrer">PAPP Tournament Suite</a>: オセロの大会における対戦組み合わせ作成ソフトウェアです。Egaroucid for Consoleが対局の解析エンジンとして活用されています。このソフトの作者である<a href="https://github.com/venylol" target="_blank" el="noopener noreferrer">RuiRui</a>さんはEgaroucidにも多数Pull RequestやIssueで貢献してくださっています。</li><li><a href="https://reversi.yuki-lab.com/" target="_blank" el="noopener noreferrer">リバーシWeb</a>: Webサイトで遊べるオセロAIです。勝ち進むと対戦できる最上級AIとして、<a font-size="1.5em" href="./web/">Egaroucid for Web</a>の思考エンジンが使われています。</li><li><a href="https://reversi.nexus/" target="_blank" el="noopener noreferrer">Reversi Nexus</a>: Webサイトやデスクトップ、モバイルで遊べるオセロAIです。Egaroucidの<a font-size="1.5em" href="./technology/train-data/">学習データ</a>や<a font-size="1.5em" href="./technology/explanation/">技術資料</a>を参考にしていただいたようです。</li>
 </ul><p><h2 id="他のオセロAI">他のオセロAI</h2></p><p>近年のオセロAIを紹介します。</p><ul>
 <li><a href="https://github.com/abulmo/edax-reversi" target="_blank" el="noopener noreferrer">Edax 4.6</a>:  強豪かつ有名なオセロAIです。EgaroucidはEdaxのアイデアを多く参考にしています。</li><li><a href="https://github.com/okuhara/edax-reversi-AVX" target="_blank" el="noopener noreferrer">Edax 4.5</a>: Edax 4.4をAVXに最適化したものです。とても速く、Egaroucidでも一部の工夫を参考にしています。</li><li><a href="http://t-ishii.la.coocan.jp/hp/mr/" target="_blank" el="noopener noreferrer">Master Reversi</a>: 強豪かつ高速なオセロAIです。</li><li><a href="https://lapagedolivier.fr/forest.htm" target="_blank" el="noopener noreferrer">FOREST</a>: 深層学習を利用した評価関数でαβ法を行うオセロAIです。評価関数の精度が非常に良いです。</li><li><a href="https://dekunobou.jj1guj.net/" target="_blank" el="noopener noreferrer">dekunobou</a>: 遺伝的アルゴリズムで評価関数を調整したユニークなオセロAIです。dekunobouの開発者は将棋AIの開発でも有名です。</li><li><a href="http://www.radagast.se/othello/download.html" target="_blank" el="noopener noreferrer">WZebra</a>: 2005年頃まで開発されていたオセロAIです。Egaroucidの旧バージョンでは、作者の許可の下でWZebraのbookを元に値を修正して標準付属bookを作っていました。すでに開発は止まっていますが敬意を表して紹介します。</li><li><a href="https://skatgame.net/mburo/log.html" target="_blank" el="noopener noreferrer">Logistello</a>: 1997年に当時の世界チャンピオン村上健氏に勝利したオセロAIです。Logistelloで考案された技術はEgaroucidでも基礎的なところで使用しています。すでに開発は止まっていますが敬意を表して紹介します。</li>
 </ul><p><h2 id="作者">作者</h2></p><p><a href="https://nyanyan.dev/ja/" target="_blank" el="noopener noreferrer">山名琢翔</a></p><p></p>

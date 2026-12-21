@@ -1,7 +1,7 @@
 # Egaroucid for Web
 
 <div align="center" style="line-height: 1.5;">
-    <span id="ai_info">AI Initializing...</span><span>If loading doesn't finish in 10 seconds, please reload.</span>
+    <span id="ai_info">AI Initializing...</span><span id="ai_loading_notice">If loading doesn't finish in 10 seconds, please reload.</span>
 </div>
 <div align="center">
     <table class="settings_table">
@@ -50,7 +50,7 @@
     <div class="black-background" id="js-black-bg"></div>
 </div>
 <div class="div_main">
-    <table class="table_board" align="center" id="table_board"></table>
+    <div class="table_board" id="table_board"></div>
     <table class="status" id="status" align="center">
         <tr>
             <td class="status_cell"><span class="state_blank"></span></td>
@@ -194,10 +194,8 @@
         </table>
     </div>
     <div class="text">
-        Last Updated: 2025/02/05 Evaluation Function Update
+        Last Updated: 2026/12/01 Faster loading and minor display adjustments
     </div>
 </div>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/2.7.2/Chart.bundle.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/0.4.1/html2canvas.js"></script>
-<script src="script.js"></script>
+<script defer src="script.js?v=671-board-design"></script>
 

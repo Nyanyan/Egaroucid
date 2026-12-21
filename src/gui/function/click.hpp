@@ -33,7 +33,7 @@ struct Click_supporter {
         }
     }
 
-    void update(RoundRect rect) {
+    void update(s3d::RoundRect rect) {
         f_pressed = pressed;
         pressed = rect.leftPressed();
         if (rect.leftClicked()) {

@@ -1,4 +1,4 @@
-/*
+﻿/*
     Egaroucid Project
 
     @file evaluate_generic.hpp
@@ -17,13 +17,88 @@
     #include <x86intrin.h>
 #endif
 #include <cstring>
+#include <climits>
+#include <bit>
 #include "setting.hpp"
+#include "nnue_lazy_stats.hpp"
 #include "common.hpp"
 #include "board.hpp"
 #include "search.hpp"
 #include "util.hpp"
+#include "large_pages.hpp"
 #include "evaluate_common.hpp"
+#if USE_PATTERN_EVAL_AUTO
+#include "evaluate_cpu_dispatch.hpp"
+#endif
+#ifdef EGAROUCID_NNUE
+#include "nnue/nnue_eval.hpp"
+#ifdef EGAROUCID_NNUE_MPC_UNCERTAINTY
+#include "nnue/nnue_uncertainty_table.hpp"
+#endif
+#ifdef EGAROUCID_NNUE_MPC_DUAL
+#ifdef EGAROUCID_NNUE_MPC_DUAL_HEADER  // the coefficients of another head (e.g. "nnue/nnue_mpc_dual_head_p12.hpp")
+#include EGAROUCID_NNUE_MPC_DUAL_HEADER
+#else
+#include "nnue/nnue_mpc_dual_head.hpp"
+#endif
+#ifndef EGAROUCID_NNUE_UHEAD_FILENAME
+#define EGAROUCID_NNUE_UHEAD_FILENAME "nnue_mpc.egnh"  // the head nnue_mpc_dual_head.hpp was fitted for
+#endif
+#endif
+#endif
 
+#ifdef EGAROUCID_EVAL_NNUE_PATTERNS
+#include "nnue/nnue_patterns.hpp"
+/*
+    Pattern evaluation over the 12 NNUE shapes (EGAROUCID_EVAL_NNUE_PATTERNS). The 64 feature lanes are the
+    NNUE instances, so an NNUE build reads its first-layer rows straight from the search's features.
+
+    Lane value: the instance's row within its pattern in the NNUE convention (digit 0 = empty, 1 = side to
+    move, 2 = opponent; digit k weighs 3^k, src/tools/nnue/nnue_patterns.py). Lane 16 v + e is element e of
+    f256[v], so f128[k] holds lanes 8 k .. 8 k + 7. Lanes 32-47 (f256[2], the part the endgame search keeps)
+    hold the 16 instances of the 4 endgame move-ordering patterns; the other 48 instances fill lanes 0-31 and
+    48-63 in NNUE order.
+
+    A move changes the lanes by the same sums as the production layout: the placed square adds 2 W (stored
+    as -2 W in coord_to_feature_simd, which eval_move subtracts), the mover's other discs add W and the
+    opponent's unflipped discs subtract W (W: the per-lane 3^k of a square). A pass adds W(player) - W(opponent).
+    The tables (eval.egev2 layout: per phase the 157464 rows in NNUE row order, then 65 disc-count values)
+    are made by src/tools/nnue/train_pattern_eval.py.
+*/
+#if !USE_SIMD_EVALUATION
+#error "EGAROUCID_EVAL_NNUE_PATTERNS needs the SIMD evaluation"
+#endif
+constexpr int CEIL_N_PATTERN_FEATURES = 64;
+constexpr int N_PATTERN_PARAMS_RAW = NNUE_N_ROWS;           // rows of 1 phase
+// +1 for byte bound, +1 so that the 4-byte gather of the last row stays inside the table
+constexpr int N_PATTERN_PARAMS = N_PATTERN_PARAMS_RAW + 2;
+constexpr int SIMD_EVAL_MAX_VALUE = 4092;                   // evaluate range [-4092, 4092]
+constexpr int N_SIMD_EVAL_FEATURE_CELLS = 16;
+constexpr int N_SIMD_EVAL_FEATURE_GROUP = 4;
+// the 4 patterns (NNUE pattern ids, 4 instances each) of the endgame move ordering evaluation
+#ifndef EGAROUCID_EVAL_MO_END_PATTERNS
+#define EGAROUCID_EVAL_MO_END_PATTERNS 0, 6, 7, 8  // row1, diag7_2corner, diag8_g2, corner3x3 (best of the 70 sets of 4-instance patterns, reports 20261021_3)
+#endif
+constexpr int EVAL_MO_END_PATTERNS[4] = {EGAROUCID_EVAL_MO_END_PATTERNS};
+constexpr int eval_mo_end_rows() {
+    int rows = 0;
+    for (const int p : EVAL_MO_END_PATTERNS) {
+        int r = 1;
+        for (int k = 0; k < nnue_patterns[p].size; ++k) r *= 3;
+        rows += r;
+    }
+    return rows;
+}
+constexpr int N_PATTERN_PARAMS_MO_END = eval_mo_end_rows() + 1; // +1 for byte bound (rows read from the file: N - 1)
+constexpr int N_PATTERN_PARAMS_MO_END_ALLOC = N_PATTERN_PARAMS_MO_END + 1;  // + the last gather's upper half
+constexpr int SIMD_EVAL_MAX_VALUE_MO_END = 16380;
+
+int eval_lane_instance[CEIL_N_PATTERN_FEATURES];                 // NNUE instance of each lane
+uint16_t eval_lane_square_weight[HW2][CEIL_N_PATTERN_FEATURES];  // W: 3^k of square (bit) b in each lane
+__m256i eval_lane_offset_simd[N_EVAL_VECTORS * 2];               // 1 + row offset of the lane's pattern (8 lanes)
+__m256i eval_lane_offset_mo_end_simd[2];                         // the same within the move ordering end table
+__m256i eval_lane_offset_nnue_simd[N_EVAL_VECTORS * 2];          // NNUE row offset of the lane's pattern
+#else
 /*
     @brief evaluation pattern definition for SIMD
 */
@@ -220,34 +295,216 @@ constexpr int pattern_starts[N_PATTERNS] = {
     376165, 435214, 494263, 553312      // features[3] (from 0)
 };
 
+constexpr int pattern_sizes[N_PATTERNS] = {
+    8, 9, 8, 9,
+    8, 9, 7, 10,
+    10, 10, 10, 10,
+    10, 10, 10, 10
+};
+#endif
+
 /*
     @brief constants used for evaluation function with SIMD
 */
 __m256i eval_lower_mask;
-__m256i feature_to_coord_simd_mul[N_EVAL_VECTORS][MAX_PATTERN_CELLS - 1];
-__m256i feature_to_coord_simd_cell[N_EVAL_VECTORS][MAX_PATTERN_CELLS][2];
 __m256i coord_to_feature_simd[HW2][N_EVAL_VECTORS];
+#ifdef EGAROUCID_LARGE_PAGES_EVAL
+__m256i (*eval_move_unflipped_16bit)[N_SIMD_EVAL_FEATURE_GROUP][N_EVAL_VECTORS] = nullptr; // N_16BIT rows in large pages, allocated by evaluate_init
+#else
 __m256i eval_move_unflipped_16bit[N_16BIT][N_SIMD_EVAL_FEATURE_GROUP][N_EVAL_VECTORS];
+#endif
+#ifndef EGAROUCID_EVAL_NNUE_PATTERNS
+Eval_features eval_empty_features;
 __m256i eval_simd_offsets_simple[N_EVAL_VECTORS_SIMPLE]; // 16bit * 16 * N
 __m256i eval_simd_offsets_comp[N_EVAL_VECTORS_COMP * 2]; // 32bit * 8 * N
+#endif
 
 
 /*
     @brief evaluation parameters
 */
 // normal
+#ifdef EGAROUCID_LARGE_PAGES_EVAL
+int16_t (*pattern_arr)[N_PATTERN_PARAMS] = nullptr; // N_PHASES rows in large pages, allocated by load_eval_file
+#else
 int16_t pattern_arr[N_PHASES][N_PATTERN_PARAMS];
+#endif
 int16_t eval_num_arr[N_PHASES][MAX_STONE_NUM];
+#if !USE_DIM0_ONLY_EVALUATION
+// Dim0 static evaluation used only for move ordering.
+int16_t pattern_move_ordering_mid_dim0_arr[N_PHASES][N_PATTERN_PARAMS];
+int16_t eval_move_ordering_mid_dim0_num_arr[N_PHASES][MAX_STONE_NUM];
+#endif
 // move ordering evaluation
+#ifdef EGAROUCID_EVAL_NNUE_PATTERNS
+int16_t pattern_move_ordering_end_arr[N_PATTERN_PARAMS_MO_END_ALLOC];
+#else
 int16_t pattern_move_ordering_end_arr[N_PATTERN_PARAMS_MO_END];
+#endif
+
+#if !USE_DIM0_ONLY_EVALUATION
+#include "evaluate_fm.hpp"
+#endif
+
+
+#ifndef EGAROUCID_EVAL_NNUE_PATTERNS
+__m256i eval_index_complement[N_EVAL_VECTORS];
+__m256i eval_index_complement_with_move[HW2][N_EVAL_VECTORS];
+__m256i eval_move_flipped_16bit[N_16BIT][N_SIMD_EVAL_FEATURE_GROUP][N_EVAL_VECTORS];
+#endif
+
+inline bool eval_use_ternary_complement() {
+#ifdef EGAROUCID_EVAL_NNUE_PATTERNS
+    return false;
+#elif USE_DIM0_ONLY_EVALUATION
+    return true;
+#else
+    return !eval_fm_enabled;
+#endif
+}
+
+#ifdef EGAROUCID_NNUE_REUSE16
+// A feature lane already contains the native row. Its constant also cancels
+// the offset embedded in the first two vectors by pre_calculate_eval_constant.
+inline __m256i eval_lane_offset_nnue_simd[N_EVAL_VECTORS * 2];
+
+inline bool reorder_nnue_feature_rows() {
+    struct RowTable { int8_t *data; int width; };
+    std::vector<RowTable> tables;
+    auto add_network = [&](nnue::Weights &w) {
+        if (!w.ft8) {
+            std::cerr << "[ERROR] [FATAL] shared NNUE rows require an int8 residual network" << std::endl;
+            return false;
+        }
+        tables.push_back({w.ft8, w.W});
+        return true;
+    };
+    if (!add_network(nnue::weights)) return false;
+#ifdef EGAROUCID_NNUE_HAS_LARGE
+    if (!add_network(nnue::weights_large)) return false;
+#endif
+#ifdef EGAROUCID_NNUE_MPC_UNCERTAINTY
+    if (!add_network(nnue::uncertainty_weights)) return false;
+#endif
+#ifdef EGAROUCID_NNUE_MPC_DUAL
+    if (nnue::uhead.n_private)
+        tables.push_back({nnue::uhead.private_rows, nnue::uhead.n_private});
+#endif
+    const int digits[3] = {1, eval_use_ternary_complement() ? 0 : 2, eval_use_ternary_complement() ? 2 : 0};
+    alignas(32) int offsets[NNUE_N_INSTANCES];
+    for (int p = 0; p < N_PATTERNS; ++p) {
+        const int size = pow3[nnue_patterns[p].size];
+        const int start = nnue_patterns[p].offset;
+        std::vector<uint16_t> source(size);
+        for (int j = 0; j < 4; ++j) {
+            const int i = 4 * p + j;
+            const auto &layout = feature_to_coord[i];
+            int places[10];
+            for (int k = 0; k < layout.n_cells; ++k) {
+                places[k] = nnue::square_table[layout.cells[layout.n_cells - 1 - k]].u[i];
+                if (!places[k]) {
+                    std::cerr << "[ERROR] [FATAL] NNUE pattern square mismatch at placement " << i << std::endl;
+                    return false;
+                }
+            }
+            // set_epi16 stores the 16 production placements in reverse order.
+            offsets[i ^ 15] = start - (i < 16 * N_EVAL_VECTORS_SIMPLE ? pattern_starts[p] : 0);
+            for (int row = 0; row < size; ++row) {
+                int old = 0, x = row;
+                for (int k = 0; k < layout.n_cells; ++k, x /= 3) old += digits[x % 3] * places[k];
+                if (j == 0) source[row] = static_cast<uint16_t>(old);
+                // Some placements reflect the base shape. Only shared (folded)
+                // rows with identical trained bytes can occupy the same slot.
+                if (old != source[row]) {
+                    for (const auto &t : tables) {
+                        const auto *base = t.data + size_t(start) * t.width;
+                        if (std::memcmp(base + size_t(old) * t.width, base + size_t(source[row]) * t.width, t.width)) {
+                            std::cerr << "[ERROR] [FATAL] asymmetric NNUE weights at pattern " << p << " row " << row << std::endl;
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+        for (const auto &t : tables) {
+            auto *base = t.data + size_t(start) * t.width;
+            std::vector<int8_t> old(base, base + size_t(size) * t.width);
+            for (int row = 0; row < size; ++row)
+                std::memcpy(base + size_t(row) * t.width, old.data() + size_t(source[row]) * t.width, t.width);
+        }
+    }
+    for (int k = 0; k < N_EVAL_VECTORS * 2; ++k)
+        eval_lane_offset_nnue_simd[k] = _mm256_load_si256((const __m256i *)&offsets[8*k]);
+    return true;
+}
+
+inline void nnue_rows_from_board(uint64_t player, uint64_t opponent, int *rows);
+#endif
+
+// Serialized ordinary patterns use player=0, opponent=1, empty=2. SIMD
+// complements use player=0, opponent=2, empty=1. Permute on every load so
+// reinitialization and separately loaded move-ordering tables remain valid.
+inline void permute_eval_table(int16_t *table, bool mo_end = false) {
+#ifndef EGAROUCID_EVAL_NNUE_PATTERNS
+    if (!eval_use_ternary_complement()) return;
+    uint16_t swapped[P310];
+    swapped[0] = 0;
+    constexpr int digit[3] = {0, 2, 1};
+    for (int i = 1; i < P310; ++i) swapped[i] = 3 * swapped[i / 3] + digit[i % 3];
+    int offset = 1;
+    for (int pattern = 0; pattern < N_PATTERNS; ++pattern) {
+        const int size = pow3[feature_to_coord[4 * pattern].n_cells];
+        if (!mo_end || (offset > SHIFT_EVAL_MO_END && offset + size <= SHIFT_EVAL_MO_END + N_PATTERN_PARAMS_MO_END)) {
+            int16_t *rows = table + offset - (mo_end ? SHIFT_EVAL_MO_END : 0);
+            for (int i = 0; i < size; ++i) if (i < swapped[i]) std::swap(rows[i], rows[swapped[i]]);
+        }
+        offset += size;
+    }
+#endif
+}
 
 inline bool load_eval_file(const char* file, bool show_log) {
     if (show_log) {
         std::cerr << "evaluation file " << file << std::endl;
     }
     bool failed = false;
+#if USE_DIM0_ONLY_EVALUATION
     std::vector<int16_t> unzipped_params = load_unzip_egev2(file, show_log, &failed);
     if (failed) {
+        return false;
+    }
+#else
+    bool fm_file = false;
+    std::vector<int16_t> unzipped_params;
+    load_eval_fm_file(file, show_log, &unzipped_params, &failed, &fm_file);
+    if (failed) {
+        return false;
+    }
+    if (!fm_file) {
+        unzipped_params = load_unzip_egev2(file, show_log, &failed);
+        eval_fm_disable();
+        if (failed) {
+            return false;
+        }
+    }
+#endif
+#ifdef EGAROUCID_EVAL_NNUE_PATTERNS
+    if (unzipped_params.size() != (size_t)N_PHASES * (N_PATTERN_PARAMS_RAW + MAX_STONE_NUM)) {
+        std::cerr << "[ERROR] [FATAL] evaluation file " << file << " has " << unzipped_params.size() << " parameters, the NNUE pattern layout needs "
+                  << (size_t)N_PHASES * (N_PATTERN_PARAMS_RAW + MAX_STONE_NUM) << std::endl;
+        return false;
+    }
+#endif
+#ifdef EGAROUCID_LARGE_PAGES_EVAL
+    // zero-filled like the static array of the normal build
+    if (pattern_arr == nullptr) {
+        pattern_arr = static_cast<int16_t (*)[N_PATTERN_PARAMS]>(
+            large_page_alloc(sizeof(int16_t) * N_PHASES * N_PATTERN_PARAMS, "evaluation table"));
+    }
+#endif
+    const size_t n_params_expected = (size_t)N_PHASES * (N_PATTERN_PARAMS_RAW + MAX_STONE_NUM);
+    if (unzipped_params.size() < n_params_expected) {
+        std::cerr << "[ERROR] [FATAL] evaluation file broken. " << unzipped_params.size() << " elems found, " << n_params_expected << " elems expected" << std::endl;
         return false;
     }
     size_t param_idx = 0;
@@ -272,6 +529,7 @@ inline bool load_eval_file(const char* file, bool show_log) {
             pattern_arr[phase_idx][i] += SIMD_EVAL_MAX_VALUE;
         }
     }
+    for (int phase = 0; phase < N_PHASES; ++phase) permute_eval_table(pattern_arr[phase]);
     return true;
 }
 
@@ -290,6 +548,14 @@ inline bool load_eval_move_ordering_end_file(const char* file, bool show_log) {
         fclose(fp);
         return false;
     }
+#ifdef EGAROUCID_EVAL_NNUE_PATTERNS
+    char extra;
+    if (fread(&extra, 1, 1, fp) == 1) {
+        std::cerr << "[ERROR] [FATAL] evaluation file for move ordering end " << file << " is larger than the table of its 4 NNUE patterns" << std::endl;
+        fclose(fp);
+        return false;
+    }
+#endif
     // check max value
     for (int i = 1; i < N_PATTERN_PARAMS_MO_END; ++i) {
         if (pattern_move_ordering_end_arr[i] < -SIMD_EVAL_MAX_VALUE_MO_END) {
@@ -302,44 +568,175 @@ inline bool load_eval_move_ordering_end_file(const char* file, bool show_log) {
         }
         pattern_move_ordering_end_arr[i] += SIMD_EVAL_MAX_VALUE_MO_END;
     }
+    permute_eval_table(pattern_move_ordering_end_arr, true);
     return true;
 }
 
+#if !USE_DIM0_ONLY_EVALUATION
+inline bool load_eval_move_ordering_mid_dim0_file(const char* file, bool show_log) {
+    if (show_log) {
+        std::cerr << "Dim0 evaluation for move ordering file " << file << std::endl;
+    }
+    bool failed = false;
+    std::vector<int16_t> unzipped_params = load_unzip_egev2(file, show_log, &failed);
+    if (failed) {
+        return false;
+    }
+    const size_t n_params_expected = (size_t)N_PHASES * (N_PATTERN_PARAMS_RAW + MAX_STONE_NUM);
+    if (unzipped_params.size() < n_params_expected) {
+        std::cerr << "[ERROR] [FATAL] evaluation file broken. " << unzipped_params.size() << " elems found, " << n_params_expected << " elems expected" << std::endl;
+        return false;
+    }
+    size_t param_idx = 0;
+    for (int phase_idx = 0; phase_idx < N_PHASES; ++phase_idx) {
+        pattern_move_ordering_mid_dim0_arr[phase_idx][0] = 0;
+        std::memcpy(pattern_move_ordering_mid_dim0_arr[phase_idx] + 1, &unzipped_params[param_idx], sizeof(short) * N_PATTERN_PARAMS_RAW);
+        param_idx += N_PATTERN_PARAMS_RAW;
+        std::memcpy(eval_move_ordering_mid_dim0_num_arr[phase_idx], &unzipped_params[param_idx], sizeof(short) * MAX_STONE_NUM);
+        param_idx += MAX_STONE_NUM;
+    }
+    for (int phase_idx = 0; phase_idx < N_PHASES; ++phase_idx) {
+        for (int i = 1; i < N_PATTERN_PARAMS; ++i) {
+            if (pattern_move_ordering_mid_dim0_arr[phase_idx][i] < -SIMD_EVAL_MAX_VALUE) {
+                pattern_move_ordering_mid_dim0_arr[phase_idx][i] = -SIMD_EVAL_MAX_VALUE;
+            }
+            if (pattern_move_ordering_mid_dim0_arr[phase_idx][i] > SIMD_EVAL_MAX_VALUE) {
+                pattern_move_ordering_mid_dim0_arr[phase_idx][i] = SIMD_EVAL_MAX_VALUE;
+            }
+            pattern_move_ordering_mid_dim0_arr[phase_idx][i] += SIMD_EVAL_MAX_VALUE;
+        }
+    }
+    for (int phase = 0; phase < N_PHASES; ++phase) permute_eval_table(pattern_move_ordering_mid_dim0_arr[phase]);
+    return true;
+}
+#endif
+
+#ifdef EGAROUCID_EVAL_NNUE_PATTERNS
+// cell (x, y) mapped by symmetry s of src/tools/nnue/nnue_patterns.py
+inline void eval_nnue_symmetry(int s, int x, int y, int *nx, int *ny) {
+    switch (s) {
+        case 0: *nx = x; *ny = y; break;
+        case 1: *nx = 7 - x; *ny = y; break;
+        case 2: *nx = x; *ny = 7 - y; break;
+        case 3: *nx = 7 - x; *ny = 7 - y; break;
+        case 4: *nx = y; *ny = x; break;
+        case 5: *nx = 7 - y; *ny = 7 - x; break;
+        case 6: *nx = 7 - y; *ny = x; break;
+        default: *nx = y; *ny = 7 - x; break;
+    }
+}
+
+inline __m256i eval_lanes_set(const int32_t *v8) {
+    return _mm256_loadu_si256((const __m256i*)v8);
+}
+
 inline void pre_calculate_eval_constant() {
-    { // calc_eval_features initialization
-        int16_t f2c[16];
-        for (int i = 0; i < N_EVAL_VECTORS; ++i) {
-            for (int j = 0; j < MAX_PATTERN_CELLS - 1; ++j) {
-                for (int k = 0; k < 16; ++k) {
-                    f2c[k] = (j < feature_to_coord[i * 16 + k].n_cells - 1) ? 3 : 1;
-                }
-                feature_to_coord_simd_mul[i][j] = _mm256_set_epi16(
-                    f2c[0], f2c[1], f2c[2], f2c[3], 
-                    f2c[4], f2c[5], f2c[6], f2c[7], 
-                    f2c[8], f2c[9], f2c[10], f2c[11], 
-                    f2c[12], f2c[13], f2c[14], f2c[15]
-                );
+    // lane order: the move ordering end patterns' instances in lanes 32-47, the others in NNUE order
+    {
+        bool mo_end[NNUE_N_PATTERNS] = {};
+        for (const int p : EVAL_MO_END_PATTERNS) {
+            if (p < 0 || p >= NNUE_N_PATTERNS || mo_end[p]) {
+                std::cerr << "[ERROR] [FATAL] EGAROUCID_EVAL_MO_END_PATTERNS must be 4 distinct NNUE pattern ids" << std::endl;
+                std::exit(1);
+            }
+            mo_end[p] = true;
+        }
+        int n_mo_instances = 0;
+        for (int i = 0; i < NNUE_N_INSTANCES; ++i) n_mo_instances += mo_end[nnue_instances[i].pattern];
+        if (n_mo_instances != 16) {
+            std::cerr << "[ERROR] [FATAL] the move ordering end patterns must have 16 instances, found " << n_mo_instances << std::endl;
+            std::exit(1);
+        }
+        int n_mo = 0, n_other = 0;
+        for (int i = 0; i < NNUE_N_INSTANCES; ++i) {
+            if (mo_end[nnue_instances[i].pattern]) {
+                eval_lane_instance[32 + n_mo++] = i;
+            } else {
+                eval_lane_instance[n_other < 32 ? n_other : n_other + 16] = i;
+                ++n_other;
             }
         }
-        int32_t f2c32[8];
-        for (int i = 0; i < N_EVAL_VECTORS; ++i) {
-            for (int j = 0; j < MAX_PATTERN_CELLS; ++j) {
-                for (int k = 0; k < 8; ++k) {
-                    f2c32[k] = feature_to_coord[i * 16 + k * 2 + 1].cells[j];
-                }
-                feature_to_coord_simd_cell[i][j][0] = _mm256_set_epi32(
-                    f2c32[0], f2c32[1], f2c32[2], f2c32[3], 
-                    f2c32[4], f2c32[5], f2c32[6], f2c32[7]
-                );
-                for (int k = 0; k < 8; ++k) {
-                    f2c32[k] = feature_to_coord[i * 16 + k * 2].cells[j];
-                }
-                feature_to_coord_simd_cell[i][j][1] = _mm256_set_epi32(
-                    f2c32[0], f2c32[1], f2c32[2], f2c32[3], 
-                    f2c32[4], f2c32[5], f2c32[6], f2c32[7]
-                );
+    }
+    // W(square) per lane: the instance reads the board mapped by inv_sym through the pattern mask, and the
+    // k-th mask bit (ascending) weighs 3^k
+    std::memset(eval_lane_square_weight, 0, sizeof(eval_lane_square_weight));
+    for (int lane = 0; lane < CEIL_N_PATTERN_FEATURES; ++lane) {
+        const Nnue_instance &in = nnue_instances[eval_lane_instance[lane]];
+        const uint64_t mask = nnue_patterns[in.pattern].mask;
+        for (int b = 0; b < HW2; ++b) {
+            const int x = (63 - b) % 8, y = (63 - b) / 8;
+            int nx, ny;
+            eval_nnue_symmetry(in.inv_sym, x, y, &nx, &ny);
+            const int bb = 63 - (8 * ny + nx);
+            if ((mask >> bb) & 1) {
+                const int k = pop_count_ull(mask & ((1ULL << bb) - 1));
+                int p3 = 1;
+                for (int j = 0; j < k; ++j) p3 *= 3;
+                eval_lane_square_weight[b][lane] = (uint16_t)p3;
             }
         }
+    }
+    {
+        alignas(32) int32_t off[CEIL_N_PATTERN_FEATURES], off_nnue[CEIL_N_PATTERN_FEATURES], off_mo[16];
+        int mo_start[NNUE_N_PATTERNS] = {};
+        int mo_rows = 0;
+        for (const int p : EVAL_MO_END_PATTERNS) {
+            mo_start[p] = mo_rows;
+            int r = 1;
+            for (int k = 0; k < nnue_patterns[p].size; ++k) r *= 3;
+            mo_rows += r;
+        }
+#if USE_PATTERN_EVAL_PACKED64 && defined(__clang__)
+        // Clang can turn these indirect startup lookups into gathers.
+        #pragma clang loop vectorize(disable) interleave(disable)
+#endif
+        for (int lane = 0; lane < CEIL_N_PATTERN_FEATURES; ++lane) {
+            const int p = nnue_instances[eval_lane_instance[lane]].pattern;
+            off_nnue[lane] = nnue_patterns[p].offset;
+            off[lane] = 1 + nnue_patterns[p].offset;
+            if (32 <= lane && lane < 48) off_mo[lane - 32] = 1 + mo_start[p];
+        }
+        for (int k = 0; k < N_EVAL_VECTORS * 2; ++k) {
+            eval_lane_offset_simd[k] = eval_lanes_set(off + 8 * k);
+            eval_lane_offset_nnue_simd[k] = eval_lanes_set(off_nnue + 8 * k);
+        }
+        eval_lane_offset_mo_end_simd[0] = eval_lanes_set(off_mo);
+        eval_lane_offset_mo_end_simd[1] = eval_lanes_set(off_mo + 8);
+    }
+    // coord_to_feature_simd: -2 W, so that eval_move's subtraction adds the placed disc (0 -> 2)
+    for (int cell = 0; cell < HW2; ++cell) {
+        alignas(32) int16_t c2f[CEIL_N_PATTERN_FEATURES];
+        for (int lane = 0; lane < CEIL_N_PATTERN_FEATURES; ++lane) c2f[lane] = (int16_t)(-2 * eval_lane_square_weight[cell][lane]);
+        for (int v = 0; v < N_EVAL_VECTORS; ++v) coord_to_feature_simd[cell][v] = _mm256_load_si256((const __m256i*)(c2f + 16 * v));
+    }
+    for (int bits = 0; bits < N_16BIT; ++bits) {
+        for (int group = 0; group < N_SIMD_EVAL_FEATURE_GROUP; ++group) {
+            alignas(32) uint16_t sum[CEIL_N_PATTERN_FEATURES] = {};
+            for (int cell = 0; cell < N_SIMD_EVAL_FEATURE_CELLS; ++cell) {
+                if (1 & (bits >> cell)) {
+                    const int global_cell = group * N_SIMD_EVAL_FEATURE_CELLS + cell;
+                    for (int lane = 0; lane < CEIL_N_PATTERN_FEATURES; ++lane) sum[lane] += eval_lane_square_weight[global_cell][lane];
+                }
+            }
+            for (int v = 0; v < N_EVAL_VECTORS; ++v) eval_move_unflipped_16bit[bits][group][v] = _mm256_load_si256((const __m256i*)(sum + 16 * v));
+        }
+    }
+    eval_lower_mask = _mm256_set1_epi32(0x0000FFFF);
+}
+
+// lane values of a board from scratch (reference for the incremental updates)
+inline void eval_lanes_from_board(uint64_t player, uint64_t opponent, uint16_t lanes[CEIL_N_PATTERN_FEATURES]) {
+    for (int lane = 0; lane < CEIL_N_PATTERN_FEATURES; ++lane) {
+        int v = 0;
+        for (int b = 0; b < HW2; ++b) {
+            v += eval_lane_square_weight[b][lane] * ((int)((player >> b) & 1) + 2 * (int)((opponent >> b) & 1));
+        }
+        lanes[lane] = (uint16_t)v;
+    }
+}
+#else
+inline void pre_calculate_eval_constant() {
+    {
         eval_simd_offsets_simple[0] = _mm256_set_epi16(
             (int16_t)pattern_starts[0], (int16_t)pattern_starts[0], (int16_t)pattern_starts[0], (int16_t)pattern_starts[0], 
             (int16_t)pattern_starts[1], (int16_t)pattern_starts[1], (int16_t)pattern_starts[1], (int16_t)pattern_starts[1], 
@@ -372,30 +769,39 @@ inline void pre_calculate_eval_constant() {
                 );
             }
         }
-        for (int bits = 0; bits < N_16BIT; ++bits) { // 1: unflipped discs, 0: others
-            for (int group = 0; group < N_SIMD_EVAL_FEATURE_GROUP; ++group) { // a1-h2, a3-h4, ..., a7-h8
-                for (int i = 0; i < CEIL_N_PATTERN_FEATURES; ++i) {
-                    c2f[i] = 0;
-                }
+        // As in main's ternary update tables: build each mask from its lowest
+        // bit and an already completed mask, rather than scanning all 16 bits.
+        for (int group = 0; group < N_SIMD_EVAL_FEATURE_GROUP; ++group) {
+            for (int v = 0; v < N_EVAL_VECTORS; ++v) {
+                eval_move_unflipped_16bit[0][group][v] = _mm256_setzero_si256();
                 for (int cell = 0; cell < N_SIMD_EVAL_FEATURE_CELLS; ++cell) {
-                    if (1 & (bits >> cell)) {
-                        int global_cell = group * N_SIMD_EVAL_FEATURE_CELLS + cell;
-                        for (int i = 0; i < coord_to_feature[global_cell].n_features; ++i) {
-                            c2f[coord_to_feature[global_cell].features[i].feature] += coord_to_feature[global_cell].features[i].x;
-                        }
-                    }
-                }
-                for (int simd_feature_idx = 0; simd_feature_idx < N_EVAL_VECTORS; ++simd_feature_idx) {
-                    int idx = simd_feature_idx * 16;
-                    eval_move_unflipped_16bit[bits][group][simd_feature_idx] = _mm256_set_epi16(
-                        c2f[idx], c2f[idx + 1], c2f[idx + 2], c2f[idx + 3], 
-                        c2f[idx + 4], c2f[idx + 5], c2f[idx + 6], c2f[idx + 7], 
-                        c2f[idx + 8], c2f[idx + 9], c2f[idx + 10], c2f[idx + 11], 
-                        c2f[idx + 12], c2f[idx + 13], c2f[idx + 14], c2f[idx + 15]
-                    );
+                    eval_move_unflipped_16bit[1 << cell][group][v] = coord_to_feature_simd[group * N_SIMD_EVAL_FEATURE_CELLS + cell][v];
                 }
             }
         }
+        for (int bits = 1; bits < N_16BIT; ++bits) {
+            const int lowest = bits & -bits;
+            if (lowest == bits) continue;
+            for (int group = 0; group < N_SIMD_EVAL_FEATURE_GROUP; ++group) {
+                for (int v = 0; v < N_EVAL_VECTORS; ++v) {
+                    eval_move_unflipped_16bit[bits][group][v] = _mm256_add_epi16(
+                        eval_move_unflipped_16bit[bits ^ lowest][group][v],
+                        eval_move_unflipped_16bit[lowest][group][v]);
+                }
+            }
+        }
+        for (int simd_feature_idx = 0; simd_feature_idx < N_EVAL_VECTORS; ++simd_feature_idx) {
+            __m256i half_empty = _mm256_setzero_si256();
+            for (int group = 0; group < N_SIMD_EVAL_FEATURE_GROUP; ++group) {
+                half_empty = _mm256_add_epi16(
+                    half_empty,
+                    eval_move_unflipped_16bit[N_16BIT - 1][group][simd_feature_idx]
+                );
+            }
+            eval_empty_features.f256[simd_feature_idx] = _mm256_add_epi16(half_empty, half_empty);
+        }
+        eval_empty_features.f256[0] = _mm256_add_epi16(eval_empty_features.f256[0], eval_simd_offsets_simple[0]);
+        eval_empty_features.f256[1] = _mm256_add_epi16(eval_empty_features.f256[1], eval_simd_offsets_simple[1]);
         for (int i = 0; i < N_EVAL_VECTORS_COMP; ++i) {
             int i4 = i * 4;
             eval_simd_offsets_comp[i * 2] = _mm256_set_epi32(
@@ -410,6 +816,7 @@ inline void pre_calculate_eval_constant() {
         eval_lower_mask = _mm256_set1_epi32(0x0000FFFF);
     }
 }
+#endif
 
 /*
     @brief initialize the evaluation function
@@ -418,18 +825,138 @@ inline void pre_calculate_eval_constant() {
     @param show_log             debug information?
     @return evaluation function conpletely initialized?
 */
+#if !USE_DIM0_ONLY_EVALUATION
+inline std::string get_eval_move_ordering_mid_dim0_file(const char* mo_end_nws_file) {
+    const std::string mo_end_file(mo_end_nws_file);
+    const size_t separator_pos = mo_end_file.find_last_of("/\\");
+    if (separator_pos == std::string::npos) {
+        return "eval.egev2";
+    }
+    return mo_end_file.substr(0, separator_pos + 1) + "eval.egev2";
+}
+#endif
+
+#ifndef EGAROUCID_EVAL_NNUE_PATTERNS
+inline void pre_calculate_ternary_constant() {
+    // The empty legacy feature is 3^n-1 plus its table offset. A side
+    // complement needs 3^n-1 plus twice that offset.
+    for (int v = 0; v < N_EVAL_VECTORS; ++v) {
+        eval_index_complement[v] = eval_empty_features.f256[v];
+        if (v < N_EVAL_VECTORS_SIMPLE) {
+            eval_index_complement[v] = _mm256_add_epi16(eval_index_complement[v], eval_simd_offsets_simple[v]);
+        }
+        for (int cell = 0; cell < HW2; ++cell) {
+            eval_index_complement_with_move[cell][v] = _mm256_add_epi16(eval_index_complement[v], coord_to_feature_simd[cell][v]);
+        }
+    }
+    for (int bits = 0; bits < N_16BIT; ++bits) {
+        for (int group = 0; group < N_SIMD_EVAL_FEATURE_GROUP; ++group) {
+            for (int v = 0; v < N_EVAL_VECTORS; ++v) {
+                const __m256i weight = eval_move_unflipped_16bit[bits][group][v];
+                eval_move_flipped_16bit[bits][group][v] = _mm256_add_epi16(weight, weight);
+            }
+        }
+    }
+}
+#endif
+
 inline bool evaluate_init(const char* file, const char* mo_end_nws_file, bool show_log) {
+#if USE_PATTERN_EVAL_AUTO
+    pattern_eval_cpu::initialize();
+#endif
     bool eval_loaded = load_eval_file(file, show_log);
     if (!eval_loaded) {
         std::cerr << "[ERROR] [FATAL] evaluation file not loaded" << std::endl;
         return false;
     }
+#if !USE_DIM0_ONLY_EVALUATION
+    const std::string eval_move_ordering_mid_dim0_file = get_eval_move_ordering_mid_dim0_file(mo_end_nws_file);
+    bool eval_move_ordering_mid_dim0_loaded = load_eval_move_ordering_mid_dim0_file(eval_move_ordering_mid_dim0_file.c_str(), show_log);
+    if (!eval_move_ordering_mid_dim0_loaded) {
+        std::cerr << "[ERROR] [FATAL] Dim0 evaluation file for move ordering not loaded" << std::endl;
+        return false;
+    }
+#endif
     bool eval_move_ordering_end_nws_loaded = load_eval_move_ordering_end_file(mo_end_nws_file, show_log);
     if (!eval_move_ordering_end_nws_loaded) {
         std::cerr << "[ERROR] [FATAL] evaluation file for move ordering end not loaded" << std::endl;
         return false;
     }
+#ifdef EGAROUCID_LARGE_PAGES_EVAL
+    if (eval_move_unflipped_16bit == nullptr) {
+        eval_move_unflipped_16bit = static_cast<__m256i (*)[N_SIMD_EVAL_FEATURE_GROUP][N_EVAL_VECTORS]>(
+            large_page_alloc(sizeof(__m256i) * N_16BIT * N_SIMD_EVAL_FEATURE_GROUP * N_EVAL_VECTORS, "evaluation table"));
+    }
+#endif
     pre_calculate_eval_constant();
+#ifndef EGAROUCID_EVAL_NNUE_PATTERNS
+    pre_calculate_ternary_constant();
+#endif
+#ifdef EGAROUCID_NNUE
+    if (!nnue::init(nnue::default_path(file), show_log)) return false;
+#ifdef EGAROUCID_NNUE_HAS_LARGE
+    const std::string large_file = nnue::default_path(file, EGAROUCID_NNUE_LARGE_FILENAME, "EGAROUCID_NNUE_LARGE_FILE");
+    const char *large_error = nullptr;
+    if (!nnue::init_weights(nnue::weights_large, large_file, show_log)) {
+        large_error = "could not load weights";
+    } else if (
+        nnue::weights_large.mode != nnue::MODE_RESIDUAL || !nnue::weights_large.ft8 || nnue::weights_large.input_squares ||
+        nnue::weights.mode != nnue::MODE_RESIDUAL) {
+        large_error = "requires an int8 residual pattern network and a residual main network";
+    }
+#if defined(EGAROUCID_NNUE_LARGE_PV) || defined(EGAROUCID_NNUE_LARGE_PV_NEAR) || defined(EGAROUCID_NNUE_LARGE_NWS)
+    else if (nnue::weights_large.W != 512 || nnue::weights_large.H != 32) {
+        large_error = "expected a W512/H32 network";
+    }
+#endif
+    if (large_error) {
+        std::cerr << "[ERROR] [FATAL] " << EGAROUCID_NNUE_LARGE_FILENAME << " at \"" << large_file << "\": " << large_error
+                  << ". Set EGAROUCID_NNUE_LARGE_FILE to the weights path, or rebuild with EGAROUCID_NNUE_NO_LARGE"
+                  << " and remove any explicit large-network policy flags." << std::endl;
+        return false;
+    }
+#endif
+#ifdef EGAROUCID_EVAL_NNUE_PATTERNS
+    // the rows arrive in feature-lane order: only the int8 first layer sums them exactly in any order
+    if (nnue::weights.mode != nnue::MODE_LINEAR && !nnue::weights.input_squares && !nnue::weights.ft8) {
+        std::cerr << "[ERROR] [FATAL] EGAROUCID_EVAL_NNUE_PATTERNS needs an NNUE with an int8 first layer" << std::endl;
+        return false;
+    }
+#endif
+#ifdef EGAROUCID_NNUE_MPC_UNCERTAINTY
+    if (!nnue::init_weights(nnue::uncertainty_weights, nnue::default_path(file, EGAROUCID_NNUE_UNCERTAINTY_FILENAME, "EGAROUCID_NNUE_UNCERTAINTY_FILE"), show_log)) {
+        std::cerr << "[ERROR] [FATAL] NNUE uncertainty network not loaded" << std::endl;
+        return false;
+    }
+#ifdef EGAROUCID_EVAL_NNUE_PATTERNS
+    if (!nnue::uncertainty_weights.ft8) {
+        std::cerr << "[ERROR] [FATAL] EGAROUCID_EVAL_NNUE_PATTERNS needs an uncertainty network with an int8 first layer" << std::endl;
+        return false;
+    }
+#endif
+#endif
+#ifdef EGAROUCID_NNUE_MPC_DUAL
+    if (!nnue::init_uhead(nnue::default_path(file, EGAROUCID_NNUE_UHEAD_FILENAME, "EGAROUCID_NNUE_UHEAD_FILE"),
+                          nnue::default_path(file), nnue_mpc_net::UHEAD_HASH, show_log)) {
+        std::cerr << "[ERROR] [FATAL] NNUE uncertainty head not loaded" << std::endl;
+        return false;
+    }
+#endif
+#ifdef EGAROUCID_NNUE_REUSE16
+    if (!reorder_nnue_feature_rows()) return false;
+    nnue::board_indices = nnue_rows_from_board;
+#if EGAROUCID_NNUE_PACKED_W128_SUM
+    if (!nnue::rebuild_w128_packed(nnue::weights)) return false;
+#ifdef EGAROUCID_NNUE_HAS_LARGE
+    if (!nnue::rebuild_w128_packed(nnue::weights_large)) return false;
+#endif
+#ifdef EGAROUCID_NNUE_MPC_UNCERTAINTY
+    if (!nnue::rebuild_w128_packed(nnue::uncertainty_weights)) return false;
+#endif
+#endif
+#endif
+#endif
+    if (!initialize_auto_move_ordering_models(file, show_log)) return false;
     if (show_log) {
         std::cerr << "evaluation function initialized" << std::endl;
     }
@@ -452,7 +979,11 @@ bool evaluate_init(const std::string file, std::string mo_end_nws_file, bool sho
     @return evaluation function conpletely initialized?
 */
 bool evaluate_init(bool show_log) {
-    return evaluate_init(EXE_DIRECTORY_PATH + "resources/eval.egev2", EXE_DIRECTORY_PATH + "resources/eval_move_ordering_end.egev", show_log);
+#if USE_DIM0_ONLY_EVALUATION
+    return evaluate_init(EXE_DIRECTORY_PATH + EGAROUCID_EVAL_DIR "eval.egev2", EXE_DIRECTORY_PATH + EGAROUCID_EVAL_DIR "eval_move_ordering_end.egev", show_log);
+#else
+    return evaluate_init(EXE_DIRECTORY_PATH + "resources/eval_dim8_fm.egevfm", EXE_DIRECTORY_PATH + "resources/eval_move_ordering_end.egev", show_log);
+#endif
 }
 
 /*
@@ -462,19 +993,48 @@ bool evaluate_init(bool show_log) {
     @param search               search information
     @return pattern evaluation value
 */
-inline __m256i calc_idx8_comp(const __m128i feature, const int i) {
-    return _mm256_add_epi32(_mm256_cvtepu16_epi32(feature), eval_simd_offsets_comp[i]);
-}
+#if USE_PATTERN_EVAL_PACKED64 || USE_PATTERN_EVAL_AUTO
+#include "evaluate_packed64.hpp"
+#endif
 
+#if !USE_PATTERN_EVAL_PACKED64
 inline __m256i gather_eval(const int *start_addr, const __m256i idx8) {
     return _mm256_i32gather_epi32(start_addr, idx8, 2); // stride is 2 byte, because 16 bit array used, HACK: if (SIMD_EVAL_MAX_VALUE * 2) * (N_ADD=8) < 2 ^ 16, AND is unnecessary
     // return _mm256_and_si256(_mm256_i32gather_epi32(start_addr, idx8, 2), eval_lower_mask);
 }
 
-inline int calc_pattern(const int phase_idx, Eval_features *features) {
-    const int *start_addr0 = (int*)pattern_arr[phase_idx];
-    const int *start_addr4 = (int*)&pattern_arr[phase_idx][PATTERN4_START_IDX];
-    const int *start_addr6 = (int*)&pattern_arr[phase_idx][PATTERN6_START_IDX];
+#ifdef EGAROUCID_EVAL_NNUE_PATTERNS
+// pattern value of a table in the pattern_arr layout (row r at index 1 + r, stored + SIMD_EVAL_MAX_VALUE)
+inline int calc_pattern_table_gather(const int16_t *table, const Eval_features *features) {
+    const int *start_addr = (const int*)table;
+    __m256i res256 = gather_eval(start_addr, _mm256_add_epi32(_mm256_cvtepu16_epi32(features->f128[0]), eval_lane_offset_simd[0]));
+    for (int k = 1; k < N_EVAL_VECTORS * 2; ++k) {
+        res256 = _mm256_add_epi32(res256, gather_eval(start_addr, _mm256_add_epi32(_mm256_cvtepu16_epi32(features->f128[k]), eval_lane_offset_simd[k])));
+    }
+    res256 = _mm256_and_si256(res256, eval_lower_mask);
+    __m128i res128 = _mm_add_epi32(_mm256_castsi256_si128(res256), _mm256_extracti128_si256(res256, 1));
+    res128 = _mm_hadd_epi32(res128, res128);
+    return _mm_cvtsi128_si32(res128) + _mm_extract_epi32(res128, 1) - SIMD_EVAL_MAX_VALUE * N_PATTERN_FEATURES;
+}
+
+inline int calc_pattern_end_gather(const Eval_features *features) {
+    const int *start_addr = (const int*)pattern_move_ordering_end_arr;
+    __m256i res256 =                  gather_eval(start_addr, _mm256_add_epi32(_mm256_cvtepu16_epi32(features->f128[4]), eval_lane_offset_mo_end_simd[0]));
+    res256 = _mm256_add_epi32(res256, gather_eval(start_addr, _mm256_add_epi32(_mm256_cvtepu16_epi32(features->f128[5]), eval_lane_offset_mo_end_simd[1])));
+    res256 = _mm256_and_si256(res256, eval_lower_mask);
+    __m128i res128 = _mm_add_epi32(_mm256_castsi256_si128(res256), _mm256_extracti128_si256(res256, 1));
+    res128 = _mm_hadd_epi32(res128, res128);
+    return _mm_cvtsi128_si32(res128) + _mm_extract_epi32(res128, 1) - SIMD_EVAL_MAX_VALUE_MO_END * N_PATTERN_FEATURES_MO_END;
+}
+#else
+inline __m256i calc_idx8_comp(const __m128i feature, const int i) {
+    return _mm256_add_epi32(_mm256_cvtepu16_epi32(feature), eval_simd_offsets_comp[i]);
+}
+
+inline int calc_pattern_table_gather(const int16_t *table, const Eval_features *features) {
+    const int *start_addr0 = reinterpret_cast<const int *>(table);
+    const int *start_addr4 = reinterpret_cast<const int *>(table + PATTERN4_START_IDX);
+    const int *start_addr6 = reinterpret_cast<const int *>(table + PATTERN6_START_IDX);
     __m256i res256 =                  gather_eval(start_addr0, _mm256_cvtepu16_epi32(features->f128[0]));   // hv3 d7+2Corner
     res256 = _mm256_add_epi32(res256, gather_eval(start_addr0, _mm256_cvtepu16_epi32(features->f128[1])));  // hv2 d6+2C+X
     res256 = _mm256_add_epi32(res256, gather_eval(start_addr6, _mm256_cvtepu16_epi32(features->f128[2])));  // d5+2X d8+wC
@@ -489,7 +1049,7 @@ inline int calc_pattern(const int phase_idx, Eval_features *features) {
     return _mm_cvtsi128_si32(res128) + _mm_extract_epi32(res128, 1) - SIMD_EVAL_MAX_VALUE * N_PATTERN_FEATURES;
 }
 
-inline int calc_pattern_move_ordering_end(Eval_features *features) {
+inline int calc_pattern_end_gather(const Eval_features *features) {
     const int *start_addr = (int*)(pattern_move_ordering_end_arr - SHIFT_EVAL_MO_END);
     __m256i res256 =                  gather_eval(start_addr, calc_idx8_comp(features->f128[4], 0));        // corner+block cross
     res256 = _mm256_add_epi32(res256, gather_eval(start_addr, calc_idx8_comp(features->f128[5], 1)));       // edge+2X triangle
@@ -498,8 +1058,102 @@ inline int calc_pattern_move_ordering_end(Eval_features *features) {
     res128 = _mm_hadd_epi32(res128, res128);
     return _mm_cvtsi128_si32(res128) + _mm_extract_epi32(res128, 1) - SIMD_EVAL_MAX_VALUE_MO_END * N_PATTERN_FEATURES_MO_END;
 }
+#endif
+#endif
+
+inline int calc_pattern_table(const int16_t *table, const Eval_features *features) {
+#if USE_PATTERN_EVAL_PACKED64
+    return calc_pattern_table_packed64(table, features);
+#else
+    #if USE_PATTERN_EVAL_AUTO
+    if (pattern_eval_cpu::use_packed64()) return calc_pattern_table_packed64(table, features);
+    #endif
+    return calc_pattern_table_gather(table, features);
+#endif
+}
+
+inline int calc_pattern(const int phase_idx, const Eval_features *features) {
+    return calc_pattern_table(pattern_arr[phase_idx], features);
+}
+
+#if !USE_DIM0_ONLY_EVALUATION
+inline int calc_pattern_move_ordering_mid_dim0(const int phase_idx, const Eval_features *features) {
+    return calc_pattern_table(pattern_move_ordering_mid_dim0_arr[phase_idx], features);
+}
+#endif
+
+inline int calc_pattern_move_ordering_end(const Eval_features *features) {
+#if USE_PATTERN_EVAL_PACKED64
+    return calc_pattern_end_packed64(features);
+#else
+    #if USE_PATTERN_EVAL_AUTO
+    if (pattern_eval_cpu::use_packed64()) return calc_pattern_end_packed64(features);
+    #endif
+    return calc_pattern_end_gather(features);
+#endif
+}
+
+template<int Scale = 1>
+inline int round_pattern_score(int score) {
+    constexpr int step = STEP / Scale;
+#if USE_PATTERN_EVAL_PACKED64 || USE_PATTERN_EVAL_AUTO
+    if constexpr (step > 1 && (step & (step - 1)) == 0) {
+        // With an arithmetic shift, decrease the positive bias by one for negative scores.
+        return (score + step / 2 + (score >> 31)) >> std::countr_zero(unsigned(step));
+    }
+#endif
+    return (score + (score >= 0 ? step / 2 : -(step / 2))) / step;
+}
 
 inline void calc_eval_features(Board *board, Eval_search *eval);
+
+#if defined(EGAROUCID_NNUE) && (defined(EGAROUCID_EVAL_NNUE_PATTERNS) || defined(EGAROUCID_NNUE_REUSE16))
+// NNUE rows of the position: the feature lanes plus their patterns' row offsets
+inline void nnue_rows_of_features(const Eval_features *features, int idx[NNUE_N_INSTANCES]) {
+    for (int k = 0; k < N_EVAL_VECTORS * 2; ++k) {
+        _mm256_storeu_si256((__m256i*)&idx[8 * k], _mm256_add_epi32(_mm256_cvtepu16_epi32(features->f128[k]), eval_lane_offset_nnue_simd[k]));
+    }
+}
+#endif
+#ifdef EGAROUCID_NNUE_REUSE16
+inline void nnue_rows_from_board(uint64_t player, uint64_t opponent, int *rows) {
+    Board b;
+    b.player = player;
+    b.opponent = opponent;
+    Eval_search eval;
+    calc_eval_features(&b, &eval);
+    nnue_rows_of_features(&eval.features[eval.feature_idx], rows);
+}
+#endif
+#ifdef EGAROUCID_NNUE_OWN_LANES
+// the side to move at the current feature_idx is not the side the NNUE lanes were built for
+inline bool nnue_other_side(const Eval_search *eval) {
+    return ((eval->feature_idx & 1) ^ eval->nnue_pass_parity) != 0;
+}
+
+// record the move into feature_idx (call after feature_idx is incremented)
+inline void nnue_lanes_move(Eval_search *eval, const Flip *flip) {
+    const int i = eval->feature_idx;
+    eval->nnue_flip[i] = flip->flip;
+    eval->nnue_pos[i] = (uint8_t)flip->pos;
+    eval->nnue_mover_other[i] = !nnue_other_side(eval);
+    eval->nnue_valid[i] = 0;
+}
+
+// compute the lanes of feature_idx from the last computed slot
+inline void nnue_ensure_lanes(Eval_search *eval) {
+    const int i = eval->feature_idx;
+    if (eval->nnue_valid[i]) return;
+    int j = i - 1;
+    while (!eval->nnue_valid[j]) --j;
+    for (int t = j + 1; t <= i; ++t) {
+        nnue::lanes_move(&eval->nnue_lanes[t - 1], &eval->nnue_occ[t - 1],
+                         &eval->nnue_lanes[t], &eval->nnue_occ[t],
+                         eval->nnue_flip[t], eval->nnue_pos[t], eval->nnue_mover_other[t]);
+        eval->nnue_valid[t] = 1;
+    }
+}
+#endif
 
 /*
     @brief midgame evaluation function
@@ -508,14 +1162,25 @@ inline void calc_eval_features(Board *board, Eval_search *eval);
     @return evaluation value
 */
 inline int mid_evaluate(Board *board) {
-    Search search(board);
-    calc_eval_features(&(search.board), &(search.eval));
+    Eval_search eval;
+    calc_eval_features(board, &eval);
     int phase_idx, num0;
-    phase_idx = search.phase();
-    num0 = pop_count_ull(search.board.player);
-    int res = calc_pattern(phase_idx, &search.eval.features[search.eval.feature_idx]) + eval_num_arr[phase_idx][num0];
-    res += res >= 0 ? STEP_2 : -STEP_2;
-    res /= STEP;
+    phase_idx = (board->n_discs() - 4) / PHASE_N_DISCS;
+    num0 = pop_count_ull(board->player);
+    int res = calc_pattern(phase_idx, &eval.features[eval.feature_idx]) + eval_num_arr[phase_idx][num0];
+#if !USE_DIM0_ONLY_EVALUATION
+    res += eval_fm_calc(phase_idx, &eval.features[eval.feature_idx]);
+#endif
+#if defined(EGAROUCID_NNUE) && EGAROUCID_NNUE_SCOPE >= 2
+#ifdef EGAROUCID_NNUE_REUSE16
+    alignas(32) int idx[NNUE_N_INSTANCES];
+    nnue_rows_of_features(&eval.features[eval.feature_idx], idx);
+    return nnue::score_of_total<1>(nnue::evaluate_total_idx(idx, board->player, HW2 - board->n_discs(), res));
+#else
+    return nnue::evaluate(board->player, board->opponent, HW2 - board->n_discs(), res);
+#endif
+#endif
+    res = round_pattern_score(res);
     res = std::clamp(res, -SCORE_MAX, SCORE_MAX);
     return res;
 }
@@ -526,15 +1191,247 @@ inline int mid_evaluate(Board *board) {
     @param search               search information
     @return evaluation value
 */
+template<int Scale = 1>
 inline int mid_evaluate_diff(Search *search) {
     int phase_idx, num0;
     phase_idx = search->phase();
     num0 = pop_count_ull(search->board.player);
     int res = calc_pattern(phase_idx, &search->eval.features[search->eval.feature_idx]) + eval_num_arr[phase_idx][num0];
-    res += res >= 0 ? STEP_2 : -STEP_2;
-    res /= STEP;
-    res = std::clamp(res, -SCORE_MAX, SCORE_MAX);
+#if !USE_DIM0_ONLY_EVALUATION
+    res += eval_fm_calc(phase_idx, &search->eval.features[search->eval.feature_idx]);
+#endif
+#if defined(EGAROUCID_NNUE) && EGAROUCID_NNUE_SCOPE >= 2
+#ifdef EGAROUCID_NNUE_REUSE16
+    alignas(32) int idx[NNUE_N_INSTANCES];
+    nnue_rows_of_features(&search->eval.features[search->eval.feature_idx], idx);
+    return nnue::score_of_total<Scale>(nnue::evaluate_total_idx(idx, search->board.player, HW2 - search->n_discs, res));
+#else
+    return nnue::evaluate<Scale>(search->board.player, search->board.opponent, HW2 - search->n_discs, res);
+#endif
+#endif
+    res = round_pattern_score<Scale>(res);
+    res = std::clamp(res, -SCORE_MAX * Scale, SCORE_MAX * Scale);
     return res;
+}
+
+#ifdef EGAROUCID_NNUE
+// NNUE value of the current search node; the pattern value is passed for the residual model
+// pattern evaluation before rounding (1 disc = STEP)
+inline int mid_evaluate_raw(Search *search) {
+    const int phase_idx = search->phase();
+    return calc_pattern(phase_idx, &search->eval.features[search->eval.feature_idx]) + eval_num_arr[phase_idx][pop_count_ull(search->board.player)];
+}
+
+#ifdef EGAROUCID_NNUE_CALL_SAMPLE
+// Diagnostic build only: every EGAROUCID_NNUE_CALL_SAMPLE-th network run of each thread appends the board, the
+// pattern value and the network value to the file named by the environment variable EGAROUCID_NNUE_CALL_SAMPLE_FILE
+// (the positions where the search uses the network, compared with the training positions). A new file is written
+// for each run. Only the residual pattern-input network at scope 1 is sampled: other configurations stop the engine.
+// The root empties are one global for all searches: a probe that runs before the next root search, or two searches
+// at once, can record another search's root.
+#if defined(EGAROUCID_NNUE_SCOPE) && EGAROUCID_NNUE_SCOPE >= 2
+#error "EGAROUCID_NNUE_CALL_SAMPLE samples only EGAROUCID_NNUE_SCOPE=1 (other scopes run the network in other functions)"
+#endif
+struct Nnue_call_sample {
+    uint64_t player;
+    uint64_t opponent;
+    int32_t raw_pattern;    // pattern evaluation before rounding (1 disc = STEP)
+    int16_t value;          // network value (search score units)
+    uint8_t root_empties;   // empties of the root of the search that made the call
+    uint8_t kind;           // 0: mid_evaluate_nnue, 1: mid_evaluate_nnue_and_u
+};
+static_assert(sizeof(Nnue_call_sample) == 24);
+inline std::atomic<int> nnue_call_sample_root_empties{0};
+#ifdef EGAROUCID_NNUE_CALL_SAMPLE_ROOT_ID
+// Upper 32 bits identify the solve input. Low 8 bits hold its root empties.
+inline std::atomic<uint64_t> nnue_call_sample_root_tag{0};
+#endif
+inline void nnue_call_sample(const Search *search, int raw, int value, int kind) {
+    PV_DIAGNOSTIC_READ_ONLY();
+    thread_local uint64_t count = 0;
+    if (++count % EGAROUCID_NNUE_CALL_SAMPLE != 0) return;
+    static std::mutex mtx;
+    static FILE *file = nullptr;
+    #ifdef EGAROUCID_NNUE_CALL_SAMPLE_ROOT_ID
+        const uint64_t root_tag = nnue_call_sample_root_tag.load(std::memory_order_relaxed);
+        const uint32_t root_id = static_cast<uint32_t>(root_tag >> 32);
+        const uint8_t root_empties = static_cast<uint8_t>(root_tag);
+    #else
+        const uint8_t root_empties = static_cast<uint8_t>(nnue_call_sample_root_empties.load(std::memory_order_relaxed));
+    #endif
+    const Nnue_call_sample s{search->board.player, search->board.opponent, raw, (int16_t)value,
+                             root_empties, (uint8_t)kind};
+    std::lock_guard lock(mtx);
+    if (!file) {
+        if (nnue::weights.mode != nnue::MODE_RESIDUAL || nnue::weights.input_squares) {
+            std::cerr << "[FATAL] EGAROUCID_NNUE_CALL_SAMPLE samples only the residual pattern-input network" << std::endl;
+            std::exit(1);
+        }
+        const char *path = std::getenv("EGAROUCID_NNUE_CALL_SAMPLE_FILE");
+        if (!path || !(file = std::fopen(path, "wb"))) {
+            std::cerr << "[FATAL] EGAROUCID_NNUE_CALL_SAMPLE_FILE is not set or cannot be opened" << std::endl;
+            std::exit(1);
+        }
+    }
+    if (std::fwrite(&s, sizeof(s), 1, file) != 1
+        #ifdef EGAROUCID_NNUE_CALL_SAMPLE_ROOT_ID
+            || std::fwrite(&root_id, sizeof(root_id), 1, file) != 1
+        #endif
+    ) {
+        std::cerr << "[FATAL] EGAROUCID_NNUE_CALL_SAMPLE_FILE write failed" << std::endl;
+        std::exit(1);
+    }
+}
+#endif
+
+// the rounding of mid_evaluate_diff
+template<int Scale = 1>
+inline int mid_evaluate_round(int res) {
+    res = round_pattern_score<Scale>(res);
+    return std::clamp(res, -SCORE_MAX * Scale, SCORE_MAX * Scale);
+}
+
+// raw_pattern: mid_evaluate_raw of this node when the caller has it (residual model), INT_MIN otherwise
+template<int Scale = 1>
+inline int mid_evaluate_nnue(Search *search, int raw_pattern = INT_MIN, Nnue_lazy_site site = Nnue_lazy_site::other_leaf) {
+    nnue_lazy_count(site);
+    int raw = 0;
+    if (nnue::weights.mode == nnue::MODE_RESIDUAL) {
+        raw = raw_pattern != INT_MIN ? raw_pattern : mid_evaluate_raw(search);
+    }
+    if (nnue::weights.input_squares) {
+        // square input: straight from the bitboards (no pattern indices)
+        return nnue::score_of_total<Scale>(nnue::evaluate_total_squares(search->board.player, search->board.opponent, HW2 - search->n_discs, raw));
+    }
+#ifndef EGAROUCID_NNUE_OWN_LANES
+    alignas(32) int idx[NNUE_N_INSTANCES];
+    nnue_rows_of_features(&search->eval.features[search->eval.feature_idx], idx);
+    const int64_t total = nnue::evaluate_total_idx(idx, search->board.player, HW2 - search->n_discs, raw);
+#ifdef EGAROUCID_NNUE_VERIFY
+    if (total != nnue::evaluate_total(search->board.player, search->board.opponent, HW2 - search->n_discs, raw)) {
+        std::cerr << "[ERROR] NNUE value from the feature lanes differs from the board" << std::endl;
+        std::abort();
+    }
+#endif
+#ifdef EGAROUCID_NNUE_CALL_SAMPLE
+    nnue_call_sample(search, raw, nnue::score_of_total<Scale>(total), 0);
+#endif
+    return nnue::score_of_total<Scale>(total);
+#else
+    nnue_ensure_lanes(&search->eval);
+    nnue::Lanes view;
+    nnue::lanes_view(&search->eval.nnue_lanes[search->eval.feature_idx],
+                     &search->eval.nnue_occ[search->eval.feature_idx],
+                     nnue_other_side(&search->eval), &view);
+#ifdef EGAROUCID_NNUE_VERIFY
+    {
+        nnue::Lanes ref;
+        nnue::lanes_from_board(search->board.player, search->board.opponent, &ref);
+        if (std::memcmp(&ref, &view, sizeof(ref)) != 0) {
+            std::cerr << "[ERROR] NNUE incremental indices differ from the board" << std::endl;
+            std::abort();
+        }
+    }
+#endif
+    const int64_t total = nnue::evaluate_total_lanes(&view, search->board.player, HW2 - search->n_discs, raw);
+#ifdef EGAROUCID_NNUE_CALL_SAMPLE
+    nnue_call_sample(search, raw, nnue::score_of_total<Scale>(total), 0);
+#endif
+    return nnue::score_of_total<Scale>(total);
+#endif
+}
+
+#ifdef EGAROUCID_NNUE_HAS_LARGE
+#ifdef EGAROUCID_NNUE_OWN_LANES
+#error "Large NNUE leaves need the shared pattern rows (EGAROUCID_NNUE_REUSE16)"
+#endif
+// the large network's value (pattern value + its correction); raw_pattern: mid_evaluate_raw of this node
+template<int Scale = 1>
+inline int mid_evaluate_nnue_large(Search *search, int raw_pattern) {
+    nnue_lazy_count(Nnue_lazy_site::other_leaf);
+    alignas(32) int idx[NNUE_N_INSTANCES];
+    nnue_rows_of_features(&search->eval.features[search->eval.feature_idx], idx);
+    const int64_t total = nnue::evaluate_total_idx(idx, search->board.player, HW2 - search->n_discs, raw_pattern, nnue::weights_large);
+    return nnue::score_of_total<Scale>(total);
+}
+#endif
+
+#ifdef EGAROUCID_NNUE_MPC_UNCERTAINTY
+// learned uncertainty of the position (log sigma^2 of the outcome residual) minus its mean for the disc count
+inline double nnue_uncertainty_dev(Search *search) {
+    nnue_lazy_count(Nnue_lazy_site::u);
+#ifndef EGAROUCID_NNUE_OWN_LANES
+    alignas(32) int idx[NNUE_N_INSTANCES];
+    nnue_rows_of_features(&search->eval.features[search->eval.feature_idx], idx);
+    const int64_t total = nnue::evaluate_total_idx(idx, search->board.player, HW2 - search->n_discs, 0, nnue::uncertainty_weights);
+#else
+    nnue_ensure_lanes(&search->eval);
+    nnue::Lanes view;
+    nnue::lanes_view(&search->eval.nnue_lanes[search->eval.feature_idx],
+                     &search->eval.nnue_occ[search->eval.feature_idx],
+                     nnue_other_side(&search->eval), &view);
+    const int64_t total = nnue::evaluate_total_lanes(&view, search->board.player, HW2 - search->n_discs, 0, nnue::uncertainty_weights);
+#endif
+    return total / 8192.0 - nnue_uncertainty::MEAN_U[search->n_discs];
+}
+
+// the same network output without the disc-count mean (the MPC error network's input u)
+inline double nnue_uncertainty_raw(Search *search) {
+    return nnue_uncertainty_dev(search) + nnue_uncertainty::MEAN_U[search->n_discs];
+}
+#endif
+
+#ifdef EGAROUCID_NNUE_MPC_DUAL
+// NNUE value of the node and the uncertainty head's u (dual network) from one first-layer pass;
+// raw_pattern as in mid_evaluate_nnue; u is the disc-count mean if the head cannot run
+template<int Scale = 1>
+inline int mid_evaluate_nnue_and_u(Search *search, int raw_pattern, double *u) {
+    nnue_lazy_count(Nnue_lazy_site::u);
+    const int raw = raw_pattern != INT_MIN ? raw_pattern : mid_evaluate_raw(search);
+    int64_t total;
+#ifndef EGAROUCID_NNUE_OWN_LANES
+    alignas(32) int idx[NNUE_N_INSTANCES];
+    nnue_rows_of_features(&search->eval.features[search->eval.feature_idx], idx);
+    if (!nnue::evaluate_total_and_u_idx(idx, search->board.player, HW2 - search->n_discs, raw, &total, u)) {
+        *u = nnue_mpc_net::MEAN_U[search->n_discs];
+    }
+#else
+    nnue_ensure_lanes(&search->eval);
+    nnue::Lanes view;
+    nnue::lanes_view(&search->eval.nnue_lanes[search->eval.feature_idx],
+                     &search->eval.nnue_occ[search->eval.feature_idx],
+                     nnue_other_side(&search->eval), &view);
+    if (!nnue::evaluate_total_and_u_lanes(&view, search->board.player, HW2 - search->n_discs, raw, &total, u)) {
+        *u = nnue_mpc_net::MEAN_U[search->n_discs];
+    }
+#endif
+#ifdef EGAROUCID_NNUE_CALL_SAMPLE
+    nnue_call_sample(search, raw, nnue::score_of_total<Scale>(total), 1);
+#endif
+    return nnue::score_of_total<Scale>(total);
+}
+#endif
+#endif
+
+#if !USE_DIM0_ONLY_EVALUATION
+template<int Scale = 1>
+inline int mid_evaluate_move_ordering_dim0(Search *search) {
+    const int phase_idx = search->phase();
+    const int num0 = pop_count_ull(search->board.player);
+    int res = calc_pattern_move_ordering_mid_dim0(phase_idx, &search->eval.features[search->eval.feature_idx]) + eval_move_ordering_mid_dim0_num_arr[phase_idx][num0];
+    res = round_pattern_score<Scale>(res);
+    res = std::clamp(res, -SCORE_MAX * Scale, SCORE_MAX * Scale);
+    return res;
+}
+#endif
+
+template<int Scale = 1>
+inline int mid_evaluate_dim0(Search *search) {
+#if USE_DIM0_ONLY_EVALUATION
+    return mid_evaluate_diff<Scale>(search);
+#else
+    return mid_evaluate_move_ordering_dim0<Scale>(search);
+#endif
 }
 
 /*
@@ -545,20 +1442,8 @@ inline int mid_evaluate_diff(Search *search) {
 */
 inline int mid_evaluate_move_ordering_end(Search *search) {
     int res = calc_pattern_move_ordering_end(&search->eval.features[search->eval.feature_idx]);
-    res += res >= 0 ? STEP_2 : -STEP_2;
-    res /= STEP;
+    res = round_pattern_score(res);
     return res;
-}
-
-inline void calc_feature_vector(__m256i &f, const int *b_arr_int, const int i, const int n) {
-    f = _mm256_set1_epi16(0);
-    for (int j = 0; j < n; ++j) { // n: max n_cells in pattern - 1
-        f = _mm256_add_epi16(f, _mm256_i32gather_epi32(b_arr_int, feature_to_coord_simd_cell[i][j][0], 4));
-        f = _mm256_add_epi16(f, _mm256_slli_epi32(_mm256_i32gather_epi32(b_arr_int, feature_to_coord_simd_cell[i][j][1], 4), 16));
-        f = _mm256_mullo_epi16(f, feature_to_coord_simd_mul[i][j]);
-    }
-    f = _mm256_add_epi16(f, _mm256_i32gather_epi32(b_arr_int, feature_to_coord_simd_cell[i][n][0], 4));
-    f = _mm256_add_epi16(f, _mm256_slli_epi32(_mm256_i32gather_epi32(b_arr_int, feature_to_coord_simd_cell[i][n][1], 4), 16));
 }
 
 /*
@@ -566,17 +1451,171 @@ inline void calc_feature_vector(__m256i &f, const int *b_arr_int, const int i, c
 
     @param search               search information
 */
+#ifdef EGAROUCID_EVAL_NNUE_PATTERNS
 inline void calc_eval_features(Board *board, Eval_search *eval) {
-    int b_arr_int[HW2 + 1];
-    board->translate_to_arr_player_rev(b_arr_int);
-    b_arr_int[COORD_NO] = 0;
-    calc_feature_vector(eval->features[0].f256[0], b_arr_int, 0, MAX_N_CELLS_GROUP[0] - 1);
-    calc_feature_vector(eval->features[0].f256[1], b_arr_int, 1, MAX_N_CELLS_GROUP[1] - 1);
-    calc_feature_vector(eval->features[0].f256[2], b_arr_int, 2, MAX_N_CELLS_GROUP[2] - 1);
-    calc_feature_vector(eval->features[0].f256[3], b_arr_int, 3, MAX_N_CELLS_GROUP[3] - 1);
+    // digit 1 = player, 2 = opponent, 0 = empty: every lane is W(occupied) + W(opponent)
+    const uint64_t opponent = board->opponent;
+    const uint64_t occupied = board->player | opponent;
+    __m256i f0 = _mm256_setzero_si256();
+    __m256i f1 = _mm256_setzero_si256();
+    __m256i f2 = _mm256_setzero_si256();
+    __m256i f3 = _mm256_setzero_si256();
+    for (int group = 0; group < N_SIMD_EVAL_FEATURE_GROUP; ++group) {
+        const uint16_t opponent_group = static_cast<uint16_t>(opponent >> (group * N_SIMD_EVAL_FEATURE_CELLS));
+        const uint16_t occupied_group = static_cast<uint16_t>(occupied >> (group * N_SIMD_EVAL_FEATURE_CELLS));
+        f0 = _mm256_add_epi16(f0, eval_move_unflipped_16bit[opponent_group][group][0]);
+        f0 = _mm256_add_epi16(f0, eval_move_unflipped_16bit[occupied_group][group][0]);
+        f1 = _mm256_add_epi16(f1, eval_move_unflipped_16bit[opponent_group][group][1]);
+        f1 = _mm256_add_epi16(f1, eval_move_unflipped_16bit[occupied_group][group][1]);
+        f2 = _mm256_add_epi16(f2, eval_move_unflipped_16bit[opponent_group][group][2]);
+        f2 = _mm256_add_epi16(f2, eval_move_unflipped_16bit[occupied_group][group][2]);
+        f3 = _mm256_add_epi16(f3, eval_move_unflipped_16bit[opponent_group][group][3]);
+        f3 = _mm256_add_epi16(f3, eval_move_unflipped_16bit[occupied_group][group][3]);
+    }
+    eval->features[0].f256[0] = f0;
+    eval->features[0].f256[1] = f1;
+    eval->features[0].f256[2] = f2;
+    eval->features[0].f256[3] = f3;
     eval->feature_idx = 0;
-    eval->features[eval->feature_idx].f256[0] = _mm256_add_epi16(eval->features[eval->feature_idx].f256[0], eval_simd_offsets_simple[0]); // global index
-    eval->features[eval->feature_idx].f256[1] = _mm256_add_epi16(eval->features[eval->feature_idx].f256[1], eval_simd_offsets_simple[1]); // global index
+#ifdef EGAROUCID_NNUE_OWN_LANES
+    nnue::lanes_init(board->player, board->opponent, &eval->nnue_lanes[0], &eval->nnue_occ[0]);
+    eval->nnue_pass_parity = 0;
+    eval->nnue_valid[0] = 1;
+#endif
+}
+#else
+inline void calc_eval_features(Board *board, Eval_search *eval) {
+    // With legacy ternary digits player=0, opponent=1, empty=2, every feature is
+    // empty_feature - T[player] - T[player | opponent].
+    const uint64_t player = board->player;
+    const uint64_t occupied = player | board->opponent;
+    const bool complement = eval_use_ternary_complement();
+    __m256i f0 = eval_empty_features.f256[0];
+    __m256i f1 = eval_empty_features.f256[1];
+    __m256i f2 = eval_empty_features.f256[2];
+    __m256i f3 = eval_empty_features.f256[3];
+    if (complement) {
+        // Half the legacy empty index, while preserving the simple table offsets.
+        f0 = _mm256_add_epi16(_mm256_srli_epi16(_mm256_sub_epi16(f0, eval_simd_offsets_simple[0]), 1), eval_simd_offsets_simple[0]);
+        f1 = _mm256_add_epi16(_mm256_srli_epi16(_mm256_sub_epi16(f1, eval_simd_offsets_simple[1]), 1), eval_simd_offsets_simple[1]);
+        f2 = _mm256_srli_epi16(f2, 1);
+        f3 = _mm256_srli_epi16(f3, 1);
+    }
+    for (int group = 0; group < N_SIMD_EVAL_FEATURE_GROUP; ++group) {
+        const uint16_t player_group = static_cast<uint16_t>(player >> (group * N_SIMD_EVAL_FEATURE_CELLS));
+        const uint16_t occupied_group = static_cast<uint16_t>((complement ? board->opponent : occupied) >> (group * N_SIMD_EVAL_FEATURE_CELLS));
+        f0 = _mm256_sub_epi16(f0, eval_move_unflipped_16bit[player_group][group][0]);
+        f0 = complement ? _mm256_add_epi16(f0, eval_move_unflipped_16bit[occupied_group][group][0]) : _mm256_sub_epi16(f0, eval_move_unflipped_16bit[occupied_group][group][0]);
+        f1 = _mm256_sub_epi16(f1, eval_move_unflipped_16bit[player_group][group][1]);
+        f1 = complement ? _mm256_add_epi16(f1, eval_move_unflipped_16bit[occupied_group][group][1]) : _mm256_sub_epi16(f1, eval_move_unflipped_16bit[occupied_group][group][1]);
+        f2 = _mm256_sub_epi16(f2, eval_move_unflipped_16bit[player_group][group][2]);
+        f2 = complement ? _mm256_add_epi16(f2, eval_move_unflipped_16bit[occupied_group][group][2]) : _mm256_sub_epi16(f2, eval_move_unflipped_16bit[occupied_group][group][2]);
+        f3 = _mm256_sub_epi16(f3, eval_move_unflipped_16bit[player_group][group][3]);
+        f3 = complement ? _mm256_add_epi16(f3, eval_move_unflipped_16bit[occupied_group][group][3]) : _mm256_sub_epi16(f3, eval_move_unflipped_16bit[occupied_group][group][3]);
+    }
+    eval->features[0].f256[0] = f0;
+    eval->features[0].f256[1] = f1;
+    eval->features[0].f256[2] = f2;
+    eval->features[0].f256[3] = f3;
+    eval->feature_idx = 0;
+#ifdef EGAROUCID_NNUE_OWN_LANES
+    nnue::lanes_init(board->player, board->opponent, &eval->nnue_lanes[0], &eval->nnue_occ[0]);
+    eval->nnue_pass_parity = 0;
+    eval->nnue_valid[0] = 1;
+#endif
+}
+#endif
+
+/*
+    Build the portion of a child feature update shared by every legal move.
+
+    The ordinary SIMD update is
+
+        parent - put + player + -(opponent & ~flipped)
+
+    because flipped discs are a subset of the parent opponent bitboard.  In
+    16-bit lanes this is exactly equivalent to
+
+        (parent + player - opponent) - put + flipped.
+
+    Addition and subtraction wrap in the same 16-bit ring, so changing the
+    grouping does not change a feature byte.
+*/
+inline void eval_prepare_move_sibling_base(
+    const Eval_search *eval,
+    const Board *board,
+    Eval_features *sibling_base
+) {
+#ifndef EGAROUCID_EVAL_NNUE_PATTERNS
+    if (eval_use_ternary_complement()) {
+        for (int i = 0; i < N_EVAL_VECTORS; ++i) sibling_base->f256[i] = _mm256_sub_epi16(eval_index_complement[i], eval->features[eval->feature_idx].f256[i]);
+        return;
+    }
+#endif
+
+    const Bit_groups16 player_group(board->player);
+    const Bit_groups16 opponent_group(board->opponent);
+    __m256i f0 = eval->features[eval->feature_idx].f256[0];
+    __m256i f1 = eval->features[eval->feature_idx].f256[1];
+    __m256i f2 = eval->features[eval->feature_idx].f256[2];
+    __m256i f3 = eval->features[eval->feature_idx].f256[3];
+    for (int i = 0; i < N_SIMD_EVAL_FEATURE_GROUP; ++i) {
+        const uint16_t player = player_group[i];
+        const uint16_t opponent = opponent_group[i];
+        f0 = _mm256_add_epi16(f0, eval_move_unflipped_16bit[player][i][0]);
+        f1 = _mm256_add_epi16(f1, eval_move_unflipped_16bit[player][i][1]);
+        f2 = _mm256_add_epi16(f2, eval_move_unflipped_16bit[player][i][2]);
+        f3 = _mm256_add_epi16(f3, eval_move_unflipped_16bit[player][i][3]);
+        f0 = _mm256_sub_epi16(f0, eval_move_unflipped_16bit[opponent][i][0]);
+        f1 = _mm256_sub_epi16(f1, eval_move_unflipped_16bit[opponent][i][1]);
+        f2 = _mm256_sub_epi16(f2, eval_move_unflipped_16bit[opponent][i][2]);
+        f3 = _mm256_sub_epi16(f3, eval_move_unflipped_16bit[opponent][i][3]);
+    }
+    sibling_base->f256[0] = f0;
+    sibling_base->f256[1] = f1;
+    sibling_base->f256[2] = f2;
+    sibling_base->f256[3] = f3;
+}
+
+/*
+    Materialize one child from a sibling base.  This has exactly the same
+    feature_idx and destination-slot effects as eval_move().
+*/
+inline void eval_move_from_sibling_base(
+    Eval_search *eval,
+    const Flip *flip,
+    const Eval_features *sibling_base
+) {
+#ifndef EGAROUCID_EVAL_NNUE_PATTERNS
+    if (eval_use_ternary_complement()) {
+        ++eval->feature_idx;
+        for (int v = 0; v < N_EVAL_VECTORS; ++v) {
+            __m256i f = _mm256_add_epi16(sibling_base->f256[v], coord_to_feature_simd[flip->pos][v]);
+            uint64_t flipped = flip->flip;
+            for (int group = 0; group < N_SIMD_EVAL_FEATURE_GROUP; ++group, flipped >>= 16) f = _mm256_add_epi16(f, eval_move_flipped_16bit[static_cast<uint16_t>(flipped)][group][v]);
+            eval->features[eval->feature_idx].f256[v] = f;
+        }
+        return;
+    }
+#endif
+
+    const Bit_groups16 flipped_group(flip->flip);
+    __m256i f0 = _mm256_sub_epi16(sibling_base->f256[0], coord_to_feature_simd[flip->pos][0]);
+    __m256i f1 = _mm256_sub_epi16(sibling_base->f256[1], coord_to_feature_simd[flip->pos][1]);
+    __m256i f2 = _mm256_sub_epi16(sibling_base->f256[2], coord_to_feature_simd[flip->pos][2]);
+    __m256i f3 = _mm256_sub_epi16(sibling_base->f256[3], coord_to_feature_simd[flip->pos][3]);
+    for (int i = 0; i < N_SIMD_EVAL_FEATURE_GROUP; ++i) {
+        const uint16_t flipped = flipped_group[i];
+        f0 = _mm256_add_epi16(f0, eval_move_unflipped_16bit[flipped][i][0]);
+        f1 = _mm256_add_epi16(f1, eval_move_unflipped_16bit[flipped][i][1]);
+        f2 = _mm256_add_epi16(f2, eval_move_unflipped_16bit[flipped][i][2]);
+        f3 = _mm256_add_epi16(f3, eval_move_unflipped_16bit[flipped][i][3]);
+    }
+    ++eval->feature_idx;
+    eval->features[eval->feature_idx].f256[0] = f0;
+    eval->features[eval->feature_idx].f256[1] = f1;
+    eval->features[eval->feature_idx].f256[2] = f2;
+    eval->features[eval->feature_idx].f256[3] = f3;
 }
 
 /*
@@ -592,9 +1631,42 @@ inline void calc_eval_features(Board *board, Eval_search *eval) {
     @param flip                 flip information
 */
 inline void eval_move(Eval_search *eval, const Flip *flip, const Board *board) {
-    const uint16_t *flipped_group = (uint16_t*)&(flip->flip);
-    const uint16_t *player_group = (uint16_t*)&(board->player);
-    const uint16_t *opponent_group = (uint16_t*)&(board->opponent);
+#ifndef EGAROUCID_EVAL_NNUE_PATTERNS
+    if (eval_use_ternary_complement()) {
+    // side switch and put cell 1 -> 2
+    __m256i f0 = _mm256_sub_epi16(eval_index_complement_with_move[flip->pos][0], eval->features[eval->feature_idx].f256[0]);
+    __m256i f1 = _mm256_sub_epi16(eval_index_complement_with_move[flip->pos][1], eval->features[eval->feature_idx].f256[1]);
+    __m256i f2 = _mm256_sub_epi16(eval_index_complement_with_move[flip->pos][2], eval->features[eval->feature_idx].f256[2]);
+    __m256i f3 = _mm256_sub_epi16(eval_index_complement_with_move[flip->pos][3], eval->features[eval->feature_idx].f256[3]);
+    uint64_t flipped = flip->flip;
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC unroll 4
+#endif
+    for (int i = 0; i < N_SIMD_EVAL_FEATURE_GROUP; ++i) { // 64 bit / 16 bit = 4
+        // flipped discs 0 -> 2 after the side switch
+        const uint16_t mask = static_cast<uint16_t>(flipped);
+        flipped >>= 16;
+        f0 = _mm256_add_epi16(f0, eval_move_flipped_16bit[mask][i][0]);
+        f1 = _mm256_add_epi16(f1, eval_move_flipped_16bit[mask][i][1]);
+        f2 = _mm256_add_epi16(f2, eval_move_flipped_16bit[mask][i][2]);
+        f3 = _mm256_add_epi16(f3, eval_move_flipped_16bit[mask][i][3]);
+    }
+    ++eval->feature_idx;
+    eval->features[eval->feature_idx].f256[0] = f0;
+    eval->features[eval->feature_idx].f256[1] = f1;
+    eval->features[eval->feature_idx].f256[2] = f2;
+    eval->features[eval->feature_idx].f256[3] = f3;
+
+#ifdef EGAROUCID_NNUE_OWN_LANES
+        nnue_lanes_move(eval, flip);
+#endif
+        return;
+    }
+#endif
+
+    const Bit_groups16 flipped_group(flip->flip);
+    const Bit_groups16 player_group(board->player);
+    const Bit_groups16 opponent_group(board->opponent);
     __m256i f0, f1, f2, f3;
     uint16_t unflipped_p;
     uint16_t unflipped_o;
@@ -622,6 +1694,9 @@ inline void eval_move(Eval_search *eval, const Flip *flip, const Board *board) {
     eval->features[eval->feature_idx].f256[1] = f1;
     eval->features[eval->feature_idx].f256[2] = f2;
     eval->features[eval->feature_idx].f256[3] = f3;
+#ifdef EGAROUCID_NNUE_OWN_LANES
+    nnue_lanes_move(eval, flip);
+#endif
 }
 
 /*
@@ -642,8 +1717,22 @@ inline void eval_undo(Eval_search *eval) {
     @param eval                 evaluation features
 */
 inline void eval_pass(Eval_search *eval, const Board *board) {
-    const uint16_t *player_group = (uint16_t*)&(board->player);
-    const uint16_t *opponent_group = (uint16_t*)&(board->opponent);
+#ifndef EGAROUCID_EVAL_NNUE_PATTERNS
+    if (eval_use_ternary_complement()) {
+    for (int i = 0; i < N_EVAL_VECTORS; ++i) {
+        eval->features[eval->feature_idx].f256[i] =
+            _mm256_sub_epi16(eval_index_complement[i], eval->features[eval->feature_idx].f256[i]);
+    }
+
+#ifdef EGAROUCID_NNUE_OWN_LANES
+        eval->nnue_pass_parity ^= 1;
+#endif
+        return;
+    }
+#endif
+
+    const Bit_groups16 player_group(board->player);
+    const Bit_groups16 opponent_group(board->opponent);
     __m256i f0, f1, f2, f3;
     f0 = eval->features[eval->feature_idx].f256[0];
     f1 = eval->features[eval->feature_idx].f256[1];
@@ -663,16 +1752,85 @@ inline void eval_pass(Eval_search *eval, const Board *board) {
     eval->features[eval->feature_idx].f256[1] = f1;
     eval->features[eval->feature_idx].f256[2] = f2;
     eval->features[eval->feature_idx].f256[3] = f3;
+#ifdef EGAROUCID_NNUE_OWN_LANES
+    eval->nnue_pass_parity ^= 1;
+#endif
 }
 
 
 
 
 // only corner+block cross edge+2X triangle
+// Share parent + player - opponent across all evaluated sibling moves.
+inline void eval_prepare_move_endsearch_sibling_base(
+    const Eval_search *eval,
+    const Board *board,
+    __m256i *sibling_base
+) {
+#ifndef EGAROUCID_EVAL_NNUE_PATTERNS
+    if (eval_use_ternary_complement()) {
+        *sibling_base = _mm256_sub_epi16(eval_index_complement[2], eval->features[eval->feature_idx].f256[2]);
+        return;
+    }
+#endif
+
+    const Bit_groups16 player_group(board->player);
+    const Bit_groups16 opponent_group(board->opponent);
+    __m256i f2 = eval->features[eval->feature_idx].f256[2];
+    for (int i = 0; i < N_SIMD_EVAL_FEATURE_GROUP; ++i) {
+        f2 = _mm256_add_epi16(f2, eval_move_unflipped_16bit[player_group[i]][i][2]);
+        f2 = _mm256_sub_epi16(f2, eval_move_unflipped_16bit[opponent_group[i]][i][2]);
+    }
+    *sibling_base = f2;
+}
+
+inline void eval_move_endsearch_from_sibling_base(
+    Eval_search *eval,
+    const Flip *flip,
+    const __m256i *sibling_base
+) {
+#ifndef EGAROUCID_EVAL_NNUE_PATTERNS
+    if (eval_use_ternary_complement()) {
+        __m256i f = _mm256_add_epi16(*sibling_base, coord_to_feature_simd[flip->pos][2]);
+        uint64_t flipped = flip->flip;
+        for (int group = 0; group < N_SIMD_EVAL_FEATURE_GROUP; ++group, flipped >>= 16) f = _mm256_add_epi16(f, eval_move_flipped_16bit[static_cast<uint16_t>(flipped)][group][2]);
+        eval->features[++eval->feature_idx].f256[2] = f;
+        return;
+    }
+#endif
+
+    const Bit_groups16 flipped_group(flip->flip);
+    __m256i f2 = _mm256_sub_epi16(*sibling_base, coord_to_feature_simd[flip->pos][2]);
+    for (int i = 0; i < N_SIMD_EVAL_FEATURE_GROUP; ++i) {
+        f2 = _mm256_add_epi16(f2, eval_move_unflipped_16bit[flipped_group[i]][i][2]);
+    }
+    ++eval->feature_idx;
+    eval->features[eval->feature_idx].f256[2] = f2;
+}
+
 inline void eval_move_endsearch(Eval_search *eval, const Flip *flip, const Board *board) {
-    const uint16_t *flipped_group = (uint16_t*)&(flip->flip);
-    const uint16_t *player_group = (uint16_t*)&(board->player);
-    const uint16_t *opponent_group = (uint16_t*)&(board->opponent);
+#ifndef EGAROUCID_EVAL_NNUE_PATTERNS
+    if (eval_use_ternary_complement()) {
+    // side switch and put cell 1 -> 2
+    __m256i f2 = _mm256_sub_epi16(eval_index_complement_with_move[flip->pos][2], eval->features[eval->feature_idx].f256[2]);
+    uint64_t flipped = flip->flip;
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC unroll 4
+#endif
+    for (int i = 0; i < N_SIMD_EVAL_FEATURE_GROUP; ++i) {
+        // flipped discs 0 -> 2 after the side switch
+        f2 = _mm256_add_epi16(f2, eval_move_flipped_16bit[static_cast<uint16_t>(flipped)][i][2]);
+        flipped >>= 16;
+    }
+    ++eval->feature_idx;
+    eval->features[eval->feature_idx].f256[2] = f2;
+        return;
+    }
+#endif
+
+    const Bit_groups16 flipped_group(flip->flip);
+    const Bit_groups16 player_group(board->player);
+    const Bit_groups16 opponent_group(board->opponent);
     // put cell 2 -> 1
     __m256i f2 = _mm256_sub_epi16(eval->features[eval->feature_idx].f256[2], coord_to_feature_simd[flip->pos][2]);
     for (int i = 0; i < N_SIMD_EVAL_FEATURE_GROUP; ++i) {
@@ -690,8 +1848,16 @@ inline void eval_undo_endsearch(Eval_search *eval) {
 }
 
 inline void eval_pass_endsearch(Eval_search *eval, const Board *board) {
-    const uint16_t *player_group = (uint16_t*)&(board->player);
-    const uint16_t *opponent_group = (uint16_t*)&(board->opponent);
+#ifndef EGAROUCID_EVAL_NNUE_PATTERNS
+    if (eval_use_ternary_complement()) {
+    eval->features[eval->feature_idx].f256[2] =
+        _mm256_sub_epi16(eval_index_complement[2], eval->features[eval->feature_idx].f256[2]);
+        return;
+    }
+#endif
+
+    const Bit_groups16 player_group(board->player);
+    const Bit_groups16 opponent_group(board->opponent);
     __m256i f2 = eval->features[eval->feature_idx].f256[2];
     for (int i = 0; i < N_SIMD_EVAL_FEATURE_GROUP; ++i) {
         f2 = _mm256_add_epi16(f2, eval_move_unflipped_16bit[player_group[i]][i][2]);

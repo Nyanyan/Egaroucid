@@ -1,6 +1,5 @@
 import subprocess
 import random
-import numpy as np
 import argparse
 import os
 import queue
@@ -9,9 +8,15 @@ import atexit
 import signal
 from othello_py import *
 from elo_rating import Elo_player, update_rating, update_rating_draw
-from elo_rating_backcal import fit_elo_from_winrates_with_interval
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import threading
+
+try:
+    import numpy as np
+    from elo_rating_backcal import fit_elo_from_winrates_with_interval
+except ModuleNotFoundError:
+    np = None
+    fit_elo_from_winrates_with_interval = None
 
 
 PROBLEM_FILE = 'problem/xot/openingslarge.txt' # XOT (8 moves)
@@ -59,6 +64,18 @@ def parse_args():
         default=None,
         help='set Egaroucid search depth with -depthprobrange 1 60 <depth> 100'
     )
+    parser.add_argument(
+        '--player',
+        action='append',
+        default=[],
+        metavar='NAME=CMD',
+        help='override player_info; repeat for each player'
+    )
+    parser.add_argument(
+        '--problem-file',
+        default=PROBLEM_FILE,
+        help='opening/problem file to use instead of the default XOT set.'
+    )
     return parser.parse_args()
 
 
@@ -80,6 +97,13 @@ if SAVE_KIFU_PATH is True:
     SAVE_KIFU_PATH = 'transcript/battle_parallel_nonstop_gtp_kifu_{}.tsv'.format(time.strftime('%Y%m%d_%H%M%S'))
 
 SCRIPT_START_TIME = time.time()
+
+
+def is_board_problem_line(line):
+    parts = line.strip().split()
+    if len(parts) == 0 or len(parts[0]) != hw2:
+        return False
+    return all(c in 'XxBbOoWw-.' for c in parts[0])
 
 if N_TOTAL_PROCESSES < 2 or N_TOTAL_PROCESSES % 2 != 0:
     print('N_TOTAL_PROCESSES must be an even number >= 2')
@@ -162,15 +186,31 @@ def save_kifu_results(battle_no, opening_idx, game_results):
 
 random.seed(57)
 
-with open(PROBLEM_FILE, 'r') as f:
+
+def parse_player_spec(spec):
+    name, sep, cmd = spec.partition('=')
+    name = name.strip()
+    cmd = cmd.strip()
+    if sep and name and cmd:
+        return [name, cmd]
+
+    print('invalid --player spec: ' + spec)
+    print('use NAME=CMD')
+    exit(1)
+
+
+with open(args.problem_file, 'r') as f:
     openings = [elem for elem in f.read().splitlines()]
+if any(is_board_problem_line(opening) for opening in openings):
+    print('board problem files require battle_parallel_nonstop.py with console protocol engines')
+    exit(1)
 random.shuffle(openings)
 
 # name, cmd
 player_info = [
-    # ['latest',  'Egaroucid_for_Console.exe -gtp -quiet -nobook'],
+    ['latest',  'Egaroucid_for_Console.exe -gtp -quiet -nobook'],
     # ['beta', 'versions/Egaroucid_for_Console_beta/Egaroucid_for_Console.exe -gtp -quiet -nobook'],
-    ['new-r16', 'versions/Egaroucid_for_Console_7_8_1_Windows_SIMD/Egaroucid_for_Console_7_8_1_SIMD.exe -gtp -quiet -nobook -eval ./../model/20260621_1_afterrand16/eval.egev2'],
+    # ['new-r16', 'versions/Egaroucid_for_Console_7_8_1_Windows_SIMD/Egaroucid_for_Console_7_8_1_SIMD.exe -gtp -quiet -nobook -eval ./../model/20260621_1_afterrand16/eval.egev2'],
     # ['aft-r16', 'versions/Egaroucid_for_Console_7_8_1_Windows_SIMD/Egaroucid_for_Console_7_8_1_SIMD.exe -gtp -quiet -nobook -eval ./../model/20260520_1_afterrand16/eval.egev2'],
     # ['aft-r10', 'versions/Egaroucid_for_Console_7_8_1_Windows_SIMD/Egaroucid_for_Console_7_8_1_SIMD.exe -gtp -quiet -nobook -eval ./../model/20260519_1_afterrand10/eval.egev2'],
     # ['aft-r6', 'versions/Egaroucid_for_Console_7_8_1_Windows_SIMD/Egaroucid_for_Console_7_8_1_SIMD.exe -gtp -quiet -nobook -eval ./../model/20260518_1_afterrand6/eval.egev2'],
@@ -188,6 +228,9 @@ player_info = [
     # ['Edax4.6', 'versions/edax_4_6/wEdax-x86-64-v3.exe -gtp -q'],
     # ['Neural5', 'versions/neural-reversi-cli-5.0.0-windows-x86_64-v3.exe gtp'],
 ]
+
+if args.player:
+    player_info = [parse_player_spec(spec) for spec in args.player]
 
 N_BATTLES_PER_ROUND = len(player_info) * (len(player_info) - 1) // 2
 
@@ -622,6 +665,9 @@ def play_battle(p0_idx, p1_idx, opening_idx):
 
 
 def get_estimated_elo_from_history():
+    if np is None or fit_elo_from_winrates_with_interval is None:
+        return {}
+
     names = [players[i][NAME_IDX] for i in range(len(players))]
     n_players = len(players)
     win_rates = np.full((n_players, n_players), np.nan, dtype=float)

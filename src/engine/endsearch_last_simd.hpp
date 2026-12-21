@@ -29,35 +29,32 @@
     @return the final opponent's score
 */
 static inline int vectorcall last1(Search *search, __m128i PO, int alpha, int place) {
+    const uint64_t P = _mm_extract_epi64(PO, 1);
+
+    EGAROUCID_COUNT_SEARCH_NODE(search);
+#if USE_SEARCH_STATISTICS
+    ++search->n_nodes_discs[63];
+#endif
+#if LAST_FLIP_PASS_OPT
+    uint_fast16_t n_flip_both = count_last_flip_both(P, place);
+    uint_fast8_t n_flip = n_flip_both & 0xFF;
+#else
     __m128i M0 = mask_dvhd[place].v2[0];
     __m128i M1 = mask_dvhd[place].v2[1];
     __m128i PP = _mm_shuffle_epi32(PO, DUPHI);
     __m128i II = _mm_sad_epu8(_mm_and_si128(PP, M0), _mm_setzero_si128());
     const int x = place & 7;
     const int y = place >> 3;
-
-    ++search->n_nodes;
-#if USE_SEARCH_STATISTICS
-    ++search->n_nodes_discs[63];
-#endif
-#if LAST_FLIP_PASS_OPT
-    uint_fast16_t n_flip_both = N_LAST_FLIP_BOTH[_mm_extract_epi16(II, 4)][x];
-    n_flip_both += N_LAST_FLIP[_mm_cvtsi128_si32(II)][x];
-    int t = _mm_movemask_epi8(_mm_sub_epi8(_mm_setzero_si128(), _mm_and_si128(PP, M1)));
-    n_flip_both += N_LAST_FLIP[t >> 8][y];
-    n_flip_both += N_LAST_FLIP_BOTH[t & 0xFF][y];
-    uint_fast8_t n_flip = n_flip_both & 0xff;
-#else
     uint_fast8_t n_flip = N_LAST_FLIP[_mm_extract_epi16(II, 4)][x];
     n_flip += N_LAST_FLIP[_mm_cvtsi128_si32(II)][x];
     int t = _mm_movemask_epi8(_mm_sub_epi8(_mm_setzero_si128(), _mm_and_si128(PP, M1)));
     n_flip += N_LAST_FLIP[t >> 8][y];
     n_flip += N_LAST_FLIP[t & 0xFF][y];
 #endif
-    int score = 2 * (pop_count_ull(_mm_cvtsi128_si64(PP)) + n_flip + 1) - HW2;	// (n_P + n_flip + 1) - (HW2 - 1 - n_P - n_flip)
+    int score = 2 * (pop_count_ull(P) + n_flip + 1) - HW2;	// (n_P + n_flip + 1) - (HW2 - 1 - n_P - n_flip)
 
     if (n_flip == 0) {
-        ++search->n_nodes;
+        EGAROUCID_COUNT_SEARCH_NODE(search);
         #if USE_SEARCH_STATISTICS
             ++search->n_nodes_discs[63];
         #endif
@@ -66,13 +63,10 @@ static inline int vectorcall last1(Search *search, __m128i PO, int alpha, int pl
             score = score2;
         }
         if (score > alpha) {	// lazy cut-off
-            II = _mm_sad_epu8(_mm_andnot_si128(PP, M0), _mm_setzero_si128());
 #if LAST_FLIP_PASS_OPT
             n_flip = n_flip_both >> 8;
-            n_flip += N_LAST_FLIP[_mm_cvtsi128_si32(II)][x];
-            t = _mm_movemask_epi8(_mm_sub_epi8(_mm_setzero_si128(), _mm_andnot_si128(PP, M1)));
-            n_flip += N_LAST_FLIP[t >> 8][y];
 #else
+            II = _mm_sad_epu8(_mm_andnot_si128(PP, M0), _mm_setzero_si128());
             n_flip = N_LAST_FLIP[_mm_extract_epi16(II, 4)][x];
             n_flip += N_LAST_FLIP[_mm_cvtsi128_si32(II)][x];
             t = _mm_movemask_epi8(_mm_sub_epi8(_mm_setzero_si128(), _mm_andnot_si128(PP, M1)));
@@ -104,7 +98,7 @@ static int vectorcall last2(Search *search, __m128i OP, int alpha, int beta, uin
     __m128i flipped;
     uint64_t opponent = _mm_extract_epi64(OP, 1);
 
-    ++search->n_nodes;
+    EGAROUCID_COUNT_SEARCH_NODE(search);
 #if USE_SEARCH_STATISTICS
     ++search->n_nodes_discs[62];
 #endif
@@ -129,7 +123,7 @@ static int vectorcall last2(Search *search, __m128i OP, int alpha, int beta, uin
         }
     }
 
-    ++search->n_nodes;
+    EGAROUCID_COUNT_SEARCH_NODE(search);
 #if USE_SEARCH_STATISTICS
     ++search->n_nodes_discs[62];
 #endif
@@ -170,17 +164,20 @@ static int vectorcall last3(Search *search, __m128i OP, int alpha, int beta, uin
     __m128i flipped;
     uint64_t opponent;
 
+    // With both options enabled, last4 already sorted p0..p2 via last4_child_order.
+#if !EGAROUCID_END_LAST4_ISOLATED_SKIP || !USE_END_PO
     uint64_t empties = ~(search->board.player | search->board.opponent);
     if (is_1empty(p2, empties)) {
         std::swap(p2, p0);
     } else if (is_1empty(p1, empties)) {
         std::swap(p1, p0);
     }
+#endif
 
     int v = -SCORE_INF;
     int pol = 1;
     do {
-        ++search->n_nodes;
+        EGAROUCID_COUNT_SEARCH_NODE(search);
 #if USE_SEARCH_STATISTICS
         ++search->n_nodes_discs[61];
 #endif
@@ -260,7 +257,7 @@ static int vectorcall last3(Search *search, __m128i OP, int alpha, int beta, uin
         1 - 1 - 0 - 0 > need to sort
         1 - 1 - 1 - 1
 */
-int last4(Search *search, int alpha, int beta) {
+int last4(Search *search, int alpha, int beta PV_LAST4_PARAM) {
     __m128i flipped;
     uint64_t opponent;
     __m128i OP = _mm_loadu_si128((__m128i*) & search->board);
@@ -273,8 +270,12 @@ int last4(Search *search, int alpha, int beta) {
         return stab_res;
     }
 #endif
+    int isolated = 0;
     #if USE_END_PO
         uint64_t e1 = empty1_bb(search->board.player, search->board.opponent);
+        #if EGAROUCID_END_LAST4_ISOLATED_SKIP
+            isolated = pop_count_ull(e1);
+        #endif
         if (!e1) {
             e1 = empties;
         }
@@ -304,14 +305,17 @@ int last4(Search *search, int alpha, int beta) {
     int v = SCORE_INF;	// min stage
     int pol = 1;
     do {
-        ++search->n_nodes;
+        EGAROUCID_COUNT_SEARCH_NODE(search);
 #if USE_SEARCH_STATISTICS
         ++search->n_nodes_discs[60];
 #endif
         opponent = _mm_extract_epi64(OP, 1);
         if (bit_around[p0] & opponent) {
             if (!TESTZ_FLIP(flipped = Flip::calc_flip(OP, p0))) {
-                v = last3(search, board_flip_next(OP, p0, flipped), alpha, beta, p1, p2, p3);
+                PV_LAST4_START();
+                const auto child = last4_child_order<0>(isolated, p1, p2, p3);
+                v = last3(search, board_flip_next(OP, p0, flipped), alpha, beta, child.p0, child.p1, child.p2);
+                PV_LAST4_CHILD(p0, v);
                 if (alpha >= v) {
                     return v * pol;
                 }
@@ -324,7 +328,10 @@ int last4(Search *search, int alpha, int beta) {
         int g;
         if (bit_around[p1] & opponent) {
             if (!TESTZ_FLIP(flipped = Flip::calc_flip(OP, p1))) {
-                g = last3(search, board_flip_next(OP, p1, flipped), alpha, beta, p0, p2, p3);
+                PV_LAST4_START();
+                const auto child = last4_child_order<1>(isolated, p0, p2, p3);
+                g = last3(search, board_flip_next(OP, p1, flipped), alpha, beta, child.p0, child.p1, child.p2);
+                PV_LAST4_CHILD(p1, g);
                 if (alpha >= g) {
                     return g * pol;
                 }
@@ -339,7 +346,10 @@ int last4(Search *search, int alpha, int beta) {
  
         if (bit_around[p2] & opponent) {
             if (!TESTZ_FLIP(flipped = Flip::calc_flip(OP, p2))) {
-                g = last3(search, board_flip_next(OP, p2, flipped), alpha, beta, p0, p1, p3);
+                PV_LAST4_START();
+                const auto child = last4_child_order<2>(isolated, p0, p1, p3);
+                g = last3(search, board_flip_next(OP, p2, flipped), alpha, beta, child.p0, child.p1, child.p2);
+                PV_LAST4_CHILD(p2, g);
                 if (alpha >= g) {
                     return g * pol;
                 }
@@ -354,7 +364,10 @@ int last4(Search *search, int alpha, int beta) {
  
         if (bit_around[p3] & opponent) {
             if (!TESTZ_FLIP(flipped = Flip::calc_flip(OP, p3))) {
-                g = last3(search, board_flip_next(OP, p3, flipped), alpha, beta, p0, p1, p2);
+                PV_LAST4_START();
+                const auto child = last4_child_order<3>(isolated, p0, p1, p2);
+                g = last3(search, board_flip_next(OP, p3, flipped), alpha, beta, child.p0, child.p1, child.p2);
+                PV_LAST4_CHILD(p3, g);
                 if (v > g) {
                     v = g;
                 }

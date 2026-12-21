@@ -15,8 +15,12 @@
 #include "thread_pool.hpp"
 #include "spinlock.hpp"
 #include "search.hpp"
+#include "pv_context.hpp"
+#include <cstdlib>
 #include <future>
 #include <functional>
+#include <new>
+#include <type_traits>
 
 //#define USE_TT_DEPTH_THRESHOLD 0
 
@@ -25,13 +29,29 @@
 */
 constexpr int TRANSPOSITION_TABLE_N_LOOP = 3;
 #if TT_USE_STACK
+#if defined(EGAROUCID_TEST_TRANSPOSITION_TABLE_STACK_LEVEL)
+constexpr size_t TRANSPOSITION_TABLE_STACK_SIZE =
+    hash_sizes[EGAROUCID_TEST_TRANSPOSITION_TABLE_STACK_LEVEL] + TRANSPOSITION_TABLE_N_LOOP - 1;
+#else
 constexpr size_t TRANSPOSITION_TABLE_STACK_SIZE = hash_sizes[DEFAULT_HASH_LEVEL] + TRANSPOSITION_TABLE_N_LOOP - 1;
 #endif
+#endif
 constexpr int N_TRANSPOSITION_MOVES = 2;
+enum class Tt_move_kind : uint8_t { UNVERIFIED, BEST };
+struct Tt_move_tuple {
+    uint_fast8_t moves[2] = {MOVE_UNDEFINED, MOVE_UNDEFINED};
+    Tt_move_kind kind = Tt_move_kind::UNVERIFIED;
+    int move_depth = -1, move_mpc = -1, entry_depth = -1, entry_mpc = -1;
+};
+struct Tt_feature_record {
+    bool valid = false;
+    int lower = -SEARCH_SCORE_MAX, upper = SEARCH_SCORE_MAX;
+    int depth = -1, mpc = -1, cost = 0;
+};
 constexpr double TT_REGISTER_THRESHOLD_RATE = 0.4;
 
-constexpr int TRANSPOSITION_TABLE_HAS_NODE = 100;
-constexpr int TRANSPOSITION_TABLE_NOT_HAS_NODE = -100;
+constexpr int TRANSPOSITION_TABLE_HAS_NODE = 100 * SEARCH_SCORE_SCALE;
+constexpr int TRANSPOSITION_TABLE_NOT_HAS_NODE = -100 * SEARCH_SCORE_SCALE;
 
 bool transposition_table_auto_reset_importance = true;
 
@@ -58,26 +78,45 @@ class Hash_data {
         uint8_t mpc_level;
         uint8_t depth;
         uint8_t importance;
-        int8_t lower;
-        int8_t upper;
+        Search_score_storage lower;
+        Search_score_storage upper;
         uint8_t moves[N_TRANSPOSITION_MOVES];
+        uint8_t move_depth, move_mpc; // 255 denotes unknown
+
+        // importance bit 0 retains its old meaning; bit 1 describes moves[0].
+        // The payload and all move readers retain their original representation.
+        inline void register_move(int alpha, int beta, int value, int policy, int d, int ml) {
+            if ((alpha < value || value == -SEARCH_SCORE_MAX) && is_valid_policy(policy)) {
+                const bool best = alpha < value && value < beta;
+                // Equal evidence merges BEST. Otherwise (including incomparable
+                // deeper/selective evidence) the newest registration wins.
+                const bool retained = moves[0] == policy && move_depth == d && move_mpc == ml && (importance & 2);
+                move_depth = uint8_t(d); move_mpc = uint8_t(ml);
+                importance = uint8_t(1 | ((best || retained) ? 2 : 0));
+                if (moves[0] != policy) {
+                    moves[1] = moves[0];
+                    moves[0] = uint8_t(policy);
+                }
+            } else importance |= 1;
+        }
 
     public:
 
         //Hash_data()
-        //    : lower(-SCORE_MAX), upper(SCORE_MAX), moves({MOVE_UNDEFINED, MOVE_UNDEFINED}), level({0, 0}), importance(0) {}
+        //    : lower(-SEARCH_SCORE_MAX), upper(SEARCH_SCORE_MAX), moves({MOVE_UNDEFINED, MOVE_UNDEFINED}), level({0, 0}), importance(0) {}
         
         /*
             @brief Initialize a node
         */
         inline void init() {
-            lower = -SCORE_MAX;
-            upper = SCORE_MAX;
+            lower = -SEARCH_SCORE_MAX;
+            upper = SEARCH_SCORE_MAX;
             moves[0] = MOVE_UNDEFINED;
             moves[1] = MOVE_UNDEFINED;
             mpc_level = 0;
             depth = 0;
             importance = 0;
+            move_depth = move_mpc = 255;
         }
 
         /*
@@ -88,24 +127,33 @@ class Hash_data {
             @param value                best value
             @param policy               best move
         */
+// Selective searches can contradict an older bound at the same depth/MPC.
+// Keep the newest bound and retire only the incompatible opposite bound.
+// On by default since 2026-11-07 (replays at hash 22 and 25: no visited-node difference);
+// -DEGAROUCID_TT_REPAIR_CROSSED_BOUNDS=0 restores the older registration.
+#ifndef EGAROUCID_TT_REPAIR_CROSSED_BOUNDS
+#define EGAROUCID_TT_REPAIR_CROSSED_BOUNDS 1
+#endif
         inline void reg_same_level(const int alpha, const int beta, const int value, const int policy) {
+            register_move(alpha, beta, value, policy, depth, mpc_level);
             if (value < beta && value < upper) {
-                upper = (int8_t)value;
+                upper = static_cast<Search_score_storage>(value);
+#if EGAROUCID_TT_REPAIR_CROSSED_BOUNDS
+                if (value <= alpha && value < lower) lower = -SEARCH_SCORE_MAX;
+#endif
                 if (alpha < value && value < lower) {
                     lower = value;
                 }
             }
             if (alpha < value && lower < value) {
-                lower = (int8_t)value;
+                lower = static_cast<Search_score_storage>(value);
+#if EGAROUCID_TT_REPAIR_CROSSED_BOUNDS
+                if (beta <= value && upper < value) upper = SEARCH_SCORE_MAX;
+#endif
                 if (value < beta && upper < value) {
                     upper = value;
                 }
             }
-            if ((alpha < value || value == -SCORE_MAX) && moves[0] != policy && is_valid_policy(policy)) {
-                moves[1] = moves[0];
-                moves[0] = (uint8_t)policy;
-            }
-            importance = 1;
         }
 
         /*
@@ -122,23 +170,19 @@ class Hash_data {
             @param policy               best move
         */
         inline void reg_new_level(const int d, const uint_fast8_t ml, const int alpha, const int beta, const int value, const int policy) {
+            register_move(alpha, beta, value, policy, d, ml);
             if (value < beta) {
-                upper = (int8_t)value;
+                upper = static_cast<Search_score_storage>(value);
             } else {
-                upper = SCORE_MAX;
+                upper = SEARCH_SCORE_MAX;
             }
             if (alpha < value) {
-                lower = (int8_t)value;
+                lower = static_cast<Search_score_storage>(value);
             } else {
-                lower = -SCORE_MAX;
-            }
-            if ((alpha < value || value == -SCORE_MAX) && moves[0] != policy && is_valid_policy(policy)) {
-                moves[1] = moves[0];
-                moves[0] = policy;
+                lower = -SEARCH_SCORE_MAX;
             }
             depth = d;
             mpc_level = ml;
-            importance = 1;
         }
 
         /*
@@ -156,24 +200,30 @@ class Hash_data {
         */
         inline void reg_new_data(const int d, const uint_fast8_t ml, const int alpha, const int beta, const int value, const int policy) {
             if (value < beta) {
-                upper = (int8_t)value;
+                upper = static_cast<Search_score_storage>(value);
             } else {
-                upper = SCORE_MAX;
+                upper = SEARCH_SCORE_MAX;
             }
             if (alpha < value) {
-                lower = (int8_t)value;
+                lower = static_cast<Search_score_storage>(value);
             } else {
-                lower = -SCORE_MAX;
+                lower = -SEARCH_SCORE_MAX;
             }
-            if ((alpha < value || value == -SCORE_MAX) && moves[0] != policy) {
+            // This entry had another board: moves[0] is the move of that board and must not be compared.
+            // (With "moves[0] != policy", the best move was dropped when it happened to be the same cell
+            // as the best move of the replaced board.)
+            if ((alpha < value || value == -SEARCH_SCORE_MAX) && is_valid_policy(policy)) {
                 moves[0] = policy;
+                importance = uint8_t(1 | ((is_valid_policy(policy) && alpha < value && value < beta) ? 2 : 0));
             } else {
                 moves[0] = MOVE_UNDEFINED;
+                importance = 1;
             }
             moves[1] = MOVE_UNDEFINED;
+            move_depth = is_valid_policy(moves[0]) ? uint8_t(d) : 255;
+            move_mpc = is_valid_policy(moves[0]) ? uint8_t(ml) : 255;
             depth = d;
             mpc_level = ml;
-            importance = 1;
         }
 
         /*
@@ -182,7 +232,7 @@ class Hash_data {
             @return level
         */
         inline uint32_t get_level() {
-            if (importance) {
+            if (importance & 1) {
                 return get_level_common(depth, mpc_level);
             }
             return 0;
@@ -205,6 +255,10 @@ class Hash_data {
             return mpc_level;
         }
 
+        inline bool has_usable_bounds(const int required_depth, const uint_fast8_t required_mpc_level) {
+            return depth >= required_depth && mpc_level >= required_mpc_level;
+        }
+
         inline int get_window_width() {
             return upper - lower;
         }
@@ -217,6 +271,17 @@ class Hash_data {
         inline void get_moves(uint_fast8_t res_moves[]) {
             res_moves[0] = moves[0];
             res_moves[1] = moves[1];
+        }
+
+        inline void get_move_tuple(Tt_move_tuple *t) const {
+            t->moves[0] = moves[0]; t->moves[1] = moves[1];
+            t->kind = get_best_move_kind();
+            t->move_depth = move_depth == 255 ? -1 : move_depth;
+            t->move_mpc = move_mpc == 255 ? -1 : move_mpc;
+            t->entry_depth = depth; t->entry_mpc = mpc_level;
+        }
+        inline Tt_move_kind get_best_move_kind() const {
+            return (importance & 2) ? Tt_move_kind::BEST : Tt_move_kind::UNVERIFIED;
         }
 
         /*
@@ -234,11 +299,11 @@ class Hash_data {
             @brief Reset date
         */
         inline void set_importance_zero() {
-            importance = 0;
+            importance &= 2;
         }
 
         inline uint8_t get_importance() const {
-            return importance;
+            return importance & 1;
         }
 };
 
@@ -257,6 +322,15 @@ struct Hash_node {
     }
 };
 
+static_assert(
+    std::is_trivially_destructible_v<Hash_node>,
+    "Transposition-table heap storage is released without a destruction pass"
+);
+
+#if defined(EGAROUCID_TEST_TRANSPOSITION_TABLE_STORAGE)
+std::atomic<uint64_t> transposition_table_test_constructed_nodes{0};
+#endif
+
 /*
     @brief Initialize transposition table in parallel
 
@@ -264,13 +338,24 @@ struct Hash_node {
     @param s                    start index
     @param e                    end index
 */
-void init_transposition_table(Hash_node table[], size_t s, size_t e) {
+template<bool construct_nodes>
+void init_transposition_table(
+    Hash_node table[],
+    size_t s,
+    size_t e
+) {
 #if USE_SIMD && USE_SIMD_TT_INIT
     // UNDER CONSTRUCTION
     Hash_node HASH_NODE_INIT;
     HASH_NODE_INIT.init();
     __m256i init_data = _mm256_load_si256(((__m256i*)&HASH_NODE_INIT));
     for(size_t i = s; i < e;) {
+        if constexpr (construct_nodes) {
+            ::new (static_cast<void*>(table + i)) Hash_node;
+#if defined(EGAROUCID_TEST_TRANSPOSITION_TABLE_STORAGE)
+            transposition_table_test_constructed_nodes.fetch_add(1, std::memory_order_relaxed);
+#endif
+        }
         std::cerr << sizeof(Hash_node) << " " << ((uintptr_t)(table + i) & 0x1f) << std::endl;
         if (sizeof(Hash_node) == 32 && (((uintptr_t)(table + i) & 0x1f) == 0) && i + 1 < e) {
             std::cerr << "a";
@@ -284,6 +369,12 @@ void init_transposition_table(Hash_node table[], size_t s, size_t e) {
     }
 #else
     for(size_t i = s; i < e; ++i) {
+        if constexpr (construct_nodes) {
+            ::new (static_cast<void*>(table + i)) Hash_node;
+#if defined(EGAROUCID_TEST_TRANSPOSITION_TABLE_STORAGE)
+            transposition_table_test_constructed_nodes.fetch_add(1, std::memory_order_relaxed);
+#endif
+        }
         table[i].init();
     }
 #endif
@@ -299,6 +390,14 @@ void init_transposition_table(Hash_node table[], size_t s, size_t e) {
 void set_importance_zero_transposition_table(Hash_node table[], size_t s, size_t e) {
     for(size_t i = s; i < e; ++i) {
         table[i].data.set_importance_zero();
+    }
+}
+
+inline void age_transposition_nodes(Hash_node table[], size_t count) {
+    for (size_t i = 0; i < count; ++i) {
+        table[i].lock.lock();
+        table[i].data.set_importance_zero();
+        table[i].lock.unlock();
     }
 }
 /*
@@ -341,6 +440,15 @@ class Transposition_table{
     @param table_heap           transposition table on heap
     @param table_size           total table size
 */
+#if USE_CLUSTERED_TT
+#include "transposition_table_clustered.hpp"
+#else
+#ifdef EGAROUCID_LARGE_PAGES_TT
+#error "EGAROUCID_LARGE_PAGES_TT is implemented only for the clustered transposition table (USE_CLUSTERED_TT)"
+#endif
+#if EGAROUCID_TT_COST_REPLACEMENT
+#error "EGAROUCID_TT_COST_REPLACEMENT is implemented only for the clustered transposition table (USE_CLUSTERED_TT)"
+#endif
 class Transposition_table {
     private:
         std::mutex mtx;
@@ -349,6 +457,7 @@ class Transposition_table {
 #endif
 #if USE_CHANGEABLE_HASH_LEVEL || !TT_USE_STACK
         Hash_node *table_heap;
+        bool table_heap_needs_construction;
 #endif
         size_t table_size;
         std::atomic<uint64_t> n_registered;
@@ -360,7 +469,7 @@ class Transposition_table {
         */
         Transposition_table() 
 #if USE_CHANGEABLE_HASH_LEVEL || !TT_USE_STACK
-            : table_heap(nullptr), table_size(0), n_registered(0), n_registered_threshold(0) {}
+            : table_heap(nullptr), table_heap_needs_construction(false), table_size(0), n_registered(0), n_registered_threshold(0) {}
 #else
             : table_size(0), n_registered(0), n_registered_threshold(0) {}
 #endif
@@ -376,19 +485,26 @@ class Transposition_table {
             size_t n_table_size = hash_sizes[hash_level] + TRANSPOSITION_TABLE_N_LOOP - 1;
             table_size = 0;
             if (table_heap != nullptr) {
-                free(table_heap);
+                std::free(table_heap);
                 table_heap = nullptr;
             }
+            table_heap_needs_construction = false;
             #if TT_USE_STACK
                 if (n_table_size > TRANSPOSITION_TABLE_STACK_SIZE) {
-                    table_heap = (Hash_node*)malloc(sizeof(Hash_node) * (n_table_size - TRANSPOSITION_TABLE_STACK_SIZE));
+                    table_heap = static_cast<Hash_node*>(std::malloc(
+                        sizeof(Hash_node) * (n_table_size - TRANSPOSITION_TABLE_STACK_SIZE)
+                    ));
                     if (table_heap == nullptr)
                         return false;
+                    table_heap_needs_construction = true;
                 }
             #else
-                table_heap = (Hash_node*)malloc(sizeof(Hash_node) * n_table_size);
+                table_heap = static_cast<Hash_node*>(std::malloc(
+                    sizeof(Hash_node) * n_table_size
+                ));
                 if (table_heap == nullptr)
                     return false;
+                table_heap_needs_construction = true;
             #endif
             table_size = n_table_size;
             n_registered_threshold = table_size * TT_REGISTER_THRESHOLD_RATE;
@@ -409,20 +525,31 @@ class Transposition_table {
         */
         inline void init() {
             int thread_size = thread_pool.size();
+#if USE_CHANGEABLE_HASH_LEVEL || !TT_USE_STACK
+            const bool construct_heap_nodes = table_heap_needs_construction;
+            using InitTranspositionTable = void (*)(Hash_node[], size_t, size_t);
+            const InitTranspositionTable init_heap = construct_heap_nodes
+                ? &init_transposition_table<true>
+                : &init_transposition_table<false>;
+#endif
             if (thread_size == 0) {
 #if TT_USE_STACK
-                for (size_t i = 0; i < std::min(table_size, (size_t)TRANSPOSITION_TABLE_STACK_SIZE); ++i) {
-                    table_stack[i].init();
-                }
+                init_transposition_table<false>(
+                    table_stack,
+                    0,
+                    std::min(table_size, (size_t)TRANSPOSITION_TABLE_STACK_SIZE)
+                );
 #if USE_CHANGEABLE_HASH_LEVEL
                 if (table_size > TRANSPOSITION_TABLE_STACK_SIZE) {
-                    for (size_t i = 0; i < table_size - (size_t)TRANSPOSITION_TABLE_STACK_SIZE; ++i)
-                        table_heap[i].init();
+                    init_heap(
+                        table_heap,
+                        0,
+                        table_size - (size_t)TRANSPOSITION_TABLE_STACK_SIZE
+                    );
                 }
 #endif // USE_CHANGEABLE_HASH_LEVEL
 #else // TT_USE_STACK
-                for (size_t i = 0; i < table_size; ++i)
-                    table_heap[i].init();
+                init_heap(table_heap, 0, table_size);
 #endif // TT_USE_STACK
             } else {
                 size_t s, e;
@@ -434,7 +561,10 @@ class Transposition_table {
                         e = std::min(std::min(table_size, (size_t)TRANSPOSITION_TABLE_STACK_SIZE), s + delta);
                         bool pushed = false;
                         while (!pushed) {
-                            tasks.emplace_back(thread_pool.push(&pushed, std::bind(&init_transposition_table, table_stack, s, e)));
+                            tasks.emplace_back(thread_pool.push(
+                                &pushed,
+                                std::bind(&init_transposition_table<false>, table_stack, s, e)
+                            ));
                             if (!pushed)
                                 tasks.pop_back();
                         }
@@ -448,7 +578,15 @@ class Transposition_table {
                             e = std::min(table_size - (size_t)TRANSPOSITION_TABLE_STACK_SIZE, s + delta);
                             bool pushed = false;
                             while (!pushed) {
-                                tasks.emplace_back(thread_pool.push(&pushed, std::bind(&init_transposition_table, table_heap, s, e)));
+                                tasks.emplace_back(thread_pool.push(
+                                    &pushed,
+                                    std::bind(
+                                        init_heap,
+                                        table_heap,
+                                        s,
+                                        e
+                                    )
+                                ));
                                 if (!pushed)
                                     tasks.pop_back();
                             }
@@ -463,7 +601,15 @@ class Transposition_table {
                     e = std::min(table_size, s + delta);
                     bool pushed = false;
                     while (!pushed) {
-                        tasks.emplace_back(thread_pool.push(&pushed, std::bind(&init_transposition_table, table_heap, s, e)));
+                        tasks.emplace_back(thread_pool.push(
+                            &pushed,
+                            std::bind(
+                                init_heap,
+                                table_heap,
+                                s,
+                                e
+                            )
+                        ));
                         if (!pushed)
                             tasks.pop_back();
                     }
@@ -474,6 +620,9 @@ class Transposition_table {
                     task.get();
                 }
             }
+#if USE_CHANGEABLE_HASH_LEVEL || !TT_USE_STACK
+            table_heap_needs_construction = false;
+#endif
             n_registered.store(0);
         }
 
@@ -483,6 +632,21 @@ class Transposition_table {
         inline void reset_importance() {
             std::lock_guard lock(mtx);
             reset_importance_proc();
+        }
+
+        // Age entries while other matches keep searching. Preserve boards, scores, and moves.
+        inline void reset_importance_concurrent() {
+            std::lock_guard lock(mtx);
+            n_registered.store(0);
+#if TT_USE_STACK
+            age_transposition_nodes(table_stack, std::min(table_size, static_cast<size_t>(TRANSPOSITION_TABLE_STACK_SIZE)));
+#if USE_CHANGEABLE_HASH_LEVEL
+            if (table_size > TRANSPOSITION_TABLE_STACK_SIZE)
+                age_transposition_nodes(table_heap, table_size - TRANSPOSITION_TABLE_STACK_SIZE);
+#endif
+#else
+            age_transposition_nodes(table_heap, table_size);
+#endif
         }
 
         /*
@@ -536,9 +700,16 @@ class Transposition_table {
             @param beta                 beta bound
             @param value                best score
             @param policy               best move
-            @param cost                 search cost (log2(nodes))
+            @param nodes                nodes used by the search (not used by this table)
         */
-        inline void reg(const Search *search, uint32_t hash, const int depth, int alpha, int beta, int value, int policy) {
+        inline void reg(const Search *search, uint32_t hash, const int depth, int alpha, int beta, int value, int policy, uint64_t /*nodes*/) {
+            PV_DIAGNOSTIC_READ_ONLY();
+            if (!search->can_use_tt_eval_bounds()) { return; }
+
+            // This option is fixed before searches start.  When disabled, the
+            // registration count is not used and must not remain a shared
+            // atomic hot spot between search threads.
+            const bool track_registrations = transposition_table_auto_reset_importance;
             Hash_node *node = get_node(hash);
             const uint32_t level = get_level_common(depth, search->mpc_level);
             uint32_t node_level;
@@ -569,7 +740,7 @@ class Transposition_table {
                                     min_level_node = node;
                                 }
 #else
-                                if (node->data.get_importance() == 0) {
+                                if (track_registrations && node->data.get_importance() == 0) {
                                     n_registered.fetch_add(1);
                                 }
                                 node->board.player = search->board.player;
@@ -594,13 +765,13 @@ class Transposition_table {
                     min_level_node->board.player = search->board.player;
                     min_level_node->board.opponent = search->board.opponent;
                     min_level_node->data.reg_new_data(depth, search->mpc_level, alpha, beta, value, policy);
-                    if (min_level_node->data.get_level() > 0) {
+                    if (track_registrations && min_level_node->data.get_level() > 0) {
                         n_registered.fetch_add(1);
                     }
                 min_level_node->lock.unlock();
             }
 #endif
-            if (n_registered >= n_registered_threshold && transposition_table_auto_reset_importance) {
+            if (track_registrations && n_registered >= n_registered_threshold) {
                 std::lock_guard lock(mtx);
                 if (n_registered >= n_registered_threshold) {
                     reset_importance_proc();
@@ -609,10 +780,13 @@ class Transposition_table {
         }
 
 
-        inline void reg_overwrite(const Search *search, uint32_t hash, const int depth, int alpha, int beta, int value, int policy) {
+        inline void reg_overwrite(const Search *search, uint32_t hash, const int depth, int alpha, int beta, int value, int policy, uint64_t /*nodes*/) {
+            PV_DIAGNOSTIC_READ_ONLY();
+            if (!search->can_use_tt_eval_bounds()) { return; }
+
+            const bool track_registrations = transposition_table_auto_reset_importance;
             Hash_node *node = get_node(hash);
             //const uint32_t level = get_level_common(depth, search->mpc_level);
-            uint32_t node_level;
 #if TT_REGISTER_MIN_LEVEL
             Hash_node *min_level_node = nullptr;
             uint32_t min_level = 0x4fffffff;
@@ -632,7 +806,7 @@ class Transposition_table {
                 ++hash;
                 node = get_node(hash);
             }
-            if (n_registered >= n_registered_threshold && transposition_table_auto_reset_importance) {
+            if (track_registrations && n_registered >= n_registered_threshold) {
                 std::lock_guard lock(mtx);
                 if (n_registered >= n_registered_threshold) {
                     //std::cerr << "resetting transposition importance" << std::endl;
@@ -652,15 +826,24 @@ class Transposition_table {
             @param moves                best moves to store
         */
         inline void get(const Search *search, const uint32_t hash, const int depth, int *lower, int *upper, uint_fast8_t moves[]) {
+            if (!search->can_use_tt_eval_bounds()) {
+                get_moves_any_level(&search->board, hash, moves);
+                return;
+            }
+
             Hash_node *node = get_node(hash);
-            const uint32_t level = get_level_common(depth, search->mpc_level);
             for (uint_fast8_t i = 0; i < TRANSPOSITION_TABLE_N_LOOP; ++i) {
                 if (node->board.player == search->board.player && node->board.opponent == search->board.opponent) {
                     node->lock.lock();
                         if (node->board.player == search->board.player && node->board.opponent == search->board.opponent) {
                             node->data.get_moves(moves);
-                            if (node->data.get_level_no_importance() >= level) {
-                                node->data.get_bounds(lower, upper);
+                            if (node->data.has_usable_bounds(depth, search->mpc_level)) {
+                                int node_lower, node_upper;
+                                node->data.get_bounds(&node_lower, &node_upper);
+                                if (search->can_use_tt_nonexact_bounds() || node_lower == node_upper) {
+                                    *lower = node_lower;
+                                    *upper = node_upper;
+                                }
                             }
                             node->lock.unlock();
                             return;
@@ -681,14 +864,22 @@ class Transposition_table {
             @param upper                upper bound to store
         */
         inline bool get_bounds(const Search *search, uint32_t hash, int depth, int *lower, int *upper) {
+            if (!search->can_use_tt_eval_bounds()) { return false; }
+
             Hash_node *node = get_node(hash);
-            const uint32_t level = get_level_common(depth, search->mpc_level);
             for (uint_fast8_t i = 0; i < TRANSPOSITION_TABLE_N_LOOP; ++i) {
                 if (node->board.player == search->board.player && node->board.opponent == search->board.opponent) {
                     node->lock.lock();
                         if (node->board.player == search->board.player && node->board.opponent == search->board.opponent) {
-                            if (node->data.get_level_no_importance() >= level) {
-                                node->data.get_bounds(lower, upper);
+                            if (node->data.has_usable_bounds(depth, search->mpc_level)) {
+                                int node_lower, node_upper;
+                                node->data.get_bounds(&node_lower, &node_upper);
+                                if (!search->can_use_tt_nonexact_bounds() && node_lower != node_upper) {
+                                    node->lock.unlock();
+                                    return false;
+                                }
+                                *lower = node_lower;
+                                *upper = node_upper;
                                 node->lock.unlock();
                                 return true;
                             }
@@ -710,13 +901,26 @@ class Transposition_table {
             @param lower                lower bound to store
             @param upper                upper bound to store
         */
-        inline bool get_bounds_any_level(const Search *search, uint32_t hash, int *lower, int *upper) {
+        inline bool get_bounds_any_level(const Search *search, uint32_t hash, int *lower, int *upper, int min_depth = -1) {
+            if (!search->can_use_tt_eval_bounds()) { return false; }
+
             Hash_node *node = get_node(hash);
             for (uint_fast8_t i = 0; i < TRANSPOSITION_TABLE_N_LOOP; ++i) {
                 if (node->board.player == search->board.player && node->board.opponent == search->board.opponent) {
                     node->lock.lock();
                         if (node->board.player == search->board.player && node->board.opponent == search->board.opponent) {
-                            node->data.get_bounds(lower, upper);
+                            if (node->data.get_depth() < min_depth) {
+                                node->lock.unlock();
+                                return false;
+                            }
+                            int node_lower, node_upper;
+                            node->data.get_bounds(&node_lower, &node_upper);
+                            if (!search->can_use_tt_nonexact_bounds() && node_lower != node_upper) {
+                                node->lock.unlock();
+                                return false;
+                            }
+                            *lower = node_lower;
+                            *upper = node_upper;
                             node->lock.unlock();
                             return true;
                         }
@@ -780,6 +984,63 @@ class Transposition_table {
             return false;
         }
 
+        inline bool get_moves_any_level_with_kind(const Board *board, uint32_t hash, uint_fast8_t moves[], Tt_move_kind *kind) {
+            *kind = Tt_move_kind::UNVERIFIED;
+            for (int i = 0; i < TRANSPOSITION_TABLE_N_LOOP; ++i) {
+                auto *node = get_node(hash + i);
+                std::lock_guard lock(node->lock);
+                if (node->board.player == board->player && node->board.opponent == board->opponent) {
+                    node->data.get_moves(moves);
+                    *kind = node->data.get_best_move_kind();
+                    return true;
+                }
+            }
+            return false;
+        }
+        bool get_move_tuple(const Board *board, uint32_t hash, Tt_move_tuple *t) {
+            *t = {};
+            for (int i = 0; i < TRANSPOSITION_TABLE_N_LOOP; ++i) {
+                auto *node = get_node(hash + i);
+                std::lock_guard lock(node->lock);
+                if (node->board.player == board->player && node->board.opponent == board->opponent) {
+                    node->data.get_move_tuple(t); return true;
+                }
+            }
+            return false;
+        }
+        Tt_feature_record get_feature_record(const Search *s, uint32_t hash) {
+            Tt_feature_record r;
+            if (!s->can_use_tt_eval_bounds()) return r;
+            for (int i = 0; i < TRANSPOSITION_TABLE_N_LOOP; ++i) {
+                auto *node = get_node(hash + i);
+                std::lock_guard lock(node->lock);
+                if (node->board.player != s->board.player || node->board.opponent != s->board.opponent) continue;
+                if (!s->can_use_tt_nonexact_bounds() && node->data.get_window_width()) continue;
+                r.valid = true; node->data.get_bounds(&r.lower, &r.upper);
+                r.depth = node->data.get_depth(); r.mpc = node->data.get_mpc_level(); return r;
+            }
+            return r;
+        }
+        inline bool get_ordering_bound_estimate(const Search *s, uint32_t hash, int depth, int *value, int *cost) {
+            *cost = 0; // The legacy (non-clustered) table does not store cost.
+            if (!s->can_use_tt_eval_bounds()) return false;
+            for (int i = 0; i < TRANSPOSITION_TABLE_N_LOOP; ++i) {
+                auto *node = get_node(hash + i);
+                std::lock_guard lock(node->lock);
+                if (node->board.player != s->board.player || node->board.opponent != s->board.opponent || node->data.get_depth() < depth) continue;
+                int l, u;
+                node->data.get_bounds(&l, &u);
+                if (l == u) *value = l;
+                else if (l == -SEARCH_SCORE_MAX && u == SEARCH_SCORE_MAX) return false;
+                else if (l == -SEARCH_SCORE_MAX) *value = u;
+                else if (u == SEARCH_SCORE_MAX) *value = l;
+                else *value = (l + u) / 2;
+                return true;
+            }
+            return false;
+        }
+
+        // Disc-facing diagnostics; ordinary search probes retain fine bounds.
         inline void get_info(Board board, int *lower, int *upper, uint_fast8_t moves[], int *depth, uint_fast8_t *mpc_level) {
             uint32_t hash = board.hash();
             Hash_node *node = get_node(hash);
@@ -788,6 +1049,8 @@ class Transposition_table {
                     node->lock.lock();
                         if (node->board.player == board.player && node->board.opponent == board.opponent) {
                             node->data.get_bounds(lower, upper);
+                            *lower = search_score_to_disc(*lower);
+                            *upper = search_score_to_disc(*upper);
                             node->data.get_moves(moves);
                             *depth = node->data.get_depth();
                             *mpc_level = node->data.get_mpc_level();
@@ -802,7 +1065,6 @@ class Transposition_table {
 
         inline void del(const Board *board, uint32_t hash) {
             Hash_node *node = get_node(hash);
-            uint32_t node_level;
             for (uint_fast8_t i = 0; i < TRANSPOSITION_TABLE_N_LOOP; ++i) {
                 node->lock.lock();
                     if (node->board.player == board->player && node->board.opponent == board->opponent) {
@@ -815,15 +1077,20 @@ class Transposition_table {
         }
 
         inline bool has_node(const Search *search, uint32_t hash, int depth) {
+            if (!search->can_use_tt_eval_bounds()) { return false; }
+
             Hash_node *node = get_node(hash);
-            const uint32_t level = get_level_common(depth, search->mpc_level);
             for (uint_fast8_t i = 0; i < TRANSPOSITION_TABLE_N_LOOP; ++i) {
                 if (node->board.player == search->board.player && node->board.opponent == search->board.opponent) {
                     node->lock.lock();
                         if (node->board.player == search->board.player && node->board.opponent == search->board.opponent) {
-                            if (node->data.get_level_no_importance() >= level) {
-                                node->lock.unlock();
-                                return true;
+                            if (node->data.has_usable_bounds(depth, search->mpc_level)) {
+                                int node_lower, node_upper;
+                                node->data.get_bounds(&node_lower, &node_upper);
+                                if (search->can_use_tt_nonexact_bounds() || node_lower == node_upper) {
+                                    node->lock.unlock();
+                                    return true;
+                                }
                             }
                         }
                     node->lock.unlock();
@@ -847,8 +1114,9 @@ class Transposition_table {
         }
 
         inline int has_node_any_level_cutoff(const Search *search, uint32_t hash, int depth, int alpha, int beta) {
+            if (!search->can_use_tt_eval_bounds()) { return TRANSPOSITION_TABLE_NOT_HAS_NODE; }
+
             Hash_node *node = get_node(hash);
-            const uint32_t level = get_level_common(depth, search->mpc_level);
             int res = TRANSPOSITION_TABLE_NOT_HAS_NODE;
             int l, u;
             for (uint_fast8_t i = 0; i < TRANSPOSITION_TABLE_N_LOOP; ++i) {
@@ -856,8 +1124,13 @@ class Transposition_table {
                     node->lock.lock();
                         if (node->board.player == search->board.player && node->board.opponent == search->board.opponent) {
                             res = TRANSPOSITION_TABLE_HAS_NODE;
-                            if (node->data.get_level_no_importance() >= level) {
+                            if (node->data.has_usable_bounds(depth, search->mpc_level)) {
                                 node->data.get_bounds(&l, &u);
+                                if (!search->can_use_tt_nonexact_bounds() && l != u) {
+                                    res = TRANSPOSITION_TABLE_HAS_NODE;
+                                    node->lock.unlock();
+                                    break;
+                                }
                                 if (u <= alpha) {
                                     res = u;
                                 } else if (beta <= l) {
@@ -876,14 +1149,19 @@ class Transposition_table {
         }
 
         inline bool has_node_any_level_get_bounds(const Search *search, uint32_t hash, int depth, int* l, int* u) {
+            if (!search->can_use_tt_eval_bounds()) { return false; }
+
             Hash_node *node = get_node(hash);
-            const uint32_t level = get_level_common(depth, search->mpc_level);
             for (uint_fast8_t i = 0; i < TRANSPOSITION_TABLE_N_LOOP; ++i) {
                 if (node->board.player == search->board.player && node->board.opponent == search->board.opponent) {
                     node->lock.lock();
                         if (node->board.player == search->board.player && node->board.opponent == search->board.opponent) {
-                            if (node->data.get_level_no_importance() >= level) {
+                            if (node->data.has_usable_bounds(depth, search->mpc_level)) {
                                 node->data.get_bounds(l, u);
+                                if (!search->can_use_tt_nonexact_bounds() && *l != *u) {
+                                    node->lock.unlock();
+                                    return false;
+                                }
                             }
                             node->lock.unlock();
                             return true;
@@ -945,6 +1223,7 @@ class Transposition_table {
 };
 //#endif
 
+#endif // USE_CLUSTERED_TT
 Transposition_table transposition_table;
 
 void transposition_table_init() {
@@ -984,6 +1263,9 @@ bool hash_resize(int hash_level_failed, int hash_level, bool show_log) {
     if (show_log) {
         double size_mb = (double)sizeof(Hash_node) / 1024 / 1024 * hash_sizes[hash_level];
         std::cerr << "hash resized to level " << hash_level << " elements " << hash_sizes[hash_level] << " size " << size_mb << " MB" << std::endl;
+#ifdef EGAROUCID_LARGE_PAGES_TT
+        std::cerr << "transposition table in large pages" << std::endl;
+#endif
     }
     return true;
 }
@@ -1021,6 +1303,9 @@ bool hash_resize(int hash_level_failed, int hash_level, std::string binary_path,
     if (show_log) {
         double size_mb = (double)sizeof(Hash_node) / 1024 / 1024 * hash_sizes[hash_level];
         std::cerr << "hash resized to level " << hash_level << " elements " << hash_sizes[hash_level] << " size " << size_mb << " MB" << std::endl;
+#ifdef EGAROUCID_LARGE_PAGES_TT
+        std::cerr << "transposition table in large pages" << std::endl;
+#endif
     }
     return true;
 }
