@@ -23,6 +23,9 @@ python src/tools/operation_check/console.py --exe bin/Egaroucid_for_Console.exe
 python src/tools/release_script/build_gui.py -c SIMD_Portable
 python src/tools/operation_check/gui.py --exe bin/Egaroucid.exe
 
+# GUI起動時の不具合を確認するため、4言語を順に切り替えて合計20回起動
+python src/tools/operation_check/check_gui_startup.py --exe bin/Egaroucid.exe --runs 20
+
 # アプリケーションを起動せずに、確認ケースの一覧を表示
 python src/tools/operation_check/console.py --list
 python src/tools/operation_check/gui.py --list
@@ -50,6 +53,8 @@ GUI版の全ケースの実行には、開発用PCで約1分かかります。�
 Ctrl+Cで中断すると、実行中の子アプリケーションも停止します。
 
 GUI版の確認には、操作可能なデスクトップと正常に動作するグラフィックスドライバーが必要です。
+`check_gui_startup.py` は起動ごとに設定と出力先を分け、指定言語、初期盤面の描画、正常終了を確認します。
+異常終了やタイムアウトも結果に残します。`native.log` は画面に表示するログをフレームごとに記録するため、最後の行だけでは停止した処理を特定できません。
 `gui.py`自身はマウス・キーボード操作を行いません。実操作の実行方法は後述します。
 
 ### 終了コードと保存結果
