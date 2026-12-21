@@ -219,7 +219,7 @@ std::vector<Shortcut_key_elem> shortcut_keys_default = {
     {U"game_library",           {},                     {{"in_out", "in_out"}, {"in_out", "game_library"}}},
     // output
     {U"output_transcript",      {U"Ctrl", U"C"},        {{"in_out", "in_out"}, {"in_out", "out"}, {"in_out", "output_transcript"}}},
-    {U"output_board",           {},                     {{"in_out", "in_out"}, {"in_out", "out"}, {"in_out", "output_board"}}},
+    {U"output_board",           {U"Ctrl", U"Shift", U"C"}, {{"in_out", "in_out"}, {"in_out", "out"}, {"in_out", "output_board"}}},
     {U"screen_shot",            {U"Ctrl", U"S"},        {{"in_out", "in_out"}, {"in_out", "out"}, {"in_out", "screen_shot"}}},
     {U"change_screenshot_saving_dir",       {},         {{"in_out", "in_out"}, {"in_out", "out"}, {"in_out", "screen_shot"}, {"in_out", "change_screenshot_saving_dir"}}},
     {U"board_image",            {U"Ctrl", U"Shift", U"S"}, {{"in_out", "in_out"}, {"in_out", "out"}, {"in_out", "board_image"}}},
@@ -2127,6 +2127,7 @@ inline void clear_shortcut_result_for_diagnostic_only(String* shortcut_name_down
 }
 
 class Shortcut_keys {
+    static constexpr auto board_defaults_key = U"_board_shortcuts_v8";
 public:
     std::vector<Shortcut_key_elem> shortcut_keys;
 private:
@@ -2155,10 +2156,15 @@ public:
         } else {
             std::unordered_set<String> name_list;
             std::unordered_set<String> loaded_name_list;
+            bool has_board_defaults = false;
             for (Shortcut_key_elem &elem: current_default_shortcut_keys) {
                 name_list.emplace(elem.name);
             }
             for (const auto& object: json) {
+                if (object.key == board_defaults_key) {
+                    has_board_defaults = object.value.getType() == JSONValueType::Bool && object.value.get<bool>();
+                    continue;
+                }
                 if (name_list.find(object.key) == name_list.end()) {
                     std::cerr << "ERR shortcut key name not found " << object.key.narrow() << std::endl;
                     continue;
@@ -2178,6 +2184,15 @@ public:
                                 shortcut_keys[i].keys.emplace_back(key_name.getString());
                             }
                         }
+                    }
+                }
+            }
+            // Old versions saved [] for actions without defaults. Run those two
+            // slots through the conflict check once, preserving later removals.
+            if (!has_board_defaults) {
+                for (const String& name : { U"output_board", U"board_image" }) {
+                    if (loaded_name_list.count(name) && json[name].size() == 0) {
+                        loaded_name_list.erase(name);
                     }
                 }
             }
@@ -2258,6 +2273,7 @@ public:
 
     void save_settings(String file) {
         JSON json;
+        json[board_defaults_key] = true;
         for (const Shortcut_key_elem &elem: shortcut_keys) {
             Array<JSON> arrayJSON;
             for (String key: elem.keys) {

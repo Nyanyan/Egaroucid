@@ -93,6 +93,32 @@ def settings(ctx):
     require(json.loads(path.read_text(encoding="utf-8-sig"))["board_image_mark"] == 11, "Restart changed selected mark")
 
 
+def board_shortcuts(ctx):
+    fixture(ctx)
+    path = ctx.directory / "appdata/shortcut_key.json"
+
+    def restart(bindings):
+        path.write_text(json.dumps(bindings), encoding="utf-8")
+        native(ctx, "settings-defaults")
+        return json.loads(path.read_text(encoding="utf-8-sig"))
+
+    # Old releases wrote empty arrays even for actions with no default.
+    empty = {"output_board": [], "board_image": []}
+    defaults = restart(empty)
+    require(defaults["output_board"] == ["Ctrl", "Shift", "C"], "Board copy default missing")
+    require(defaults["board_image"] == ["Ctrl", "Shift", "S"], "Board editor default missing")
+    defaults.update(empty)
+    cleared = restart(defaults)
+    require(all(cleared[key] == [] for key in empty), "Explicitly cleared shortcuts returned")
+    custom = {"analyze": ["Shift", "Ctrl", "C"], "save_game": ["Ctrl", "Shift", "S"]}
+    saved = restart({**empty, **custom})
+    require(all(saved[key] == value for key, value in {**empty, **custom}.items()),
+            "Board defaults conflicted with existing bindings")
+    alternate = {"output_board": ["Ctrl", "F8"], "board_image": ["Ctrl", "F9"]}
+    saved = restart(alternate)
+    require(all(saved[key] == value for key, value in alternate.items()), "Custom board keys changed")
+
+
 def invalid_settings(ctx):
     fixture(ctx, settings={"board_image_mark": 999, "board_image_coordinate": -9,
                            "board_image_color": "invalid", "board_image_outer_frame_color": 7,
@@ -226,6 +252,7 @@ CASES = [
     Case("settings-defaults", "Old settings missing editor keys retain defaults", lambda ctx: simple(ctx, "settings-defaults")),
     Case("settings-invalid", "Invalid editor settings fall back/clamp", invalid_settings),
     Case("settings", "Save/reload settings and restart the GUI", settings),
+    Case("board-shortcuts", "Migrate board shortcuts without overriding user bindings", board_shortcuts),
     Case("transcript", "Transcript detection and board text roundtrip", lambda ctx: transcript(ctx, "transcript")),
     Case("profiles", "AI/display profiles and multilingual names", lambda ctx: simple(ctx, "profiles")),
     Case("game-files", "Save game JSON/CSV and reload history/metadata", lambda ctx: transcript(ctx, "game-files")),
