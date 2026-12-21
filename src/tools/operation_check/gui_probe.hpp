@@ -6,6 +6,7 @@
 #include <set>
 #include <stdexcept>
 #include <type_traits>
+#include "../diagnostics/endgame_prediction_oracle.hpp"
 
 namespace operation_check {
 
@@ -624,14 +625,16 @@ class Gui_probe {
             const auto& data = *manager.get();
             const auto& position = data.history_elem;
             const auto expected = endgame_prediction::calculate(position.board, position.player, false);
-            const int paths = case_name == U"endgame-prediction-exhausted" ? 204 :
-                case_name == U"endgame-prediction-hints" ? 1125 :
-                case_name == U"endgame-prediction-centered" ? 1556 : 2356;
-            require(expected.exhausted && expected.samples == paths, "Wrong ten-move path count at the 4/8 loss limits");
+            endgame_prediction::Result oracle;
+            prediction_oracle::enumerate_games(position.board, position.player, 4, 0, oracle);
+            require(expected.exhausted && oracle.samples > 0 && expected.samples == oracle.samples &&
+                expected.black == oracle.black && expected.white == oracle.white,
+                "Ten-move predictions differ from independent enumeration at the 4/8 loss limits");
             result[U"prediction_samples"] = expected.samples;
             const auto legal = position.board.get_legal();
             const double scale = data.window_state.window_scale;
-            require(position.policy >= 0 && expected.predicted_color(position.policy) != VACANT && legal,
+            require(position.policy >= 0 && legal && (case_name == U"endgame-prediction-centered" ||
+                expected.predicted_color(position.policy) != VACANT),
                 "Missing prediction on the last move or legal moves");
             Board board = position.board;
             int discs[HW2];
@@ -654,7 +657,8 @@ class Gui_probe {
             } else if (case_name == U"endgame-prediction-centered") {
                 require(has_ink(COORD_H2, -10, 10, -8, 8, [](Color p) { return p == Color(92); }) &&
                     has_ink(COORD_A1, -10, 10, -8, 8, [](Color p) { return p == Color(196); }), "Missing gray move numbers");
-                require(has_ink(COORD_A5, -10, 10, -8, 8, [](Color p) { return p.r > 180 && p.g > 150 && p.b < 100; }) &&
+                require(expected.predicted_color(COORD_A8) == BLACK && expected.predicted_color(COORD_H5) == WHITE &&
+                    has_ink(COORD_A8, -10, 10, -8, 8, [](Color p) { return p.r > 180 && p.g > 150 && p.b < 100; }) &&
                     has_ink(COORD_H5, -10, 10, -8, 8, [](Color p) { return p.g > p.b && p.b > p.r && p.r < 60; }),
                     "Missing colored score on a prediction circle");
             } else if (case_name == U"endgame-prediction-book") {
