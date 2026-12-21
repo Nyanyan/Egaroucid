@@ -20,7 +20,7 @@ This page only explains how to use each feature, but another page has been writt
 
 ## How to Read the Screen
 
-This section explains how to read the screen in five parts.
+The menu runs across the top of the window. The board is on the left, with game information above the graph on the right. When enabled, the log appears along the bottom.
 
 <div class="centering_box">
     <img class="pic2" src="img/screen.png">
@@ -321,7 +321,7 @@ I have assigned shortcut keys B (AI makes a move for Black) and W (AI makes a mo
 
 ### Pause on Pass
 
-This is a setting for whether a human should explicitly press a button to indicate a pass when it is the human's turn to pass in a human vs. AI game. The figure below shows when this mode is on, and it is Black's (human's) turn, but there is no place to put a stone, so a pass button appears.
+Turn on "Pause when Pass" to confirm a pass when playing against the AI. In the example below, Black is the human player and has no legal move. Click "Pass" to let White play again.
 
 <div class="centering_box">
     <img class="pic2" src="img/pass_button.png">
@@ -336,7 +336,7 @@ You can force the AI to play a certain opening. When playing against the AI, if 
     <img class="pic2" src="img/force_ai_opening.png">
 </div>
 
-The opening to be forced can be freely set from "Force AI Opening > Opening Settings". You can register an opening by pressing the "Add" button, entering your desired opening, and pressing the "Register" button. Note that if the game record is incorrect, the register button will be grayed out and cannot be pressed.
+Choose "Settings > Force AI's Opening > Opening Setting". Click "Add", enter the opening moves, then click "Register". If the sequence is invalid, "Register" stays disabled.
 
 <div class="centering_box">
     <img class="pic2" src="img/force_ai_opening_setting.png">
@@ -364,7 +364,7 @@ In other words, in the example of the image below, if the probability of choosin
     <img class="pic2" src="img/force_ai_opening_setting5.png">
 </div>
 
-When tracing a forced opening, "Forcing" is displayed in the information area. From version 7.8.1, the state of tracing a registered opening, the state where the user has deviated from the opening, and the state where the registered opening has finished to the end are displayed more clearly.
+While the game follows a registered opening, the information area shows "Forced". Since version 7.8.1, it also distinguishes between leaving the opening early ("Forced Line Out") and reaching the end of the registered moves ("Forced Line Ended").
 
 Note that if both the <a href="#Settings_Make AI Lose Discs">Make AI Lose Discs</a> setting and Force AI Opening are on, Force AI Opening takes precedence.
 
@@ -382,7 +382,7 @@ When you switch profiles, the settings saved in that profile are loaded. If you 
 
 When you change AI settings, an overwrite-save button for the profile appears. Pressing this button lets you easily overwrite the profile.
 
-From version 7.8.2, you can choose how AI profiles are automatically saved. If you choose "Overwrite Save," Egaroucid automatically saves the current settings to the current AI profile when it closes. If you choose "Save as New," the settings at the time of closing are saved as a new AI profile.
+Since version 7.8.2, you can choose how Egaroucid saves your AI settings when it closes. Under "AI Profile Auto-Save", select "Overwrite" to update the current profile or "New Save" to create a new one.
 
 <div class="centering_box">
     <img class="pic2" src="img/setting_profile.png">
@@ -405,13 +405,13 @@ From version 7.8.2, a search box has been added, allowing you to filter shortcut
 
 If you want to delete (cancel) a shortcut key that has already been registered, press the delete button.
 
-If you want to change/register a shortcut key, find the corresponding function, press the change button, and press the shortcut key you want to register on the spot. If there is no problem with the registration content, press the assign complete button or press the Enter key to complete the registration. In the image below, we are trying to assign Ctrl+Shift+N to the Game > New Self-Play function.
+To assign or change a shortcut, find the function, click "Change", then press the keys you want to use. Click "Assign" or press Enter to confirm. The example below assigns Ctrl+Shift+N to "Game > New Selfplay".
 
 <div class="centering_box">
     <img class="pic2" src="img/shortcut_key_settings_2.png">
 </div>
 
-You cannot register a shortcut key that has already been registered for another function. In that case, the assign complete button cannot be pressed, and it will show which function it is registered for. In the image below, it is shown that the shortcut key A is already assigned to the Game > Analyze function.
+If the shortcut is already in use, Egaroucid disables "Assign" and shows which function uses it. Here, A is already assigned to "Game > Analyze".
 
 <div class="centering_box">
     <img class="pic2" src="img/shortcut_key_settings_3.png">
@@ -789,9 +789,9 @@ With 11 or fewer empty squares, Egaroucid checks continuations to the end of the
 
 ### Display on Discs > Move Order
 
-Displays the order of moves as 1, 2, 3 from the first move. It is useful when you want to display the board and the game record together. There are two display methods: "board format" which displays the board after the move, and "game record format" which displays the turn of the move.
+Choose "Display > On Disc > Play Ordering" to number the discs in the order they were played. "Board Format" shows each disc in its current color. "Transcript Format" shows its color when it was played.
 
-As an example, the F.A.T. draw is as follows.
+The two examples below show the F.A.T. Draw opening.
 
 <div class="centering_box">
     <img class="pic2" src="img/play_ordering.png">
@@ -880,7 +880,7 @@ The graph starts at 0 (the top) and gradually goes down. A place where the graph
 
 You can choose to show or hide the graph. If you hide it, the graph will be drawn with only light gray dots, as shown in the image. These dots are only at 0 and do not go up or down.
 
-From version 7.8.2, positions created while generating random positions or XOT positions are no longer shown as values on the normal game graph. This makes it easier to focus on games and analysis starting from the generated position itself. If you turn on the "Display Random Position Graph" checkbox, the graph for the positions generated along the way for XOT and other random positions will also be displayed.
+Since version 7.8.2, the graph hides the moves leading up to a randomly generated or XOT starting position by default. To include them, turn on "Show Random Position Graph".
 
 <div class="centering_box">
     <img class="pic2" src="img/graph_show.png">
@@ -1013,7 +1013,7 @@ Choose "Operate > Generate Random Board". Set "Moves" to the number of moves to 
 
 From version 7.8.1, it is now possible to narrow the width of the score range down to a minimum of 2 discs.
 
-From version 7.8.2, graphs created while generating random positions are hidden by default. If you turn on "Display > Display in Graph Area > Graph > Display Random Position Graph," the graph during random position generation will also be displayed.
+Since version 7.8.2, Egaroucid hides the graph for the moves used to generate a random position by default. To show those moves, choose "Display > On Graph Area > Graph > Show Random Position Graph".
 
 Ctrl+R is assigned as the default shortcut key for random position generation.
 
@@ -1312,9 +1312,9 @@ Enter the names of the players and a memo, then click "Save main line" to choose
 
 To save the branch you are exploring as the main line, first choose <a href="#Operate_Save This Branch">Operate > Save this Branch</a>. This replaces the rest of the original main line. If you want to keep both, save the original main line before switching.
 
-You can copy and paste with Ctrl+V. As shortcut keys, you can switch the input area with the Tab key and perform the "Back" operation with Esc. Cursor movement is supported from version 6.5.2. There is a limit of 10,000 characters for memo input.
+Press Ctrl+V to paste, Tab to move between fields, or Esc to go back. Since version 6.5.2, you can move the cursor within a field. The memo can contain up to 10,000 characters.
 
-From version 7.7.0, you can now create folders arbitrarily. Select the save destination folder and press the "Save Here" button. You can move folders by double-clicking. You can also move folders and game information to any folder by drag and drop.
+Since version 7.7.0, you can create folders when saving a game. Double-click a folder to open it, then click "Save here". Drag and drop games and folders to move them.
 
 From version 7.8.2, selecting a save destination and organizing games after saving are handled with the same mechanism as the <a href="#Input/Output_Game Library">Game Library</a>. Games imported from Othello Quest can also be saved to the same library.
 
