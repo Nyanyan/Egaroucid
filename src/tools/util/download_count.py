@@ -4,46 +4,63 @@ import re
 from datetime import timedelta
 import matplotlib.pyplot as plt
 
-r = requests.get('https://api.github.com/repos/Nyanyan/Egaroucid/releases')
-
 GUI_TAG_PATTERN = re.compile(r'^v\d+\.\d+\.\d+$')
 CONSOLE_TAG_PATTERN = re.compile(r'^console_v\d+\.\d+\.\d+$')
-
-# GUI, Console
-name_arr = [[], []]
-published_arr = [[], []]
-subtotal_arr = [[], []]
 
 GUI_IDX = 0
 CONSOLE_IDX = 1
 OTHERS_IDX = 2
 labels = ['GUI', 'Console', 'Other releases']
 
-sum_download_counts = [0, 0, 0]
-for item in reversed(r.json()):
-    if CONSOLE_TAG_PATTERN.fullmatch(item["tag_name"]):
-        item_idx = CONSOLE_IDX
-    elif GUI_TAG_PATTERN.fullmatch(item["tag_name"]):
-        item_idx = GUI_IDX
-    else:
-        item_idx = OTHERS_IDX
 
+def fetch_releases():
+    url = 'https://api.github.com/repos/Nyanyan/Egaroucid/releases?per_page=100'
+    releases = []
+    while url:
+        response = requests.get(url, timeout=30)
+        response.raise_for_status()
+        releases.extend(response.json())
+        url = response.links.get('next', {}).get('url')
+    return sorted(releases, key=lambda release: release['published_at'])
+
+
+def group_assets(tag, assets):
+    if CONSOLE_TAG_PATTERN.fullmatch(tag):
+        return {CONSOLE_IDX: assets}
+    if not GUI_TAG_PATTERN.fullmatch(tag):
+        return {OTHERS_IDX: assets}
+
+    # v6.1.0 shipped both GUI and Console under the same tag.
+    groups = {}
+    for asset in assets:
+        idx = CONSOLE_IDX if asset['name'].startswith('Egaroucid_for_Console_') else GUI_IDX
+        groups.setdefault(idx, []).append(asset)
+    return groups or {GUI_IDX: []}
+
+
+# GUI, Console
+name_arr = [[], []]
+published_arr = [[], []]
+subtotal_arr = [[], []]
+sum_download_counts = [0, 0, 0]
+for item in fetch_releases():
     print("tag_name: ", item["tag_name"])
     print("name: ", item["name"])
-    print("category: ", labels[item_idx])
     print("published: ", item["published_at"])
-    subtotal = 0
-    for i in range(len(item["assets"])):
-        print("download count:", item["assets"][i]["download_count"], " name:", item["assets"][i]["name"])
-        subtotal += int(item["assets"][i]["download_count"])
-    print('subtotal:', subtotal)
-    print("")
     dt = datetime.strptime(item["published_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-    if item_idx != OTHERS_IDX:
-        name_arr[item_idx].append(item["name"])
-        published_arr[item_idx].append(int(dt.timestamp()))
-        subtotal_arr[item_idx].append(subtotal)
-    sum_download_counts[item_idx] += subtotal
+    for item_idx, assets in group_assets(item["tag_name"], item["assets"]).items():
+        print("category: ", labels[item_idx])
+        subtotal = 0
+        for asset in assets:
+            print("download count:", asset["download_count"], " name:", asset["name"])
+            subtotal += int(asset["download_count"])
+        print('subtotal:', subtotal)
+        if item_idx != OTHERS_IDX:
+            name_arr[item_idx].append(item["name"])
+            published_arr[item_idx].append(int(dt.timestamp()))
+            subtotal_arr[item_idx].append(subtotal)
+        sum_download_counts[item_idx] += subtotal
+    print("")
 
 for i in range(len(sum_download_counts)):
     print(labels[i] + ':', sum_download_counts[i])
