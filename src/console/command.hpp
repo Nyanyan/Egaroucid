@@ -227,6 +227,25 @@ void redo(Board_info *board, int remain) {
 }
 
 Search_result go_noprint(Board_info *board, Options *options, State *state) {
+#if EGAROUCID_SKIP_SINGLE_AND_PASS
+    Search_result result;
+    const bool forced = ai_forced_move(board->board, &result);
+    if (forced && result.policy == MOVE_PASS) {
+        if (!result.is_end_search) {
+            board->board.pass();
+            board->player ^= 1;
+            board->boards.resize(board->ply_vec + 1);
+            board->players.resize(board->ply_vec + 1);
+            board->boards.emplace_back(board->board);
+            board->players.emplace_back(board->player);
+            ++board->ply_vec;
+        }
+        return result;
+    }
+    if (forced) {
+        result.level = options->level;
+    } else
+#else
     if (board->board.get_legal() == 0) {
         if (board->board.is_end()) { // game over
             std::cerr << "[ERROR] game over" << std::endl;
@@ -247,6 +266,7 @@ Search_result go_noprint(Board_info *board, Options *options, State *state) {
         }
     }
     Search_result result;
+#endif
     if (options->contest_book && state->contest_book.get_search_result(board->board, &result)) {
         if (options->show_log) {
             std::cerr << "contest book selected " << idx_to_coord(result.policy)
@@ -795,7 +815,7 @@ void check_command(Board_info *board, State *state, Options *options) {
     }
     if (options->ponder && state->ponder_searching && state->ponder_future.valid()) {
         state->ponder_searching = false;
-        state->ponder_future.get();
+        (void)state->ponder_future.get();
     }
     std::string cmd, arg;
     split_cmd_arg(cmd_line, &cmd, &arg);

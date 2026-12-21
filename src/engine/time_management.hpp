@@ -586,6 +586,9 @@ inline uint64_t time_management_ggs_ramped_endgame_force_time(
 // get the first-move shares in IS_GGS_TOURNAMENT builds. 50 = GGS s8r14; FlipSight passes each leg's start.
 uint64_t calc_time_limit_ply(const Board board, uint64_t remaining_time_msec, bool show_log,
         int initial_n_empties = TIME_MANAGEMENT_INITIAL_N_EMPTIES) {
+#if EGAROUCID_SKIP_SINGLE_AND_PASS
+    if (pop_count_ull(board.get_legal()) <= 1) return 0;
+#endif
     int n_empties = HW2 - board.n_discs();
     double remaining_moves = (double)(n_empties + 1) / 2.0;
     uint64_t remaining_time_msec_margin = remaining_time_msec;

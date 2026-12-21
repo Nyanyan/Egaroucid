@@ -138,7 +138,11 @@ int main(int argc, char* argv[]) {
 
     while (true) {
         if (options.gtp) {
-            if (options.ponder) {
+            if (options.ponder
+#if EGAROUCID_SKIP_SINGLE_AND_PASS
+                && pop_count_ull(board.board.get_legal()) > 1
+#endif
+            ) {
                 state.ponder_searching = true;
                 state.ponder_future = std::async(std::launch::async, ai_ponder, board.board, options.show_log, THREAD_ID_NONE, &state.ponder_searching);
             }
@@ -151,7 +155,11 @@ int main(int argc, char* argv[]) {
             }
             if (!execute_special_tasks_loop(&board, &state, &options)) {
                 if (options.ponder) {
-                    if (board.board.n_discs() > 4) {
+                    if (board.board.n_discs() > 4
+#if EGAROUCID_SKIP_SINGLE_AND_PASS
+                        && pop_count_ull(board.board.get_legal()) > 1
+#endif
+                    ) {
                         state.ponder_searching = true;
                         state.ponder_future = std::async(std::launch::async, ai_ponder, board.board, options.show_log, THREAD_ID_NONE, &state.ponder_searching);
                     } //else {

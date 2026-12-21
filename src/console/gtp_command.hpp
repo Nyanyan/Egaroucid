@@ -404,9 +404,9 @@ void gtp_final_score(int id, Board_info *board) {
 
 void gtp_check_command(Board_info *board, State *state, Options *options) {
     std::string cmd_line = gtp_get_command_line();
-    if (options->ponder) {
+    if (options->ponder && state->ponder_future.valid()) {
         state->ponder_searching = false;
-        state->ponder_future.get();
+        (void)state->ponder_future.get();
     }
     std::string cmd, arg;
     int id;

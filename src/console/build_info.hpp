@@ -257,6 +257,9 @@ inline void print_build_info(std::ostream &os) {
 #if EGAROUCID_NNUE_PACKED_W128_SUM
     os << "build experiment EGAROUCID_NNUE_PACKED_W128_SUM=1" << std::endl;
 #endif
+#if EGAROUCID_LOOKAHEAD_PASS_FIX_ENABLED
+    os << "build experiment EGAROUCID_LOOKAHEAD_PASS_FIX=1" << std::endl;
+#endif
 #if EGAROUCID_PV_MO_ACC95
     os << "build experiment EGAROUCID_PV_MO_ACC95=" << EGAROUCID_PV_MO_ACC95 << std::endl;
     os << "build experiment EGAROUCID_PV_MO_ACC95_PRESET=" << EGAROUCID_PV_MO_ACC95_PRESET << std::endl;
@@ -285,6 +288,7 @@ inline void print_build_info(std::ostream &os) {
     BUILD_INFO_PRINT_MACRO(os, USE_CLUSTERED_TT);
     BUILD_INFO_PRINT_MACRO(os, EGAROUCID_TT_COST_REPLACEMENT);
     BUILD_INFO_PRINT_MACRO(os, EGAROUCID_ROOT_ASPIRATION);
+    BUILD_INFO_PRINT_MACRO(os, EGAROUCID_SKIP_SINGLE_AND_PASS);
     BUILD_INFO_PRINT_MACRO(os, EGAROUCID_END_ESC);
     BUILD_INFO_PRINT_MACRO(os, EGAROUCID_END_ESC_SKIP_CHILD_SC);
 #if EGAROUCID_END_ESC_V2

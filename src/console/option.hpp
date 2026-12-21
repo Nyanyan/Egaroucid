@@ -132,6 +132,10 @@ inline bool get_depth_prob_range_setting(const Options *options, const Board &bo
 inline Search_result ai_with_settings(Board board, const Options *options, bool use_multi_thread, bool show_log) {
     Depth_prob_range_setting setting;
     if (get_depth_prob_range_setting(options, board, &setting)) {
+#if EGAROUCID_SKIP_SINGLE_AND_PASS
+        Search_result forced;
+        if (ai_forced_move(board, &forced)) return forced;
+#endif
         bool searching = true;
         Search_result res = tree_search_legal(board, -SCORE_MAX, SCORE_MAX, setting.depth, setting.mpc_level, show_log, board.get_legal(), use_multi_thread, TIME_LIMIT_INF, THREAD_ID_NONE, &searching);
         res.level = LEVEL_TYPE_CUSTOM;

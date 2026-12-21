@@ -1090,7 +1090,11 @@ int ggs_send_message(SOCKET &sock, std::string msg, Options *options, std::strin
 }
 
 inline bool ggs_replies_connection_closed(const std::vector<std::string> &replies) {
-    return std::find(replies.begin(), replies.end(), std::string(GGS_CONNECTION_CLOSED_TOKEN)) != replies.end();
+    if (replies.empty()) {
+        return false;
+    }
+    constexpr std::string_view token = GGS_CONNECTION_CLOSED_TOKEN;
+    return std::find(replies.begin(), replies.end(), token) != replies.end();
 }
 
 std::vector<std::string> ggs_extract_ready_messages(std::string *buffer) {
@@ -1849,6 +1853,12 @@ Search_result ggs_search(
     const Contest_root_table *contest_root_table
 ) {
     Search_result search_result;
+#if EGAROUCID_SKIP_SINGLE_AND_PASS
+    if (ai_forced_move(ggs_board.board, &search_result)) {
+        ggs_log_search_result_summary("forced", ggs_board, search_result, contest_book_policy, contest_book_weight, options);
+        return search_result;
+    }
+#endif
     if (ggs_board.board.get_legal()) {
         Search_progress_scope progress_scope([&](const Search_progress &progress) {
             ggs_print_info("game " + ggs_board.game_id + " " + search_progress_summary(progress), options);
@@ -2383,7 +2393,7 @@ void ggs_terminate_ponder(
     Options *options
 );
 
-void ggs_start_ponder(
+bool ggs_start_ponder(
     std::future<std::vector<Ponder_elem>> ponder_futures[][GGS_N_PONDER_PARALLEL],
     const GGS_Board &ponder_board,
     bool show_log,
@@ -2403,6 +2413,10 @@ void ggs_start_ponder(
 #endif
         ggs_terminate_ponder(ponder_futures, ponder_searchings, synchro_id, ponder_results, ponder_log, options);
     }
+#if EGAROUCID_SKIP_SINGLE_AND_PASS
+    // Join the previous task for this slot before skipping the new one.
+    if (pop_count_ull(ponder_board.board.get_legal()) <= 1) return false;
+#endif
     ggs_begin_ponder_log(ponder_log, synchro_id, ponder_board);
 #if EGAROUCID_GGS3_ATOMIC_CANCELLATION_ENABLED
     search_cancellation_store(&ponder_searchings[synchro_id], true);
@@ -2412,6 +2426,7 @@ void ggs_start_ponder(
     for (int ponder_i = 0; ponder_i < GGS_N_PONDER_PARALLEL; ++ponder_i) {
         ponder_futures[synchro_id][ponder_i] = std::async(std::launch::async, ai_ponder, ponder_board.board, show_log, synchro_id, &ponder_searchings[synchro_id]); // set ponder
     }
+    return true;
 }
 
 void ggs_terminate_ponder(
@@ -3131,7 +3146,8 @@ void ggs_client(Options *options) {
 #else
                                             if (!ponder_position.is_end() && !(redirected && ponder_searchings[ponder_slot])) {
 #endif
-                                                ggs_start_ponder(ponder_futures, ponder_board, options->show_log, ponder_slot, ponder_searchings, &ponder_results, &ponder_log, options);
+                                                if (!ggs_start_ponder(ponder_futures, ponder_board, options->show_log, ponder_slot,
+                                                        ponder_searchings, &ponder_results, &ponder_log, options)) continue;
                                                 new_calculation_start = true;
                                                 if (redirected) {
                                                     ggs_print_info("ponder redirected from " + ggs_board.game_id + " to " + ponder_board.game_id + " where the opponent is thinking", options);

@@ -103,8 +103,13 @@ void solve_problems(std::vector<std::string> arg, Options *options, State *state
             options->fixed_move_time_msec = budget_ms;
             line = cells + " " + side;
         #endif
+#if EGAROUCID_SKIP_SINGLE_AND_PASS
+        setboard(&board, options, state, line);
+        if (pop_count_ull(board.board.get_legal()) > 1) transposition_table.init();
+#else
         transposition_table.init();
         setboard(&board, options, state, line);
+#endif
         #if USE_THREAD_MONITOR
             start_thread_monitor();
         #endif
@@ -2500,7 +2505,7 @@ void solve_random(std::vector<std::string> arg, Options *options, State *state) 
                 global_searching = false;
                     for (std::pair<Board, std::future<Search_result>> &task: tasks) {
                         if (task.second.valid()) {
-                            task.second.get();
+                            (void)task.second.get();
                             boards_mid.emplace_back(task.first);
                         }
                     }
