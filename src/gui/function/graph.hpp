@@ -112,7 +112,7 @@ public:
         }
         dy = (double)size_y / (y_max - y_min);
         dx = (double)size_x / 60;
-        RoundRect round_rect{ sx + GRAPH_RECT_DX, sy + GRAPH_RECT_DY, GRAPH_RECT_WIDTH, GRAPH_RECT_HEIGHT, GRAPH_RECT_RADIUS };
+        s3d::RoundRect round_rect{ sx + GRAPH_RECT_DX, sy + GRAPH_RECT_DY, GRAPH_RECT_WIDTH, GRAPH_RECT_HEIGHT, GRAPH_RECT_RADIUS };
         round_rect.drawFrame(GRAPH_RECT_THICKNESS, graph_rect_color);
         if (!show_endgame_error) { // search probability
             int n_selectivity_level_displayed = 0;

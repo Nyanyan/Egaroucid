@@ -26,20 +26,16 @@
 #endif
 #ifdef _WIN32
 #pragma push_macro("NOMINMAX")
-#pragma push_macro("NOGDI")
 #pragma push_macro("WIN32_LEAN_AND_MEAN")
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
-#ifndef NOGDI
-#define NOGDI // Avoid introducing Win32 RoundRect before the Siv3D headers are used.
-#endif
+// Keep GDI declarations available for GUI clipboard support.
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN // Leave the choice of Winsock version to the console headers.
 #endif
 #include <windows.h>
 #pragma pop_macro("WIN32_LEAN_AND_MEAN")
-#pragma pop_macro("NOGDI")
 #pragma pop_macro("NOMINMAX")
 #else
 #include <sched.h>
