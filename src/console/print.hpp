@@ -335,7 +335,7 @@ void print_search_result_quiet(Search_result result, const Options *options) {
     } else {
         std::cout << idx_to_coord(result.policy);
     }
-    if (options->show_value) {
+    if (options->show_value && result.value != SCORE_UNDEFINED) {
         std::cout << " " << result.value;
     }
     std::cout << std::endl;

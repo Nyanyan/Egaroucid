@@ -122,6 +122,10 @@ bool solve_problems(std::vector<std::string> arg, Options *options, State *state
         #ifdef EGAROUCID_PV_FEATURES
             pv_features_flush();
         #endif
+        if (res.policy == MOVE_UNDEFINED) {
+            std::cerr << "[ERROR] no move at line " << line_number << " in " << file << std::endl;
+            return false;
+        }
         print_search_result_body(res, options, state);
         total.nodes += res.nodes;
         total.time += res.time;

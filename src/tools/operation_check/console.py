@@ -84,6 +84,10 @@ def endgame(ctx):
     require(result.stdout.splitlines() == ["a1 64", "a1 64"], "Exact endgame score or new/setboard behavior differs")
     result = engine(ctx, f"setboard {LAST_MOVE_BOARD} W\nplay ps\ngo\nexit\n", ["-noautopass", "-showvalue"])
     require(result.stdout.splitlines() == ["a1 64"], "Explicit pass failed")
+    result = engine(ctx, f"setboard {LAST_MOVE_BOARD} W\ngo\ngo\ngo\nexit\n",
+                    ["-mode", "3", "-noautopass", "-showvalue"], allow_errors=True)
+    require(result.stdout.splitlines() == ["ps", "a1 64"] and result.stderr.count("[ERROR] game over") == 1,
+            "Automatic pass or game over produced a spurious move or score")
 
 
 def endgame_selectivity(ctx):
@@ -188,6 +192,10 @@ def solve_file(ctx):
             "Unknown cell treated as an empty square")
     kept = engine(ctx, f"play f5\nsetboard {invalid}\ntranscript\nexit\n", allow_errors=True)
     require(kept.stdout.strip() == "f5" and "invalid board cell" in kept.stderr, "Invalid setboard changed history")
+    problem.write_text("B" * 64 + " W\n", encoding="ascii")
+    ended = ctx.run([*base, "-solve", problem])
+    require(ended.returncode != 0 and "game over" in ended.stderr and "line 1" in ended.stderr and
+            "??" not in ended.stdout and "-126" not in ended.stdout, "Terminal problem emitted a fake move")
 
 
 def solve_random(ctx):

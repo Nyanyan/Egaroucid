@@ -228,45 +228,26 @@ void redo(Board_info *board, int remain) {
 }
 
 Search_result go_noprint(Board_info *board, Options *options, State *state) {
-#if EGAROUCID_SKIP_SINGLE_AND_PASS
     Search_result result;
-    const bool forced = ai_forced_move(board->board, &result);
-    if (forced && result.policy == MOVE_PASS) {
-        if (!result.is_end_search) {
-            board->board.pass();
-            board->player ^= 1;
-            board->boards.resize(board->ply_vec + 1);
-            board->players.resize(board->ply_vec + 1);
-            board->boards.emplace_back(board->board);
-            board->players.emplace_back(board->player);
-            ++board->ply_vec;
+    if (board->board.get_legal() == 0) {
+        if (board->board.is_end()) {
+            std::cerr << "[ERROR] game over" << std::endl;
+            return result;
         }
+        result.policy = MOVE_PASS;
+        board->board.pass();
+        board->player ^= 1;
+        board->boards.resize(board->ply_vec + 1);
+        board->players.resize(board->ply_vec + 1);
+        board->boards.emplace_back(board->board);
+        board->players.emplace_back(board->player);
+        ++board->ply_vec;
         return result;
     }
-    if (forced) {
+#if EGAROUCID_SKIP_SINGLE_AND_PASS
+    if (ai_forced_move(board->board, &result)) {
         result.level = options->level;
     } else
-#else
-    if (board->board.get_legal() == 0) {
-        if (board->board.is_end()) { // game over
-            std::cerr << "[ERROR] game over" << std::endl;
-            Search_result res;
-            return res;
-        } else { // pass
-            Search_result res;
-            res.policy = MOVE_PASS;
-            res.time = 0;
-            res.nodes = 0;
-            res.nps = 0;
-            board->board.pass();
-            board->player ^= 1;
-            board->boards.emplace_back(board->board);
-            board->players.emplace_back(board->player);
-            ++board->ply_vec;
-            return res;
-        }
-    }
-    Search_result result;
 #endif
     if (options->contest_book && state->contest_book.get_search_result(board->board, &result)) {
         if (options->show_log) {
@@ -317,7 +298,7 @@ Search_result go_noprint(Board_info *board, Options *options, State *state) {
     */
     if (!is_valid_policy(result.policy) || (board->board.get_legal() & (1ULL << result.policy)) == 0ULL) { // search stopped etc.
         std::cerr << "[ERROR] no move found" << std::endl;
-        return result;
+        return Search_result{};
     }
     Flip flip;
     calc_flip(&flip, &board->board, result.policy);
@@ -452,6 +433,7 @@ void go(Board_info *board, Options *options, State *state, uint64_t start_time) 
         Search_progress_scope progress_scope(console_search_progress_callback(!options->quiet && !options->gtp));
         result = go_noprint(board, options, state);
     }
+    if (result.policy == MOVE_UNDEFINED) return;
     update_time(before_player, state, options, tim() - start_time);
     if (options->show_log) {
         print_search_result_debug(result, options, state);
