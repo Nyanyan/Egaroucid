@@ -542,7 +542,8 @@ struct Game_import_t {
 Game_import_t import_ggf_processing(std::string ggf, bool *failed) {
     *failed = false;
     Game_import_t res;
-    String ggf_str = Unicode::Widen(ggf).replace(U"\r", U"").replace(U"\n", U"").replace(U" ", U"").replace(U"\t", U"");
+    const String source = Unicode::Widen(ggf);
+    String ggf_str = source.replaced(U"\r", U"").replace(U"\n", U"").replace(U" ", U"").replace(U"\t", U"");
     if (ggf_str.size() > INPUT_STR_MAX_SIZE) {
         *failed = true;
         return res;
@@ -590,18 +591,17 @@ Game_import_t import_ggf_processing(std::string ggf, bool *failed) {
     }
     std::cerr << "import " << start_board_str << " " << transcript << std::endl;
     res.history = import_transcript_processing(res.history, start_board, transcript, failed);
-    int player_idx_start = ggf_str.indexOf(U"PB[");
-    if (player_idx_start != std::string::npos) {
-        player_idx_start += 3;
-        int player_idx_end = ggf_str.indexOf(U"]", player_idx_start);
-        res.black_player_name = ggf_str.substr(player_idx_start, player_idx_end - player_idx_start);
-    }
-    player_idx_start = ggf_str.indexOf(U"PW[");
-    if (player_idx_start != std::string::npos) {
-        player_idx_start += 3;
-        int player_idx_end = ggf_str.indexOf(U"]", player_idx_start);
-        res.white_player_name = ggf_str.substr(player_idx_start, player_idx_end - player_idx_start);
-    }
+    // Whitespace in property values is significant, unlike whitespace between moves.
+    auto player_name = [&](const String& tag) -> String {
+        const size_t start = source.indexOf(tag);
+        if (start == String::npos) return {};
+        const size_t value = start + tag.size();
+        const size_t end = source.indexOf(U"]", value);
+        if (end == String::npos) return {};
+        return source.substr(value, end - value);
+    };
+    res.black_player_name = player_name(U"PB[");
+    res.white_player_name = player_name(U"PW[");
     return res;
 }
 

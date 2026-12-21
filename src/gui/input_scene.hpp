@@ -38,6 +38,8 @@ inline void apply_text_import(Graph_resources& graph, Game_information& info, Ga
     if (game.format != TEXT_INPUT_FORMAT_TRANSCRIPT_FROM_THIS_POSITION) {
         graph.init();
         info.init();
+        info.black_player_name = std::move(game.black_player_name);
+        info.white_player_name = std::move(game.white_player_name);
     }
     graph.nodes[graph.branch] = std::move(game.history);
 }
@@ -94,7 +96,7 @@ public:
                 text_changed = true;
             }
         }
-        text = text_area.text.replaced(U"\r", U"").replaced(U"\n", U"").replaced(U" ", U"").replace(U"\t", U"").narrow();
+        text = text_area.text.trimmed().narrow();
         if (text_changed) {
             bool failed;
             imported_game = import_any_format_processing(text, history_until_now, getData().history_elem, &failed);

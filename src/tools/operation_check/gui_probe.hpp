@@ -374,6 +374,13 @@ class Gui_probe {
             require(graph.branch == GRAPH_MODE_INSPECT && graph.nodes[1].size() == 2 &&
                 graph.nodes[0].size() == 6 && graph.nodes[0].back().board == main_end &&
                 graph.nodes[0].front().board.n_discs() == 4, "Branch import replaced the main line");
+            auto ggf = import_any_format_processing("(;GM[Othello]PB[Alpha One]PW[Beta Two]TY[8]"
+                "BO[8 ---------------------------OX------XO--------------------------- X]B[F5]W[D6]B[C3]W[D3];)", &failed);
+            require(!failed && ggf.format == TEXT_INPUT_FORMAT_GGF, "GGF import failed");
+            apply_text_import(graph, info, std::move(ggf));
+            require(graph.branch == 0 && graph.nodes[0].size() == 5 && info.memo.isEmpty() &&
+                info.black_player_name == U"Alpha One" && info.white_player_name == U"Beta Two",
+                "GGF text import lost player names or retained previous metadata");
             import_transcript_processing({History_elem{}}, History_elem{}, "a1", &failed);
             require(failed, "Illegal transcript accepted");
             const std::string board_text = history.back().board.to_str(history.back().player);
