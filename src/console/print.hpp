@@ -505,8 +505,7 @@ void print_special_commandline_options(std::vector<Commandline_option> commandli
 
 void execute_special_commandline_tasks(std::vector<Commandline_option> commandline_options, Options *options, State *state) {
     if (find_commandline_option(commandline_options, ID_SOLVE)) {
-        solve_problems(get_commandline_option_arg(commandline_options, ID_SOLVE), options, state);
-        std::exit(0);
+        std::exit(solve_problems(get_commandline_option_arg(commandline_options, ID_SOLVE), options, state) ? 0 : 1);
     } else if (find_commandline_option(commandline_options, ID_SELF_PLAY)) {
         self_play(get_commandline_option_arg(commandline_options, ID_SELF_PLAY), options, state);
         std::exit(0);
@@ -523,8 +522,7 @@ void execute_special_commandline_tasks(std::vector<Commandline_option> commandli
         minimax_commandline(get_commandline_option_arg(commandline_options, ID_MINIMAX));
         std::exit(0);
     } else if (find_commandline_option(commandline_options, ID_SOLVE_PARALLEL_TRANSCRIPT)) {
-        solve_problems_transcript_parallel(get_commandline_option_arg(commandline_options, ID_SOLVE_PARALLEL_TRANSCRIPT), options, state);
-        std::exit(0);
+        std::exit(solve_problems_transcript_parallel(get_commandline_option_arg(commandline_options, ID_SOLVE_PARALLEL_TRANSCRIPT), options, state) ? 0 : 1);
     } else if (find_commandline_option(commandline_options, ID_SOLVE_RANDOM)) {
         solve_random(get_commandline_option_arg(commandline_options, ID_SOLVE_RANDOM), options, state);
         std::exit(0);

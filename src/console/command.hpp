@@ -462,12 +462,12 @@ void go(Board_info *board, Options *options, State *state, uint64_t start_time) 
     }
 }
 
-void setboard(Board_info *board, Options *options, State *state, std::string board_str) {
+bool setboard(Board_info *board, Options *options, State *state, std::string board_str) {
     std::pair<Board, int> board_player = convert_board_from_str(board_str);
     Board new_board = board_player.first;
     int player = board_player.second;
     if (player != BLACK && player != WHITE) {
-        return;
+        return false;
     }
     board->board = new_board.copy();
     board->player = player;
@@ -478,6 +478,7 @@ void setboard(Board_info *board, Options *options, State *state, std::string boa
     board->ply_vec = 0;
     allocate_time(options, state);
     load_contest_book_for_board(board, options, state);
+    return true;
 }
 
 void randboard(Board_info *board, Options *options, State *state, std::string arg) {

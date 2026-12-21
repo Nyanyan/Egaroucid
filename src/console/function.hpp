@@ -36,22 +36,22 @@
 
 #define SELF_PLAY_N_TRY 1
 
-void setboard(Board_info *board, Options *options, State *state, std::string board_str);
+bool setboard(Board_info *board, Options *options, State *state, std::string board_str);
 Search_result go_noprint(Board_info *board, Options *options, State *state);
 void print_search_result_head();
 void print_search_result_body(Search_result result, const Options *options, const State *state);
 void go(Board_info *board, Options *options, State *state, uint64_t start_time);
 
-void solve_problems(std::vector<std::string> arg, Options *options, State *state) {
+bool solve_problems(std::vector<std::string> arg, Options *options, State *state) {
     if (arg.size() < 1) {
         std::cerr << "[ERROR] [FATAL] please input problem file" << std::endl;
-        return;
+        return false;
     }
     std::string file = arg[0];
     std::ifstream ifs(file);
     if (ifs.fail()) {
         std::cerr << "[ERROR] [FATAL] no problem file found" << std::endl;
-        return;
+        return false;
     }
     std::string line;
     Board_info board;
@@ -86,7 +86,9 @@ void solve_problems(std::vector<std::string> arg, Options *options, State *state
     #ifdef EGAROUCID_PV_FEATURES
         pv_features_begin();
     #endif
+    size_t line_number = 0;
     while (std::getline(ifs, line)) {
+        ++line_number;
         #if defined(EGAROUCID_NNUE_CALL_SAMPLE) && defined(EGAROUCID_NNUE_CALL_SAMPLE_ROOT_ID)
             std::istringstream input(line);
             uint32_t root_id;
@@ -103,12 +105,14 @@ void solve_problems(std::vector<std::string> arg, Options *options, State *state
             options->fixed_move_time_msec = budget_ms;
             line = cells + " " + side;
         #endif
+        if (!setboard(&board, options, state, line)) {
+            std::cerr << "[ERROR] invalid board at line " << line_number << " in " << file << std::endl;
+            return false;
+        }
 #if EGAROUCID_SKIP_SINGLE_AND_PASS
-        setboard(&board, options, state, line);
         if (pop_count_ull(board.board.get_legal()) > 1) transposition_table.init();
 #else
         transposition_table.init();
-        setboard(&board, options, state, line);
 #endif
         #if USE_THREAD_MONITOR
             start_thread_monitor();
@@ -120,6 +124,10 @@ void solve_problems(std::vector<std::string> arg, Options *options, State *state
         print_search_result_body(res, options, state);
         total.nodes += res.nodes;
         total.time += res.time;
+    }
+    if (ifs.bad()) {
+        std::cerr << "[ERROR] failed to read " << file << std::endl;
+        return false;
     }
 #if EGAROUCID_YBWC_ALL_SPLIT_STATS
     all_split_print_stats();
@@ -146,6 +154,7 @@ void solve_problems(std::vector<std::string> arg, Options *options, State *state
     #if USE_YBWC_SPLIT_STATISTICS
         ybwc_split_stats_print();
     #endif
+    return true;
 }
 
 /*
@@ -180,36 +189,32 @@ bool play_transcript_line(Board *board, std::string *transcript) {
     return true;
 }
 
-void solve_problems_transcript_parallel(std::vector<std::string> arg, Options *options, State *state) {
+bool solve_problems_transcript_parallel(std::vector<std::string> arg, Options *options, State *state) {
     if (arg.size() < 1) {
         std::cerr << "[ERROR] [FATAL] please input problem file" << std::endl;
-        return;
+        return false;
     }
     std::string file = arg[0];
     std::ifstream ifs(file);
     if (ifs.fail()) {
         std::cerr << "[ERROR] [FATAL] no problem file found" << std::endl;
-        return;
+        return false;
     }
     uint64_t strt = tim();
     std::string line;
     std::vector<Board> board_list;
     Board board_start;
     while (std::getline(ifs, line)) {
-        /*
-        std::pair<Board, int> board_player = convert_board_from_str(line);
-        if (board_player.second != BLACK && board_player.second != WHITE) {
-            std::cerr << "[ERROR] can't convert board " << line << std::endl;
-            std::exit(1);
-        }
-        board_list.emplace_back(board_player.first);
-        */
         board_start.reset();
         if (!play_transcript_line(&board_start, &line)) {
-            std::cerr << "[ERROR] invalid transcript " << line << std::endl;
-            std::exit(1);
+            std::cerr << "[ERROR] invalid transcript at line " << board_list.size() + 1 << " in " << file << std::endl;
+            return false;
         }
         board_list.emplace_back(board_start);
+    }
+    if (ifs.bad()) {
+        std::cerr << "[ERROR] failed to read " << file << std::endl;
+        return false;
     }
     Search_result result;
     if (thread_pool.size() == 0) {
@@ -258,6 +263,7 @@ void solve_problems_transcript_parallel(std::vector<std::string> arg, Options *o
         }
     }
     std::cerr << "done in " << tim() - strt << " ms" << std::endl;
+    return true;
 }
 
 void execute_special_tasks(Options options) {

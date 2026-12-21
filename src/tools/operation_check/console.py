@@ -134,6 +134,14 @@ def solve_file(ctx):
     result = engine(ctx, extra=["-solve", problem])
     require(re.search(r"\|\s*a1\s*\|\s*\+?64\s*\|", result.stdout), "Problem file score/move differs")
     require("total " in result.stdout, "Problem file summary missing")
+    base = [ctx.application(), "-nobook", "-hash", "18", "-thread", "1", "-l", "1"]
+    for option in ("-solve", "-spt"):
+        missing = ctx.run([*base, option, ctx.directory / "missing.txt"])
+        require(missing.returncode != 0 and "no problem file" in missing.stderr, f"{option} accepted missing file")
+    problem.write_text(LAST_MOVE_BOARD + " B\nbad\n" + LAST_MOVE_BOARD + " B\n", encoding="ascii")
+    bad = ctx.run([*base, "-solve", problem])
+    require(bad.returncode != 0 and "line 2" in bad.stderr and bad.stdout.count("|") == 16,
+            "Invalid problem line must stop the batch after the first result")
 
 
 def selfplay(ctx):
