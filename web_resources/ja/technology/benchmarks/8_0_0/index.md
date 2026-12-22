@@ -16,13 +16,13 @@ Core i9-13900KではAVX512版が動かないため、AVX2対応版およびGener
 <th>AI</th><th>版</th><th>時間(秒)</th><th>ノード数</th><th>NPS</th><th>ファイル</th>
 </tr>
 <tr>
-<td>Egaroucid 8.0.0</td><td>Clang native (AVX2)</td><td>15.408</td><td>14696645187</td><td>953832112</td><td><a href="./files/000_ffo40_59_Core_i9-13900K_Egaroucid_Clang_AVX2_32t.txt">000_ffo40_59_Core_i9-13900K_Egaroucid_Clang_AVX2_32t.txt</a></td>
+<td>Egaroucid 8.0.0</td><td>Clang native (AVX2)</td><td>16.405</td><td>16985837544</td><td>1035406128</td><td><a href="./files/000_ffo40_59_Core_i9-13900K_Egaroucid_Clang_AVX2_32t.txt">000_ffo40_59_Core_i9-13900K_Egaroucid_Clang_AVX2_32t.txt</a></td>
 </tr>
 <tr>
-<td>Egaroucid 8.0.0</td><td>SIMD (AVX2)</td><td>17.174</td><td>14919358743</td><td>868717756</td><td><a href="./files/001_ffo40_59_Core_i9-13900K_Egaroucid_SIMD_32t.txt">001_ffo40_59_Core_i9-13900K_Egaroucid_SIMD_32t.txt</a></td>
+<td>Egaroucid 8.0.0</td><td>SIMD (AVX2)</td><td>18.343</td><td>16259346051</td><td>886406043</td><td><a href="./files/001_ffo40_59_Core_i9-13900K_Egaroucid_SIMD_32t.txt">001_ffo40_59_Core_i9-13900K_Egaroucid_SIMD_32t.txt</a></td>
 </tr>
 <tr>
-<td>Egaroucid 8.0.0</td><td>Generic</td><td>25.730</td><td>15106231117</td><td>587105756</td><td><a href="./files/002_ffo40_59_Core_i9-13900K_Egaroucid_Generic_32t.txt">002_ffo40_59_Core_i9-13900K_Egaroucid_Generic_32t.txt</a></td>
+<td>Egaroucid 8.0.0</td><td>Generic</td><td>31.515</td><td>16072415612</td><td>509992562</td><td><a href="./files/002_ffo40_59_Core_i9-13900K_Egaroucid_Generic_32t.txt">002_ffo40_59_Core_i9-13900K_Egaroucid_Generic_32t.txt</a></td>
 </tr>
 <tr>
 <td>Neural Reversi 6.4.0</td><td>v3 (AVX2)</td><td>8.422</td><td>12145670032</td><td>1442091214</td><td><a href="./files/010_ffo40_59_Core_i9-13900K_Neural-Reversi-6.4.0_v3_32t.txt">010_ffo40_59_Core_i9-13900K_Neural-Reversi-6.4.0_v3_32t.txt</a></td>
@@ -59,16 +59,16 @@ Core i9-11900KではAVX512版が動きます。16スレッドで実行した結�
 <th>AI</th><th>版</th><th>時間(秒)</th><th>ノード数</th><th>NPS</th><th>ファイル</th>
 </tr>
 <tr>
-<td>Egaroucid 8.0.0</td><td>Clang native (AVX512)</td><td>32.541</td><td>13772058566</td><td>423221737</td><td><a href="./files/100_ffo40_59_Core_i9-11900K_Egaroucid_Clang_AVX512_16t.txt">100_ffo40_59_Core_i9-11900K_Egaroucid_Clang_AVX512_16t.txt</a></td>
+<td>Egaroucid 8.0.0</td><td>Clang native (AVX512)</td><td>33.757</td><td>14825551788</td><td>439184518</td><td><a href="./files/100_ffo40_59_Core_i9-11900K_Egaroucid_Clang_AVX512_16t.txt">100_ffo40_59_Core_i9-11900K_Egaroucid_Clang_AVX512_16t.txt</a></td>
 </tr>
 <tr>
-<td>Egaroucid 8.0.0</td><td>AVX512</td><td>38.840</td><td>13748196034</td><td>353970031</td><td><a href="./files/101_ffo40_59_Core_i9-11900K_Egaroucid_AVX512_16t.txt">101_ffo40_59_Core_i9-11900K_Egaroucid_AVX512_16t.txt</a></td>
+<td>Egaroucid 8.0.0</td><td>AVX512</td><td>38.979</td><td>14874788259</td><td>381610309</td><td><a href="./files/101_ffo40_59_Core_i9-11900K_Egaroucid_AVX512_16t.txt">101_ffo40_59_Core_i9-11900K_Egaroucid_AVX512_16t.txt</a></td>
 </tr>
 <tr>
-<td>Egaroucid 8.0.0</td><td>SIMD (AVX2)</td><td>42.078</td><td>13781969735</td><td>327533859</td><td><a href="./files/102_ffo40_59_Core_i9-11900K_Egaroucid_SIMD_16t.txt">102_ffo40_59_Core_i9-11900K_Egaroucid_SIMD_16t.txt</a></td>
+<td>Egaroucid 8.0.0</td><td>SIMD (AVX2)</td><td>42.889</td><td>14688560476</td><td>342478502</td><td><a href="./files/102_ffo40_59_Core_i9-11900K_Egaroucid_SIMD_16t.txt">102_ffo40_59_Core_i9-11900K_Egaroucid_SIMD_16t.txt</a></td>
 </tr>
 <tr>
-<td>Egaroucid 8.0.0</td><td>Generic</td><td>70.608</td><td>13934833927</td><td>197354887</td><td><a href="./files/103_ffo40_59_Core_i9-11900K_Egaroucid_Generic_16t.txt">103_ffo40_59_Core_i9-11900K_Egaroucid_Generic_16t.txt</a></td>
+<td>Egaroucid 8.0.0</td><td>Generic</td><td>82.629</td><td>14890979230</td><td>180214927</td><td><a href="./files/103_ffo40_59_Core_i9-11900K_Egaroucid_Generic_16t.txt">103_ffo40_59_Core_i9-11900K_Egaroucid_Generic_16t.txt</a></td>
 </tr>
 <tr>
 <td>Neural Reversi 6.4.0</td><td>v4 (AVX512)</td><td>19.011</td><td>11631397408</td><td>611800396</td><td><a href="./files/110_ffo40_59_Core_i9-11900K_Neural-Reversi-6.4.0_v4_16t.txt">110_ffo40_59_Core_i9-11900K_Neural-Reversi-6.4.0_v4_16t.txt</a></td>
