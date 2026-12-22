@@ -110,11 +110,7 @@ bool solve_problems(std::vector<std::string> arg, Options *options, State *state
             std::cerr << "[ERROR] invalid board at line " << line_number << " in " << file << std::endl;
             return false;
         }
-#if EGAROUCID_SKIP_SINGLE_AND_PASS
-        if (pop_count_ull(board.board.get_legal()) > 1) transposition_table.init();
-#else
         transposition_table.init();
-#endif
         #if USE_THREAD_MONITOR
             start_thread_monitor();
         #endif

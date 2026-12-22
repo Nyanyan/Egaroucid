@@ -2022,7 +2022,7 @@ bool ggs_start_ponder(
     ponder_searchings[synchro_id] = true;
 #endif
     for (int ponder_i = 0; ponder_i < GGS_N_PONDER_PARALLEL; ++ponder_i) {
-        ponder_futures[synchro_id][ponder_i] = std::async(std::launch::async, ai_ponder, ponder_board.board, show_log, synchro_id, &ponder_searchings[synchro_id]); // set ponder
+        ponder_futures[synchro_id][ponder_i] = std::async(std::launch::async, ai_ponder, ponder_board.board, show_log, synchro_id, &ponder_searchings[synchro_id], EGAROUCID_SKIP_SINGLE_AND_PASS); // set ponder
     }
     return true;
 }

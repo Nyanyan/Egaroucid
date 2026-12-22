@@ -52,13 +52,17 @@ inline MoveResult engine_search(const Leg& leg, bool pondering, int id, bool* se
     board.opponent = leg.turn == 1 ? leg.white : leg.black;
     if (board.get_legal() != leg.legal) throw std::runtime_error("Invalid FlipSight legal moves");
     if (pondering) {
-        if (!board.is_end()) ai_ponder(board, options.show_log, id, searching);
+        if (!board.is_end()) ai_ponder(board, options.show_log, id, searching, EGAROUCID_SKIP_SINGLE_AND_PASS);
         return {};
     }
     if (!leg.legal) return {64, 0, 0};
     Search_result result;
 #ifndef NO_BOOK
     if (!options.flipsight_no_book && book && book->find(leg, board, &result))
+        return {result.policy, result.value, result.depth, 0, 0, result.probability, true};
+#endif
+#if EGAROUCID_SKIP_SINGLE_AND_PASS
+    if (ai_forced_move(board, &result))
         return {result.policy, result.value, result.depth, 0, 0, result.probability, true};
 #endif
     stop = std::min(stop, budget);

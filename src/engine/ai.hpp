@@ -414,8 +414,8 @@ inline void ai_tl_ggs3_keep_book_first_result(Search_result *retry, const Search
 #endif
 
 #if EGAROUCID_SKIP_SINGLE_AND_PASS
-// For move selection only. Restricted move sets and value searches (including
-// descendants of a choice) must still prove their scores.
+// Only live match adapters may use a static score for a forced move.
+// Ordinary play, including self-play, needs a searched value for the graph.
 inline bool ai_forced_move(Board board, Search_result *result) {
     uint64_t legal = board.get_legal();
     if (legal & (legal - 1)) return false;
@@ -696,7 +696,7 @@ struct Ponder_elem {
     Search_result response;
 };
 
-std::vector<Ponder_elem> ai_ponder(Board board, bool show_log, thread_id_t thread_id, bool *searching);
+std::vector<Ponder_elem> ai_ponder(Board board, bool show_log, thread_id_t thread_id, bool *searching, bool skip_forced = false);
 #if EGAROUCID_GGS3_LOW_CLOCK_MOVE_CAP_ENABLED
 std::vector<Ponder_elem> ai_get_values(Board board, bool show_log, uint64_t time_limit, thread_id_t thread_id, const Time_management_ggs3_low_clock *low_clock = nullptr);
 #else
@@ -3232,6 +3232,11 @@ Search_result ai_common(Board board, int alpha, int beta, int level, bool use_bo
             if (show_log) {
                 std::cerr << "pass found in ai_common!" << std::endl;
             }
+            // The caller's move mask is empty before the pass.
+            use_legal = board.get_legal();
+            std::swap(alpha, beta);
+            alpha = -alpha;
+            beta = -beta;
             value_sign = -1;
         }
     }
@@ -3267,7 +3272,7 @@ Search_result ai_common(Board board, int alpha, int beta, int level, bool use_bo
                 if (additional_res.value <= n_alpha) { // no better move found in book
                     res.level = LEVEL_TYPE_BOOK;
                     res.policy = book_result.policy;
-                    res.value = value_sign * book_result.value;
+                    res.value = book_result.value;
                     res.depth = SEARCH_BOOK;
                     res.clog_nodes = additional_res.clog_nodes;
                     res.clog_time = additional_res.clog_time;
@@ -3298,7 +3303,7 @@ Search_result ai_common(Board board, int alpha, int beta, int level, bool use_bo
                 }
                 res.level = LEVEL_TYPE_BOOK;
                 res.policy = book_result.policy;
-                res.value = value_sign * book_result.value;
+                res.value = book_result.value;
                 res.depth = SEARCH_BOOK;
                 res.nps = 0;
                 res.is_end_search = false;
@@ -3308,7 +3313,7 @@ Search_result ai_common(Board board, int alpha, int beta, int level, bool use_bo
             // book accuracy != 0
             res.level = LEVEL_TYPE_BOOK;
             res.policy = book_result.policy;
-            res.value = value_sign * book_result.value;
+            res.value = book_result.value;
             res.depth = SEARCH_BOOK;
             res.nps = 0;
             res.is_end_search = false;
@@ -3320,7 +3325,10 @@ Search_result ai_common(Board board, int alpha, int beta, int level, bool use_bo
         res = tree_search_legal(board, alpha, beta, depth, mpc_level, show_log, use_legal, use_multi_thread, time_limit, thread_id, searching, diagnostics);
         res.level = level;
     }
-    res.value *= value_sign;
+    if (value_sign < 0) {
+        res.policy = MOVE_PASS;
+        if (res.value != SCORE_UNDEFINED) res.value = -res.value;
+    }
     return res;
 }
 
@@ -3339,28 +3347,16 @@ Search_result ai_common(Board board, int alpha, int beta, int level, bool use_bo
     @return the result in Search_result structure
 */
 Search_result ai(Board board, int level, bool use_book, int book_acc_level, bool use_multi_thread, bool show_log) {
-#if EGAROUCID_SKIP_SINGLE_AND_PASS
-    Search_result forced;
-    if (ai_forced_move(board, &forced)) return forced;
-#endif
     // std::cerr << "ai " << (HW2 - board.n_discs()) << " empties level " << level << std::endl;
     bool searching = true;
     return ai_common(board, -SCORE_MAX, SCORE_MAX, level, use_book, book_acc_level, use_multi_thread, show_log, board.get_legal(), false, TIME_LIMIT_INF, THREAD_ID_NONE, &searching);
 }
 
 Search_result ai_searching(Board board, int level, bool use_book, int book_acc_level, bool use_multi_thread, bool show_log, bool *searching) {
-#if EGAROUCID_SKIP_SINGLE_AND_PASS
-    Search_result forced;
-    if (ai_forced_move(board, &forced)) return forced;
-#endif
     return ai_common(board, -SCORE_MAX, SCORE_MAX, level, use_book, book_acc_level, use_multi_thread, show_log, board.get_legal(), false, TIME_LIMIT_INF, THREAD_ID_NONE, searching);
 }
 
 Search_result ai_searching_thread_id(Board board, int level, bool use_book, int book_acc_level, bool use_multi_thread, bool show_log, thread_id_t thread_id, bool *searching) {
-#if EGAROUCID_SKIP_SINGLE_AND_PASS
-    Search_result forced;
-    if (ai_forced_move(board, &forced)) return forced;
-#endif
     return ai_common(board, -SCORE_MAX, SCORE_MAX, level, use_book, book_acc_level, use_multi_thread, show_log, board.get_legal(), false, TIME_LIMIT_INF, thread_id, searching);
 }
 
@@ -3401,10 +3397,6 @@ Search_result ai_window_searching(Board board, int alpha, int beta, int level, b
 }
 
 Search_result ai_specified(Board board, int level, bool use_book, int book_acc_level, bool use_multi_thread, bool show_log) {
-#if EGAROUCID_SKIP_SINGLE_AND_PASS
-    Search_result forced;
-    if (ai_forced_move(board, &forced)) return forced;
-#endif
     bool searching = true;
     return ai_common(board, -SCORE_MAX, SCORE_MAX, level, use_book, book_acc_level, use_multi_thread, show_log, board.get_legal(), true, TIME_LIMIT_INF, THREAD_ID_NONE, &searching);
 }
@@ -3413,17 +3405,13 @@ std::vector<Search_result> ai_best_n_moves_searching(Board board, int level, boo
     Search_result best = ai_searching(board, level, true, 0, true, show_log, searching);
     std::vector<Search_result> search_results;
     search_results.emplace_back(best);
-#if EGAROUCID_SKIP_SINGLE_AND_PASS
     if (!is_valid_policy(best.policy)) return search_results;
-#endif
     int alpha = -SCORE_MAX;
     int beta = best.value;
     uint64_t legal = board.get_legal() ^ (1ULL << best.policy);
     while (legal && search_results.size() < n_moves) {
         Search_result result_loss = ai_window_legal_searching(board, alpha, beta, level, true, 0, true, show_log, legal, searching);
-#if EGAROUCID_SKIP_SINGLE_AND_PASS
         if (!is_valid_policy(result_loss.policy)) break;
-#endif
         legal ^= 1ULL << result_loss.policy;
         search_results.emplace_back(result_loss);
     }
@@ -3434,17 +3422,13 @@ std::vector<Search_result> ai_best_moves_loss_searching(Board board, int level, 
     Search_result best = ai_searching(board, level, true, 0, true, show_log, searching);
     std::vector<Search_result> search_results;
     search_results.emplace_back(best);
-#if EGAROUCID_SKIP_SINGLE_AND_PASS
     if (!is_valid_policy(best.policy)) return search_results;
-#endif
     int alpha = best.value - loss_max - 1;
     int beta = best.value;
     uint64_t legal = board.get_legal() ^ (1ULL << best.policy);
     while (legal && (*searching)) {
         Search_result result_loss = ai_window_legal_searching(board, alpha, beta, level, true, 0, true, show_log, legal, searching);
-#if EGAROUCID_SKIP_SINGLE_AND_PASS
         if (!is_valid_policy(result_loss.policy)) break;
-#endif
         legal ^= 1ULL << result_loss.policy;
         if (*searching) {
             if (result_loss.value >= best.value - loss_max) {
@@ -3458,10 +3442,6 @@ std::vector<Search_result> ai_best_moves_loss_searching(Board board, int level, 
 }
 
 Search_result ai_loss_searching(Board board, int level, bool use_book, int book_acc_level, bool use_multi_thread, bool show_log, int loss_max, bool *searching) {
-#if EGAROUCID_SKIP_SINGLE_AND_PASS
-    Search_result forced;
-    if (ai_forced_move(board, &forced)) return forced;
-#endif
     std::vector<Search_result> search_results = ai_best_moves_loss_searching(board, level, use_book, book_acc_level, use_multi_thread, show_log, loss_max, searching);
     if (show_log){
         std::cerr << "play loss candidate " << search_results.size() << " moves: ";
@@ -4169,9 +4149,6 @@ inline bool ai_time_limit_presearch_once(Board board, const std::vector<int> &li
 }
 
 inline bool ai_time_limit_presearch(Board board, bool use_multi_thread, bool show_log, uint64_t time_limit, thread_id_t thread_id, bool *searching, Search_result *last_unmasked_root_result) {
-#if EGAROUCID_SKIP_SINGLE_AND_PASS
-    if (pop_count_ull(board.get_legal()) <= 1) return false;
-#endif
     uint64_t strt = tim();
     int n_loop = 0;
     if (show_log) {
@@ -5319,10 +5296,6 @@ inline AI_TL_GGS_Pair_Outcome_Proof ai_tl_ggs_pair_target_nws(
 
 Search_result ai_time_limit(Board board, bool use_book, int book_acc_level, bool use_multi_thread, bool show_log, uint64_t remaining_time_msec, thread_id_t thread_id, bool *searching,
         const AI_Time_Limit_Match_Context *match_context = nullptr, bool contest_book = false) {
-#if EGAROUCID_SKIP_SINGLE_AND_PASS
-    Search_result forced;
-    if (ai_forced_move(board, &forced)) return forced;
-#endif
 #if EGAROUCID_GGS3_VERIFY_RESCUE_ENABLED
     const auto verify_rescue_steady_start = std::chrono::steady_clock::now();
     const uint64_t verify_rescue_start = tim();
@@ -5840,28 +5813,17 @@ Analyze_result ai_analyze(Board board, int level, bool use_multi_thread, uint_fa
 
 
 Search_result ai_accept_loss(Board board, int level, int acceptable_loss) {
-#if EGAROUCID_SKIP_SINGLE_AND_PASS
-    Search_result forced;
-    if (ai_forced_move(board, &forced)) return forced;
-#endif
     uint64_t strt = tim();
     Flip flip;
     int v = SCORE_UNDEFINED;
     uint64_t legal = board.get_legal();
+    if (!legal) return ai(board, level, true, 0, true, false);
     std::vector<std::pair<int, int>> moves;
     //thread_pool.tell_start_using();
     for (uint_fast8_t cell = first_bit(&legal); legal; cell = next_bit(&legal)) {
         calc_flip(&flip, &board, cell);
         board.move_board(&flip);
-#if EGAROUCID_SKIP_SINGLE_AND_PASS
-            // The child score is required to compare the parent's choices.
-            Board child = board;
-            const bool passed = !child.get_legal();
-            if (passed) child.pass();
-            int g = (passed ? 1 : -1) * ai_window(child, -SCORE_MAX, SCORE_MAX, level, true, 0, true, false).value;
-#else
-            int g = -ai(board, level, true, 0, true, false).value;
-#endif
+        int g = -ai(board, level, true, 0, true, false).value;
         board.undo_board(&flip);
         v = std::max(v, g);
         moves.emplace_back(std::make_pair(g, cell));
@@ -6302,11 +6264,9 @@ inline bool ai_ponder_child_result_valid(const Board &child, const Search_result
 }
 #endif
 
-std::vector<Ponder_elem> ai_ponder(Board board, bool show_log, thread_id_t thread_id, bool *searching) {
+std::vector<Ponder_elem> ai_ponder(Board board, bool show_log, thread_id_t thread_id, bool *searching, bool skip_forced) {
     uint64_t legal = board.get_legal();
-#if EGAROUCID_SKIP_SINGLE_AND_PASS
-    if (pop_count_ull(legal) <= 1) return {};
-#endif
+    if (skip_forced && pop_count_ull(legal) <= 1) return {};
     if (legal == 0) {
         board.pass();
         legal = board.get_legal();
@@ -6320,17 +6280,17 @@ std::vector<Ponder_elem> ai_ponder(Board board, bool show_log, thread_id_t threa
             std::cerr << "ponder pass found" << std::endl;
         }
     }
-#if EGAROUCID_SKIP_SINGLE_AND_PASS
-    // Do not schedule a probe or publish a response for a forced reply.
-    for (uint64_t moves = legal; moves; moves &= moves - 1) {
-        Board child = board;
-        Flip flip;
-        calc_flip(&flip, &child, first_bit(&moves));
-        child.move_board(&flip);
-        if (pop_count_ull(child.get_legal()) <= 1) legal &= ~(1ULL << flip.pos);
+    if (skip_forced) {
+        // Do not schedule a probe or publish a response for a forced reply.
+        for (uint64_t moves = legal; moves; moves &= moves - 1) {
+            Board child = board;
+            Flip flip;
+            calc_flip(&flip, &child, first_bit(&moves));
+            child.move_board(&flip);
+            if (pop_count_ull(child.get_legal()) <= 1) legal &= ~(1ULL << flip.pos);
+        }
+        if (!legal) return {};
     }
-    if (!legal) return {};
-#endif
     const int canput = pop_count_ull(legal);
     std::vector<Ponder_elem> move_list(canput);
     int idx = 0;
@@ -6811,9 +6771,6 @@ std::vector<Ponder_elem> ai_get_values(Board board, bool show_log, uint64_t time
 #endif
     uint64_t strt = tim();
     uint64_t legal = board.get_legal();
-#if EGAROUCID_SKIP_SINGLE_AND_PASS
-    if (pop_count_ull(legal) <= 1) return {};
-#endif
     if (legal == 0) {
         board.pass();
         legal = board.get_legal();

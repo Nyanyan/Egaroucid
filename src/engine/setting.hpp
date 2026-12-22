@@ -129,7 +129,11 @@ static_assert(EGAROUCID_W7_TT_GET_COMPACT4 == 0 || EGAROUCID_W7_TT_GET_COMPACT4 
 
 
 #ifndef EGAROUCID_SKIP_SINGLE_AND_PASS
-#define EGAROUCID_SKIP_SINGLE_AND_PASS 1
+    #if defined(INCLUDE_GGS) || defined(INCLUDE_FLIPSIGHT)
+        #define EGAROUCID_SKIP_SINGLE_AND_PASS 1
+    #else
+        #define EGAROUCID_SKIP_SINGLE_AND_PASS 0
+    #endif
 #endif
 // Half width in discs. Zero preserves the ordinary root aspiration window.
 #ifndef EGAROUCID_EXACT100_ASPIRATION

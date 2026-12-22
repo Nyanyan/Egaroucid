@@ -244,11 +244,6 @@ Search_result go_noprint(Board_info *board, Options *options, State *state) {
         ++board->ply_vec;
         return result;
     }
-#if EGAROUCID_SKIP_SINGLE_AND_PASS
-    if (ai_forced_move(board->board, &result)) {
-        result.level = options->level;
-    } else
-#endif
     if (options->contest_book && state->contest_book.get_search_result(board->board, &result)) {
         if (options->show_log) {
             std::cerr << "contest book selected " << idx_to_coord(result.policy)
