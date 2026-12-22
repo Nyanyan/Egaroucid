@@ -4,7 +4,7 @@
 
 [The FFO endgame test suite](http://radagast.se/othello/ffotest.html)はオセロAIの終盤探索力の指標として広く使われるベンチマークです。各テストケースを完全読みし、最善手を計算します。探索時間と訪問ノード数を指標に性能を評価します。NPSはNodes Per Secondの略で、1秒あたりの訪問ノード数を表します。ここでは、The FFO endgame test suiteのうち40番から59番を実行した結果を掲載します。
 
-比較対象として、[Edax 4.7](https://github.com/abulmo/edax-reversi/releases/tag/v4.7)、[Edax AVX 4.5.6.1](https://github.com/okuhara/edax-reversi-AVX/releases/tag/v4.5.6.1)、[Heath 4.5.5-heath.25](https://github.com/Nikque/Heath/releases/tag/v4.5.5-heath.25)、[Neural Reversi 6.4.0](https://github.com/natsutteatsuiyone/neural-reversi/releases/tag/v6.4.0)、[Deft Reversi model-v6](https://github.com/ikepggthb/deft-reversi/releases/tag/model-v6)、[Edax FM v4.6](https://github.com/Yoka0014/edax-fm-reversi/releases/tag/v4.6)、[Melody Dev-2026-12-21](https://github.com/HCyrano/Melody/releases/tag/Dev-2026-12-21)の結果も掲載します。各条件で3回測定し、探索時間の中央値となった回の結果を掲載しています。なお、エンジンによって時間計測方法、ノードの数え方、ハッシュの指定単位は異なります。
+比較対象として、[Edax 4.7](https://github.com/abulmo/edax-reversi/releases/tag/v4.7)、[Edax AVX 4.5.6.1](https://github.com/okuhara/edax-reversi-AVX/releases/tag/v4.5.6.1)、[Heath 4.5.5-heath.25](https://github.com/Nikque/Heath/releases/tag/v4.5.5-heath.25)、[Neural Reversi 6.4.0](https://github.com/natsutteatsuiyone/neural-reversi/releases/tag/v6.4.0)、[Deft Reversi model-v6](https://github.com/ikepggthb/deft-reversi/releases/tag/model-v6)、[Edax FM v4.6](https://github.com/Yoka0014/edax-fm-reversi/releases/tag/v4.6)、[Melody Dev-2026-12-21](https://github.com/HCyrano/Melody/releases/tag/Dev-2026-12-21)の結果も掲載します。各条件で3回測定し、探索時間の中央値となった回の結果を掲載しています。
 
 ### Core i9-13900K (32スレッド)
 
