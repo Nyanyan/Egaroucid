@@ -8,6 +8,9 @@ import sys
 import glob
 import shutil
 import argparse
+import re
+import subprocess
+from pathlib import Path
 
 # common
 parser = argparse.ArgumentParser(description='Generate Egaroucid release files.')
@@ -74,6 +77,45 @@ def windows_dir_name(exe_path):
     return separated[0] + VERSION_UNDERBAR + '_Windows' + separated[1] # add 'Windows'
 
 
+def console_runtime_dlls(exes):
+    """Resolve the x64 VC++ runtime from one redistributable, including indirect imports."""
+    from build_console import find_msbuild
+
+    msbuild = find_msbuild()
+    if not msbuild:
+        sys.exit('[ERROR] Visual Studio C++ tools are required to package console builds.')
+    vc = Path(msbuild).resolve().parents[3] / 'VC'
+    defaults = vc / 'Auxiliary/Build'
+    tools_version = (defaults / 'Microsoft.VCToolsVersion.default.txt').read_text().strip()
+    redist_version = (defaults / 'Microsoft.VCRedistVersion.default.txt').read_text().strip()
+    dumpbin = vc / 'Tools/MSVC' / tools_version / 'bin/Hostx64/x64/dumpbin.exe'
+    redist = vc / 'Redist/MSVC' / redist_version / 'x64'
+    crt_dirs = list(redist.glob('Microsoft.VC*.CRT'))
+    if not dumpbin.is_file() or len(crt_dirs) != 1:
+        sys.exit(f'[ERROR] Expected dumpbin at {dumpbin} and one x64 CRT directory in {redist}')
+
+    # Inspect all variants before creating any archives. Never copy Windows system DLLs.
+    pending = list(exes)
+    required = {}
+    while pending:
+        binary = pending.pop()
+        output = subprocess.check_output([dumpbin, '/nologo', '/dependents', binary])
+        imports = re.findall(rb'(?im)^[ \t]+([\w.-]+\.dll)[ \t]*\r?$', output)
+        if not imports:
+            sys.exit(f'[ERROR] Could not read DLL dependencies of {binary}')
+        for name in imports:
+            name = name.decode('ascii').lower()
+            if not name.startswith(('msvcp', 'vcruntime', 'concrt', 'vccorlib')) or name in required:
+                continue
+            dll = crt_dirs[0] / name
+            if not dll.is_file():
+                sys.exit(f'[ERROR] {binary} requires missing runtime DLL: {dll}')
+            required[name] = dll
+            pending.append(dll)
+    print(f'[INFO] x64 VC++ {redist_version}: {", ".join(sorted(required))}')
+    return list(required.values())
+
+
 def generate_console_release():
     # Egaroucid for Console
     print('\n')
@@ -83,13 +125,17 @@ def generate_console_release():
     CONSOLE_IN_FILES_DIR = FORMAT_FILES_DIR + '/console_files'
     os.makedirs(CONSOLE_DST_DIR, exist_ok=True)
     console_exes = versioned_exes(CONSOLE_IN_EXES_DIR)
+    runtime_dlls = console_runtime_dlls(console_exes)
     for console_exe in console_exes:
         console_dir_name = windows_dir_name(console_exe)
         print(console_dir_name)
         console_dir = CONSOLE_DST_DIR + '/' + console_dir_name
         os.makedirs(console_dir, exist_ok=True)
         shutil.copy2(console_exe, console_dir) # copy main executable
-        shutil.copytree(CONSOLE_IN_FILES_DIR, console_dir, dirs_exist_ok=True) # copy other resources
+        shutil.copytree(CONSOLE_IN_FILES_DIR, console_dir, dirs_exist_ok=True,
+                        ignore=shutil.ignore_patterns('msvcp140.dll'))
+        for dll in runtime_dlls:
+            shutil.copy2(dll, console_dir)
         copy_common_files('console', console_dir) # copy common special files
         shutil.make_archive(console_dir, format='zip', root_dir = CONSOLE_DST_DIR, base_dir = console_dir_name) # zip archive with folder inside
 
