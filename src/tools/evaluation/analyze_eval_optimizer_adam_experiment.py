@@ -13,7 +13,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parents[2]
-DEFAULT_ROOT = REPO_ROOT / "benchmark" / "eval_optimizer_adam_20260828"
+DEFAULT_ROOT = REPO_ROOT / "ignored" / "eval_optimizer_adam_20260828"
 FINAL_STAGES = [
     "deployed_reference",
     "adam_final_float",

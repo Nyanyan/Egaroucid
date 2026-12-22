@@ -102,7 +102,7 @@ class RunState:
 
 def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     repo_root = Path(__file__).resolve().parents[3]
-    default_dir = repo_root / "benchmark" / "eval_training_bias_20260828"
+    default_dir = repo_root / "ignored" / "eval_training_bias_20260828"
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input-dir", type=Path, default=default_dir)
     parser.add_argument("--output-dir", type=Path, default=None)

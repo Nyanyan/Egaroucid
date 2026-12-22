@@ -23,7 +23,7 @@ HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parents[2]
 DEFAULT_BINARY = HERE / "eval_optimizer_cuda_12_2_0.exe"
 DEFAULT_REFERENCE_DIR = REPO_ROOT / "model" / "20260621_1_afterrand16_used_dev-eval"
-DEFAULT_OUTPUT_ROOT = REPO_ROOT / "benchmark" / "eval_optimizer_adam_20260828"
+DEFAULT_OUTPUT_ROOT = REPO_ROOT / "ignored" / "eval_optimizer_adam_20260828"
 DISK_RECORD_BYTES = 136
 
 PHASE_SETTINGS = {

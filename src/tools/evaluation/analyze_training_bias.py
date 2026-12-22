@@ -1396,9 +1396,8 @@ def make_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--model-dir", default=str(DEFAULT_MODEL_DIR))
     parser.add_argument("--eval-file", default=str(DEFAULT_EVAL))
-    parser.add_argument(
-        "--output-dir", default=str(REPO_ROOT / "benchmark" / "eval_training_bias_20260828")
-    )
+    default_dir = REPO_ROOT / "ignored" / "eval_training_bias_20260828"
+    parser.add_argument("--output-dir", default=str(default_dir))
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     manifest = subparsers.add_parser("manifest-labels")
@@ -1421,7 +1420,7 @@ def make_parser() -> argparse.ArgumentParser:
     prepare = subparsers.add_parser("prepare-inputs")
     prepare.add_argument(
         "--ggs-metadata",
-        default=str(REPO_ROOT / "benchmark" / "eval_training_bias_20260828" / "ggs_25_empties.jsonl"),
+        default=str(default_dir / "ggs_25_empties.jsonl"),
     )
     prepare.set_defaults(func=prepare_inputs)
     return parser
