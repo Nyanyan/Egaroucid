@@ -131,6 +131,28 @@ def endgame_selectivity(ctx):
         require(result.stdout.count(label) == 3, f"Search, played and alternative depths must all show {label}")
 
 
+def analyze_summary(ctx):
+    both = "analyze\nanalyzefast\n"
+    commands = f"{both}play f5\n{both}play d6\n{both}exit\n"
+    output = engine(ctx, commands, ["-mode", "3"]).stdout
+    rows = [[cell.strip() for cell in line.split("|")[1:-1]]
+            for line in output.splitlines() if re.match(r"^\|\s*(Black|White)\|", line)]
+    expected = []
+    for black, white in [(0, 0), (1, 0), (1, 1)]:
+        expected.extend([("Black", black), ("White", white)] * 2)
+    require(len(rows) == len(expected), "Expected two summary rows per analysis")
+    for row, (player, moves) in zip(rows, expected):
+        require(len(row) == 8 and row[0] == player, f"Unexpected summary: {row}")
+        averages = [row[3], row[6], row[7]]
+        if moves:
+            require(all(re.fullmatch(r"\d+\.\d{3}", value) for value in averages),
+                    f"Missing numeric average for a player with a move: {row}")
+        else:
+            require(averages == ["-"] * 3 and row[2] == row[5] == "0" and
+                    all(field.split() == ["0", "/", "0"] for field in (row[1], row[4])),
+                    f"Unexpected summary for a player without moves: {row}")
+
+
 def threads(ctx, ponder=False):
     commands = "play f5\nchthread 3\ngo\nundo\nchthread 1\ngo\nchthread 0\nchthread abc\nchthread 2x\nchthread 2\nexit\n"
     result = engine(ctx, commands, ["-noise"] + (["-ponder"] if ponder else []), allow_errors=True)
@@ -315,6 +337,7 @@ CASES = [
     Case("search", "Legal quiet search results and all initial hints", search),
     Case("endgame", "Exact score, setboard/new, explicit pass", endgame),
     Case("endgame-selectivity", "Fixed 100% and explicit 99.99% searches and analysis", endgame_selectivity),
+    Case("analyze-summary", "Analysis summaries before either or both players have moved", analyze_summary),
     Case("threads", "Runtime thread changes and invalid counts", threads),
     Case("settime", "Validate seconds and milliseconds without changing clocks on errors", settime),
     Case("ponder", "Thread changes/search with pondering", lambda ctx: threads(ctx, True)),

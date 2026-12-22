@@ -438,8 +438,15 @@ inline void print_analyze_foot(Analyze_summary summary[]) {
     std::cout << std::right << std::setw(ANALYZE_SUMMARY_TAB_SIZE) << "Avg. Error";
     std::cout << "|";
     std::cout << std::endl;
-    std::string s;
     for (int i = 0; i < 2; ++i) {
+        const auto print_average = [n_ply = summary[i].n_ply](int total) {
+            std::cout << std::right << std::setw(ANALYZE_SUMMARY_TAB_SIZE);
+            if (n_ply == 0) {
+                std::cout << "-";
+            } else {
+                std::cout << std::fixed << std::setprecision(3) << static_cast<double>(total) / n_ply;
+            }
+        };
         std::cout << "|";
         if (i == BLACK)
             std::cout << std::right << std::setw(ANALYZE_SUMMARY_TAB_SIZE) << "Black";
@@ -454,7 +461,7 @@ inline void print_analyze_foot(Analyze_summary summary[]) {
         std::cout << "|";
         std::cout << std::right << std::setw(ANALYZE_SUMMARY_TAB_SIZE) << summary[i].sum_disagree;
         std::cout << "|";
-        std::cout << std::right << std::setw(ANALYZE_SUMMARY_TAB_SIZE) << std::fixed << std::setprecision(3) << ((double)summary[i].n_disagree / summary[i].n_ply);
+        print_average(summary[i].n_disagree);
         std::cout << "|";
         std::stringstream ss_mistake;
         ss_mistake << std::right << std::setw(2) << summary[i].n_mistake;
@@ -464,9 +471,9 @@ inline void print_analyze_foot(Analyze_summary summary[]) {
         std::cout << "|";
         std::cout << std::right << std::setw(ANALYZE_SUMMARY_TAB_SIZE) << summary[i].sum_mistake;
         std::cout << "|";
-        std::cout << std::right << std::setw(ANALYZE_SUMMARY_TAB_SIZE) << std::fixed << std::setprecision(3) << ((double)summary[i].n_mistake / summary[i].n_ply);
+        print_average(summary[i].n_mistake);
         std::cout << "|";
-        std::cout << std::right << std::setw(ANALYZE_SUMMARY_TAB_SIZE) << std::fixed << std::setprecision(3) << ((double)(summary[i].sum_disagree + summary[i].sum_mistake) / summary[i].n_ply);
+        print_average(summary[i].sum_disagree + summary[i].sum_mistake);
         std::cout << "|";
         std::cout << std::endl;
     }
