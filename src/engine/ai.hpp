@@ -1571,10 +1571,16 @@ inline void ai_tl_ggs3_recheck_winner(Board &board, const std::vector<Clog_resul
 }
 #endif
 
+enum class AI_TL_Stop_Policy {
+    Normal,
+    ConservativeStart,
+    FixedMoveTime, // Unused time cannot carry over. Search until the deadline or an exact result.
+};
+
 #if EGAROUCID_GGS3_SCREEN_NODE_BUDGET_ENABLED
-void iterative_deepening_search_time_limit(Board board, int alpha, int beta, bool show_log, std::vector<Clog_result> clogs, uint64_t use_legal, bool use_multi_thread, thread_id_t thread_id, Search_result *result, uint64_t time_limit, bool *searching, AI_TL_Iteration_Diagnostics *diagnostics = nullptr, bool conservative_start = false, const AI_TL_Screen_Node_Budget *screen = nullptr) {
+void iterative_deepening_search_time_limit(Board board, int alpha, int beta, bool show_log, std::vector<Clog_result> clogs, uint64_t use_legal, bool use_multi_thread, thread_id_t thread_id, Search_result *result, uint64_t time_limit, bool *searching, AI_TL_Iteration_Diagnostics *diagnostics = nullptr, AI_TL_Stop_Policy stop_policy = AI_TL_Stop_Policy::Normal, const AI_TL_Screen_Node_Budget *screen = nullptr) {
 #else
-void iterative_deepening_search_time_limit(Board board, int alpha, int beta, bool show_log, std::vector<Clog_result> clogs, uint64_t use_legal, bool use_multi_thread, thread_id_t thread_id, Search_result *result, uint64_t time_limit, bool *searching, AI_TL_Iteration_Diagnostics *diagnostics = nullptr, bool conservative_start = false) {
+void iterative_deepening_search_time_limit(Board board, int alpha, int beta, bool show_log, std::vector<Clog_result> clogs, uint64_t use_legal, bool use_multi_thread, thread_id_t thread_id, Search_result *result, uint64_t time_limit, bool *searching, AI_TL_Iteration_Diagnostics *diagnostics = nullptr, AI_TL_Stop_Policy stop_policy = AI_TL_Stop_Policy::Normal) {
 #endif
     const int n_usable_threads = thread_pool.get_max_thread_size(thread_id);
 #if EGAROUCID_GGS3_S34_EXACT_CAP_ENABLED
@@ -1674,7 +1680,7 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
         const uint64_t prior_iteration_nodes = previous_iteration_nodes;
 #endif
         uint64_t elapsed_before_iteration = tim() - strt;
-        if (conservative_start && main_depth > 1 && elapsed_before_iteration < active_time_limit) {
+        if (stop_policy == AI_TL_Stop_Policy::ConservativeStart && main_depth > 1 && elapsed_before_iteration < active_time_limit) {
             const uint64_t remaining = active_time_limit - elapsed_before_iteration;
             const uint64_t min_remaining = std::max<uint64_t>(75ULL, previous_iteration_time * 3ULL + 20ULL);
             if (elapsed_before_iteration * 5ULL >= active_time_limit * 3ULL || remaining <= min_remaining) {
@@ -2762,7 +2768,7 @@ void iterative_deepening_search_time_limit(Board board, int alpha, int beta, boo
 #endif
             uint64_t legal_without_bestmove = use_legal ^ (1ULL << result->policy);
             if (
-                AI_TL_USE_EARLY_BREAK &&
+                AI_TL_USE_EARLY_BREAK && stop_policy != AI_TL_Stop_Policy::FixedMoveTime &&
                 (!main_is_end_search && main_depth >= 29 && main_depth <= 30) &&
                 max_depth >= 44 &&
                 !policy_changed &&

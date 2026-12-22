@@ -173,7 +173,7 @@ inline void generate_book(FlipSightBook& book, const FinishedMatch& loss, const 
             iterative_deepening_search_time_limit(
                 board, -SCORE_MAX, SCORE_MAX, false, clogs,
                 legal, threads > 1, FLIPSIGHT_BOOK_THREAD_ID, &r,
-                static_cast<uint64_t>(limit_ms), &searching, nullptr, true
+                static_cast<uint64_t>(limit_ms), &searching, nullptr, AI_TL_Stop_Policy::ConservativeStart
             );
             return r;
         });
