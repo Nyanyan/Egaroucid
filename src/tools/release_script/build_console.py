@@ -15,6 +15,9 @@ PROJECT_ROOT = SCRIPT_DIR.parent.parent.parent
 # プロジェクトファイル
 SOLUTION_FILE = PROJECT_ROOT / "Egaroucid_for_Console.sln"
 VCXPROJ_FILE = PROJECT_ROOT / "Egaroucid_for_Console.vcxproj"
+CONSOLE_VARIANTS = ("SIMD", "SIMD_AMD", "Generic", "AVX512", "AVX512_AMD")
+PGO_CONFIGURATIONS = tuple(f"{v}_PGO" for v in CONSOLE_VARIANTS)
+DEFAULT_CONFIGURATION = "SIMD_PGO"
 
 # Visual Studio のデフォルトインストールパス
 VS_PATHS = [
@@ -59,7 +62,15 @@ def find_msbuild():
     return None
 
 
-def build_project(configuration="Release", platform="x64", clean=False, verbose=False):
+def get_build_output_path(configuration, platform="x64"):
+    """MSBuild が出力する実行ファイルのパスを取得"""
+    if platform != "x64":
+        return PROJECT_ROOT / configuration / "Egaroucid_for_Console.exe"
+    suffix = f"_{configuration}" if configuration.endswith("_PGO") else ""
+    return PROJECT_ROOT / "bin" / f"Egaroucid_for_Console{suffix}.exe"
+
+
+def build_project(configuration=DEFAULT_CONFIGURATION, platform="x64", clean=False, verbose=False):
     """プロジェクトをビルド"""
     # MSBuild を検索
     msbuild_path = find_msbuild()
@@ -83,7 +94,7 @@ def build_project(configuration="Release", platform="x64", clean=False, verbose=
     ]
     
     if clean:
-        cmd.append("/t:Clean,Build")
+        cmd.append("/t:Rebuild")
     else:
         cmd.append("/t:Build")
     
@@ -100,22 +111,18 @@ def build_project(configuration="Release", platform="x64", clean=False, verbose=
         result = subprocess.run(cmd, cwd=str(PROJECT_ROOT), check=False)
         
         if result.returncode == 0:
-            print("\n✓ ビルド成功")
-            
-            # 出力ファイルの確認
-            if platform == "x64":
-                output_dir = PROJECT_ROOT / "x64" / configuration
-            else:
-                output_dir = PROJECT_ROOT / configuration
-            
-            output_file = output_dir / "Egaroucid_for_Console.exe"
+            output_file = get_build_output_path(configuration, platform)
+            if configuration.endswith("_PGO") and not output_file.is_file():
+                print(f"エラー: ビルド成果物が見つかりません: {output_file}")
+                return False
+            print("\n[OK] ビルド成功")
             if output_file.exists():
                 print(f"出力: {output_file}")
                 print(f"サイズ: {output_file.stat().st_size:,} bytes")
             
             return True
         else:
-            print(f"\n✗ ビルド失敗 (終了コード: {result.returncode})")
+            print(f"\n[ERROR] ビルド失敗 (終了コード: {result.returncode})")
             return False
     
     except Exception as e:
@@ -130,9 +137,9 @@ def main():
     
     parser.add_argument(
         "-c", "--configuration",
-        choices=["Debug", "Release", "SIMD", "SIMD_GGS", "AVX512", "Generic"],
-        default="Release",
-        help="ビルド構成 (デフォルト: Release)"
+        choices=["Debug", "Release", "SIMD_GGS", *CONSOLE_VARIANTS, *PGO_CONFIGURATIONS],
+        default=DEFAULT_CONFIGURATION,
+        help="ビルド構成 (デフォルト: %(default)s)"
     )
     
     parser.add_argument(
@@ -155,6 +162,8 @@ def main():
     )
     
     args = parser.parse_args()
+    if args.configuration in PGO_CONFIGURATIONS and args.platform != "x64":
+        parser.error("PGO 構成は x64 のみ対応しています。")
     
     # プロジェクトファイルの存在確認
     if not SOLUTION_FILE.exists():

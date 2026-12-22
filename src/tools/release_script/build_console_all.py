@@ -1,5 +1,5 @@
 """
-複数の構成で Egaroucid_for_Console をビルドし、リネーム・移動するスクリプト
+Egaroucid_for_Console の全 PGO 構成をビルドし、配布用の名前でコピーするスクリプト
 """
 
 import argparse
@@ -7,10 +7,10 @@ import re
 import sys
 import shutil
 from pathlib import Path
-from build_console import build_project, find_msbuild, PROJECT_ROOT
-
-# ビルド構成
-CONFIGURATIONS = ["SIMD", "SIMD_AMD", "Generic", "AVX512", "AVX512_AMD"]
+from build_console import (
+    PGO_CONFIGURATIONS as CONFIGURATIONS,
+    build_project, find_msbuild, get_build_output_path,
+)
 
 # 出力先ディレクトリ
 SCRIPT_DIR = Path(__file__).parent
@@ -30,33 +30,31 @@ def ensure_output_dir():
     print(f"出力ディレクトリ: {OUTPUT_DIR}")
 
 
-def get_build_output_path(configuration, platform="x64"):
-    """ビルド出力ファイルのパスを取得"""
-    # すべての構成で bin\ ディレクトリに出力される
-    output_dir = PROJECT_ROOT / "bin"
-    return output_dir / "Egaroucid_for_Console.exe"
+def release_filename(configuration, version):
+    """配布物のファイル名には _PGO を付けない"""
+    return f"Egaroucid_for_Console_{version}_{configuration.removesuffix('_PGO')}.exe"
 
 
-def rename_and_move(configuration, version, platform="x64"):
-    """ビルド成果物をリネームして移動"""
-    source_path = get_build_output_path(configuration, platform)
+def copy_release_exe(configuration, version):
+    """ビルド成果物を配布用の名前でコピー"""
+    source_path = get_build_output_path(configuration)
     
     if not source_path.exists():
-        print(f"✗ エラー: ビルド成果物が見つかりません: {source_path}")
+        print(f"エラー: ビルド成果物が見つかりません: {source_path}")
         return False
     
     # 新しいファイル名を生成
-    new_filename = f"Egaroucid_for_Console_{version}_{configuration}.exe"
+    new_filename = release_filename(configuration, version)
     dest_path = OUTPUT_DIR / new_filename
     
     # ファイルをコピー
     try:
         shutil.copy2(source_path, dest_path)
-        print(f"✓ 移動完了: {new_filename}")
+        print(f"[OK] コピー完了: {new_filename}")
         print(f"  サイズ: {dest_path.stat().st_size:,} bytes")
         return True
     except Exception as e:
-        print(f"✗ エラー: ファイルの移動に失敗: {e}")
+        print(f"エラー: ファイルのコピーに失敗: {e}")
         return False
 
 
@@ -85,16 +83,14 @@ def build_all(version):
         print(f"\n[{i}/{len(CONFIGURATIONS)}] {config} のビルド開始")
         print("-" * 60)
         
-        # ビルド実行
-        # 構成切り替え時のキャッシュ残りを避けるため、毎回 Clean + Build を実行する
+        # リリースごとにプロファイルを再計測する
         success = build_project(configuration=config, platform="x64", clean=True, verbose=False)
         
         if success:
-            # リネームして移動
-            if rename_and_move(config, version, platform="x64"):
+            if copy_release_exe(config, version):
                 success_count += 1
             else:
-                failed_configs.append(f"{config} (移動失敗)")
+                failed_configs.append(f"{config} (コピー失敗)")
         else:
             failed_configs.append(f"{config} (ビルド失敗)")
         
@@ -116,7 +112,7 @@ def build_all(version):
         print(f"出力先: {OUTPUT_DIR}")
         print("\n生成されたファイル:")
         for config in CONFIGURATIONS:
-            filename = f"Egaroucid_for_Console_{version}_{config}.exe"
+            filename = release_filename(config, version)
             filepath = OUTPUT_DIR / filename
             if filepath.exists():
                 print(f"  - {filename} ({filepath.stat().st_size:,} bytes)")
@@ -125,7 +121,7 @@ def build_all(version):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="複数の構成で Egaroucid_for_Console をビルド"
+        description="Egaroucid_for_Console の全 PGO 構成をビルド"
     )
     parser.add_argument(
         "version", type=parse_version, metavar="X.Y.Z",

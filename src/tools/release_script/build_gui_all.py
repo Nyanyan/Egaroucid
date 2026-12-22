@@ -1,33 +1,22 @@
 """
-複数の構成で Egaroucid GUI版 をビルドし、リネーム・移動するスクリプト
+Egaroucid GUI版 の全 PGO 構成をビルドし、配布用の名前でコピーするスクリプト
 """
 
-import os
 import sys
 import shutil
 from pathlib import Path
-from build_gui import build_project, find_msbuild, PROJECT_ROOT
+from build_gui import PGO_CONFIGURATIONS, build_project, find_msbuild, get_build_output_path
 
 # バージョン情報
-# VERSION = "7_8_2"
 if len(sys.argv) != 2:
-    print('[ERROR] please execute `python generate_release.py X.Y.Z`')
-    exit(1)
+    sys.exit("使用方法: python build_gui_all.py X.Y.Z")
 VERSION_DOT = sys.argv[1]
 VERSION = VERSION_DOT.replace('.', '_')
 
 # ビルド構成
 CONFIGURATIONS = [
-    ["SIMD", "2_GUI_Installer_exes"],
-    ["SIMD_AMD", "2_GUI_Installer_exes"],
-    ["Generic", "2_GUI_Installer_exes"], 
-    ["AVX512", "2_GUI_Installer_exes"],
-    ["AVX512_AMD", "2_GUI_Installer_exes"],
-    ["SIMD_Portable", "3_GUI_Portable_exes"],
-    ["SIMD_Portable_AMD", "3_GUI_Portable_exes"],
-    ["Generic_Portable", "3_GUI_Portable_exes"],
-    ["AVX512_Portable", "3_GUI_Portable_exes"],
-    ["AVX512_Portable_AMD", "3_GUI_Portable_exes"],
+    (config, "3_GUI_Portable_exes" if "_Portable" in config else "2_GUI_Installer_exes")
+    for config in PGO_CONFIGURATIONS
 ]
 
 # 出力先ディレクトリ
@@ -40,33 +29,31 @@ def ensure_output_dir(output_dir):
     print(f"出力ディレクトリ: {output_dir}")
 
 
-def get_build_output_path(configuration, platform="x64"):
-    """ビルド出力ファイルのパスを取得"""
-    # すべての構成で bin\ ディレクトリに出力される
-    output_dir = PROJECT_ROOT / "bin"
-    return output_dir / "Egaroucid.exe"
+def release_filename(configuration):
+    """インストーラーと配布物のファイル名には _PGO を付けない"""
+    return f"Egaroucid_{VERSION}_{configuration.removesuffix('_PGO')}.exe"
 
 
-def rename_and_move(configuration, output_dir, platform="x64"):
-    """ビルド成果物をリネームして移動"""
-    source_path = get_build_output_path(configuration, platform)
+def copy_release_exe(configuration, output_dir):
+    """ビルド成果物を配布用の名前でコピー"""
+    source_path = get_build_output_path(configuration)
     
     if not source_path.exists():
-        print(f"✗ エラー: ビルド成果物が見つかりません: {source_path}")
+        print(f"エラー: ビルド成果物が見つかりません: {source_path}")
         return False
     
     # 新しいファイル名を生成
-    new_filename = f"Egaroucid_{VERSION}_{configuration}.exe"
+    new_filename = release_filename(configuration)
     dest_path = output_dir / new_filename
     
     # ファイルをコピー
     try:
         shutil.copy2(source_path, dest_path)
-        print(f"✓ 移動完了: {new_filename}")
+        print(f"[OK] コピー完了: {new_filename}")
         print(f"  サイズ: {dest_path.stat().st_size:,} bytes")
         return True
     except Exception as e:
-        print(f"✗ エラー: ファイルの移動に失敗: {e}")
+        print(f"エラー: ファイルのコピーに失敗: {e}")
         return False
 
 
@@ -100,15 +87,14 @@ def build_all():
         # 出力ディレクトリを作成
         ensure_output_dir(output_dir)
         
-        # ビルド実行
-        success = build_project(configuration=configuration_name, platform="x64", clean=False, verbose=False)
+        # リリースごとにプロファイルを再計測する
+        success = build_project(configuration=configuration_name, platform="x64", clean=True, verbose=False)
         
         if success:
-            # リネームして移動
-            if rename_and_move(configuration_name, output_dir, platform="x64"):
+            if copy_release_exe(configuration_name, output_dir):
                 success_count += 1
             else:
-                failed_configs.append(f"{configuration_name} (移動失敗)")
+                failed_configs.append(f"{configuration_name} (コピー失敗)")
         else:
             failed_configs.append(f"{configuration_name} (ビルド失敗)")
         
@@ -132,7 +118,7 @@ def build_all():
             configuration_name = config[0]
             output_dir_name = config[1]
             output_dir = SCRIPT_DIR / "format_files" / output_dir_name
-            filename = f"Egaroucid_{VERSION}_{configuration_name}.exe"
+            filename = release_filename(configuration_name)
             filepath = output_dir / filename
             if filepath.exists():
                 print(f"  - {filename} ({filepath.stat().st_size:,} bytes) -> {output_dir}")

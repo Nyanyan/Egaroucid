@@ -16,10 +16,12 @@ PROJECT_ROOT = SCRIPT_DIR.parent.parent.parent
 SOLUTION_FILE = PROJECT_ROOT / "Egaroucid.sln"
 VCXPROJ_FILE = PROJECT_ROOT / "Egaroucid.vcxproj"
 GUI_VARIANTS = (
-    "Generic", "SIMD", "SIMD_AMD", "AVX512", "AVX512_AMD",
-    "Generic_Portable", "SIMD_Portable", "SIMD_Portable_AMD",
+    "SIMD", "SIMD_AMD", "Generic", "AVX512", "AVX512_AMD",
+    "SIMD_Portable", "SIMD_Portable_AMD", "Generic_Portable",
     "AVX512_Portable", "AVX512_Portable_AMD",
 )
+PGO_CONFIGURATIONS = tuple(f"{v}_PGO" for v in GUI_VARIANTS)
+DEFAULT_CONFIGURATION = "SIMD_PGO"
 
 # Visual Studio のデフォルトインストールパス
 VS_PATHS = [
@@ -64,7 +66,13 @@ def find_msbuild():
     return None
 
 
-def build_project(configuration="Release", platform="x64", clean=False, verbose=False):
+def get_build_output_path(configuration):
+    """MSBuild が出力する実行ファイルのパスを取得"""
+    suffix = f"_{configuration}" if configuration.endswith("_PGO") else ""
+    return PROJECT_ROOT / "bin" / f"Egaroucid{suffix}.exe"
+
+
+def build_project(configuration=DEFAULT_CONFIGURATION, platform="x64", clean=False, verbose=False):
     """プロジェクトをビルド"""
     # MSBuild を検索
     msbuild_path = find_msbuild()
@@ -88,7 +96,7 @@ def build_project(configuration="Release", platform="x64", clean=False, verbose=
     ]
     
     if clean:
-        cmd.append("/t:Clean,Build")
+        cmd.append("/t:Rebuild")
     else:
         cmd.append("/t:Build")
     
@@ -105,18 +113,18 @@ def build_project(configuration="Release", platform="x64", clean=False, verbose=
         result = subprocess.run(cmd, cwd=str(PROJECT_ROOT), check=False)
         
         if result.returncode == 0:
-            print("\n✓ ビルド成功")
-            
-            # 出力ファイルの確認
-            suffix = f"_{configuration}" if configuration.endswith("_PGO") else ""
-            output_file = PROJECT_ROOT / "bin" / f"Egaroucid{suffix}.exe"
+            output_file = get_build_output_path(configuration)
+            if configuration.endswith("_PGO") and not output_file.is_file():
+                print(f"エラー: ビルド成果物が見つかりません: {output_file}")
+                return False
+            print("\n[OK] ビルド成功")
             if output_file.exists():
                 print(f"出力: {output_file}")
                 print(f"サイズ: {output_file.stat().st_size:,} bytes")
             
             return True
         else:
-            print(f"\n✗ ビルド失敗 (終了コード: {result.returncode})")
+            print(f"\n[ERROR] ビルド失敗 (終了コード: {result.returncode})")
             return False
     
     except Exception as e:
@@ -131,9 +139,9 @@ def main():
     
     parser.add_argument(
         "-c", "--configuration",
-        choices=["Debug", "Release", *GUI_VARIANTS, *(f"{v}_PGO" for v in GUI_VARIANTS)],
-        default="Release",
-        help="ビルド構成 (デフォルト: Release)"
+        choices=["Debug", "Release", *GUI_VARIANTS, *PGO_CONFIGURATIONS],
+        default=DEFAULT_CONFIGURATION,
+        help="ビルド構成 (デフォルト: %(default)s)"
     )
     
     parser.add_argument(
