@@ -1,0 +1,89 @@
+AVX2 available
+Version Melody dev-2026-12-21 12h30 eval_cache
+Version Evaluation FM_R16i16 2026-05-28
+Number of threads: 32
+Size hashTable: 2^25
+D:\github\othello\Egaroucid\bin\problem\ffo40-59.txt
+ 20@100  A2 == +38  Pv : A2 b1 C1 pa B6 c7 
+Ts : 00:00:00.04   Tm : 00:00:00.04
+nodes :     11 914 477
+speed :        277 080 kN/s
+ 22@100  H4 == +0  Pv : H4 a3 A2 g6 G5 h5 
+Ts : 00:00:00.13   Tm : 00:00:00.13
+nodes :     29 456 528
+speed :        215 011 kN/s
+ 22@100  G2 == +6  Pv : G2 h1 C2 g1 F1 d2 
+Ts : 00:00:00.10   Tm : 00:00:00.10
+nodes :     37 146 366
+speed :        347 162 kN/s
+ 23@100  C7 == -12  Pv : C7 h4 H5 b8 B7 a8 
+Ts : 00:00:00.12   Tm : 00:00:00.12
+nodes :     37 856 361
+speed :        307 775 kN/s
+ 23@100  D2 == -14  Pv : D2 g5 B8 a3 B7 a8 
+Ts : 00:00:00.11   Tm : 00:00:00.11
+nodes :     29 772 557
+speed :        258 891 kN/s
+ 24@100  B2 == +6  Pv : B2 c1 G5 h4 H6 g4 
+Ts : 00:00:00.59   Tm : 00:00:00.59
+nodes :    415 987 603
+speed :        701 496 kN/s
+ 24@100  B3 == -8  Pv : B3 c1 B1 a3 B7 g7 
+Ts : 00:00:00.23   Tm : 00:00:00.23
+nodes :     75 815 021
+speed :        318 550 kN/s
+ 25@100  G2 == +4  Pv : G2 b8 B7 a2 A5 b2 
+Ts : 00:00:00.18   Tm : 00:00:00.18
+nodes :     39 818 859
+speed :        218 784 kN/s
+ 25@100  F6 == +28  Pv : F6 g5 G3 f2 H4 h5 
+Ts : 00:00:00.62   Tm : 00:00:00.62
+nodes :    156 224 210
+speed :        251 164 kN/s
+ 26@100  E1 == +16  Pv : E1 h4 G6 h6 H5 g4 
+Ts : 00:00:01.20   Tm : 00:00:01.20
+nodes :    309 769 299
+speed :        256 431 kN/s
+ 26@100  D8 == +10  Pv : D8 e8 G8 h8 F2 g7 
+Ts : 00:00:01.91   Tm : 00:00:01.91
+nodes :  1 606 015 168
+speed :        837 775 kN/s
+ 27@100  E2 == +6  Pv : E2 h2 G7 f1 H1 h3 
+Ts : 00:00:01.17   Tm : 00:00:01.17
+nodes :    381 976 924
+speed :        324 810 kN/s
+ 27@100  A3 == +0  Pv : A3 f2 E1 f1 C2 b1 
+Ts : 00:00:01.01   Tm : 00:00:01.01
+nodes :    351 244 941
+speed :        347 767 kN/s
+ 28@100  D8 == -2  Pv : D8 b6 D7 a5 A4 c2 
+Ts : 00:00:07.07   Tm : 00:00:07.07
+nodes :  3 417 437 733
+speed :        482 757 kN/s
+ 28@100  C7 == -2  Pv : C7 g6 G5 f6 G4 c8 
+Ts : 00:00:06.92   Tm : 00:00:06.92
+nodes :  5 491 269 150
+speed :        792 619 kN/s
+ 29@100  G6 == +0  Pv : G6 h7 E2 f2 H4 g4 
+Ts : 00:00:18.38   Tm : 00:00:18.38
+nodes : 14 433 830 804
+speed :        785 087 kN/s
+ 29@100  H5 == +2  Pv : H5 h4 H3 d8 C8 c7 
+Ts : 00:00:02.43   Tm : 00:00:02.43
+nodes :  1 267 636 265
+speed :        520 589 kN/s
+ 30@100  A6 == -10  Pv : A6 b5 B4 e2 F2 e1 
+Ts : 00:00:02.93   Tm : 00:00:02.94
+nodes :  1 766 444 590
+speed :        601 035 kN/s
+ 30@100  G1 == +4  Pv : G1 f2 H3 d8 C8 d7 
+Ts : 00:00:03.82   Tm : 00:00:03.82
+nodes :  2 266 344 583
+speed :        593 283 kN/s
+ 34@100  G8 >= +64  Pv : G8 e8 H4 b8 B5 b4 
+Ts : 00:00:00.02   Tm : 00:00:00.02
+nodes :        549 400
+speed :         21 976 kN/s
+Total time  : 00:00:49.08
+Total nodes : 32 126 510 839
+N/s         : 654 494 373
