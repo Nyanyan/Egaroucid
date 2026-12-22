@@ -56,7 +56,7 @@ Source: "{#EGAROUCID_AVX512_AMD_EXE}"; DestDir: "{app}"; Flags: ignoreversion; C
 Source: "{#EGAROUCID_GENERIC_EXE}"; DestDir: "{app}"; Flags: ignoreversion; Check: ShouldInstall_GENERIC
 Source: "{#EGAROUCID_RELEASE_DIR}\files\LICENSE"; DestDir: "{app}";
 Source: "{#EGAROUCID_RELEASE_DIR}\files\resources\*"; DestDir: "{app}\resources"; Flags: recursesubdirs;
-Source: "{#EGAROUCID_RELEASE_DIR}\files\AppData\Egaroucid\*"; DestDir: "{userappdata}\Local\Egaroucid"; Flags: recursesubdirs;
+Source: "{#EGAROUCID_RELEASE_DIR}\files\AppData\Egaroucid\*"; DestDir: "{localappdata}\Egaroucid"; Flags: recursesubdirs;
 Source: "{#EGAROUCID_RELEASE_DIR}\files\Documents\Egaroucid\*"; DestDir: "{userdocs}\Egaroucid"; Flags: recursesubdirs;
 ; NOTE: Don't use "Flags: ignoreversion" on any shared system files
 
@@ -175,9 +175,9 @@ begin
   CheckInstalledFile(ExpandConstant('{app}\resources\openings\japanese\openings.txt'), MissingPaths);
   CheckInstalledFile(ExpandConstant('{app}\resources\xot\openingslarge.txt'), MissingPaths);
 
-  CheckInstalledFile(ExpandConstant('{userappdata}\Local\Egaroucid\version.txt'), MissingPaths);
-  CheckInstalledFile(ExpandConstant('{userappdata}\Local\Egaroucid\ai_settings\README.txt'), MissingPaths);
-  CheckInstalledFile(ExpandConstant('{userappdata}\Local\Egaroucid\display_settings\README.txt'), MissingPaths);
+  CheckInstalledFile(ExpandConstant('{localappdata}\Egaroucid\version.txt'), MissingPaths);
+  CheckInstalledFile(ExpandConstant('{localappdata}\Egaroucid\ai_settings\README.txt'), MissingPaths);
+  CheckInstalledFile(ExpandConstant('{localappdata}\Egaroucid\display_settings\README.txt'), MissingPaths);
 
   CheckInstalledFile(ExpandConstant('{userdocs}\Egaroucid\book.egbk3'), MissingPaths);
   CheckInstalledFile(ExpandConstant('{userdocs}\Egaroucid\empty_book.egbk3'), MissingPaths);
