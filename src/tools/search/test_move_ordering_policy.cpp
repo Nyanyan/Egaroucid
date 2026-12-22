@@ -9,6 +9,15 @@ void require(bool condition, const char *message) {
     if (!condition) throw std::runtime_error(message);
 }
 
+int expected_main_leaf(Search *search) {
+#ifdef EGAROUCID_NNUE
+    return nnue::evaluate<SEARCH_SCORE_SCALE>(search->board.player, search->board.opponent,
+        HW2 - search->n_discs, mid_evaluate_raw(search));
+#else
+    return mid_evaluate_diff<SEARCH_SCORE_SCALE>(search);
+#endif
+}
+
 void clear_search_tables() {
     transposition_table.init();
     // The exact endgame cache is thread-local and survives main TT resets.
@@ -45,6 +54,7 @@ int main(int argc, char **argv) {
         require(load_eval_move_ordering_aux_file((resources + "/decay_half16.egev2").c_str(), false), "Decay bank");
         Search reference(&board, MPC_100_LEVEL, false, false);
         const int ordinary = mid_evaluate_diff(&reference);
+        const int main_leaf = expected_main_leaf(&reference);
         require(load_eval_file((resources + "/offset0_16.egev2").c_str(), false), "Offset reference");
         const int offset = mid_evaluate_diff(&reference);
         require(load_eval_file((resources + "/decay_half16.egev2").c_str(), false), "Decay reference");
@@ -75,7 +85,7 @@ int main(int argc, char **argv) {
                 : item.model == Move_ordering_model::primary ? offset : decay;
             require(search.move_ordering_policy.static_model == item.model, "root chooses expected model");
             require(mid_evaluate_for_ordering(&search) == expected, "static evaluation matches independent model");
-            require(mid_evaluate_for_search(&search) == ordinary, "main leaves stay ordinary");
+            require(mid_evaluate_for_search(&search) == main_leaf, "main leaves stay ordinary");
             {
                 Move_ordering_eval_scope scope(search, 5, false);
                 require(!search_uses_separate_shallow_evaluation(&search), "automatic auxiliary evaluation is endgame-only");
@@ -107,7 +117,7 @@ int main(int argc, char **argv) {
                 }
             }
             require(search.use_multi_thread && !search_uses_separate_shallow_evaluation(&search), "scope restores main search");
-            require(mid_evaluate_for_search(&search) == ordinary, "main leaves restored");
+            require(mid_evaluate_for_search(&search) == main_leaf, "main leaves restored");
             int lower = -64, upper = 64;
             require(transposition_table.get_bounds(&search, hash, 5, &lower, &upper), "main TT remains accessible");
             require(lower == (item.auxiliary && item.sharing ? 13 : 11), "isolated write preserves ordinary bounds");
@@ -159,7 +169,7 @@ int main(int argc, char **argv) {
         eval_move_ordering_auto_enabled = true;
         search.configure_move_ordering(40, true);
         require(!search_uses_separate_ordering_evaluation(&search), "disabled builds retain ordinary ordering");
-        require(mid_evaluate_for_search(&search) == mid_evaluate_diff(&search), "disabled builds retain ordinary leaves");
+        require(mid_evaluate_for_search(&search) == expected_main_leaf(&search), "disabled builds retain ordinary leaves");
         std::cout << "PASS disabled_policy\n";
 #endif
     } catch (const std::exception &error) {

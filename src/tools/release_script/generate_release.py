@@ -24,6 +24,8 @@ VERSION_UNDERBAR = VERSION_DOT.replace('.', '_')
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 FORMAT_FILES_DIR = os.path.join(SCRIPT_DIR, 'format_files')
 COMMON_FILES_IN_DIR = FORMAT_FILES_DIR + '/0_common_files'
+# Ship the same base evaluation, residual network and ordering models used by the engine and PGO.
+ENGINE_RESOURCES = os.path.abspath(os.path.join(SCRIPT_DIR, '../../../bin/resources'))
 DST_ROOT = os.path.abspath(os.path.join(SCRIPT_DIR, '../../../release'))
 CONSOLE_DST_ROOT = DST_ROOT + '/' + VERSION_UNDERBAR + '_console'
 GUI_DST_ROOT = DST_ROOT + '/' + VERSION_UNDERBAR + '_gui'
@@ -40,7 +42,8 @@ def copy_common_files(correct_task_type, dst_dir_root):
     for task_type, filename, dst_dir in common_files_tasks: 
         if task_type != correct_task_type:
             continue
-        common_file_in_dir = COMMON_FILES_IN_DIR + '/' + filename
+        source = ENGINE_RESOURCES if filename.endswith(('.egev2', '.egev', '.egnn', '.egnh')) else COMMON_FILES_IN_DIR
+        common_file_in_dir = os.path.join(source, filename)
         common_file_dst_dir = dst_dir_root + '/' + dst_dir
         if os.path.isfile(common_file_in_dir):
             os.makedirs(common_file_dst_dir, exist_ok=True) # ensure parent directory exists

@@ -70,7 +70,7 @@ inline bool end_nws_cancellation_requested(Search *search, const Search_cancella
 // Only the entry from simple carries a mask. Passes and deeper calls use
 // the ordinary specialization, with no check for a reusable mask.
 template<bool KnownSix = false>
-[[gnu::noinline]] int nega_alpha_end_fast_nws(Search *search, int alpha, const bool skipped,
+EGAROUCID_NOINLINE int nega_alpha_end_fast_nws(Search *search, int alpha, const bool skipped,
         const Search_cancellation_context &cancellation, uint64_t legal = LEGAL_UNDEFINED) {
 #else
 int nega_alpha_end_fast_nws(Search *search, int alpha, const bool skipped, const Search_cancellation_context &cancellation) {

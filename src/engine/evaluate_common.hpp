@@ -9,6 +9,7 @@
 */
 
 #pragma once
+#include <bit>
 #include <cstring>
 #include <iostream>
 #include <string>
@@ -428,4 +429,16 @@ inline std::vector<int16_t> load_unzip_egev2(const char* file, bool show_log, bo
     free(unzipped_params);
     if (progress) progress->update(50);
     return res;
+}
+
+template<int Scale = 1>
+inline int round_pattern_score(int score) {
+    constexpr int step = STEP / Scale;
+#if USE_PATTERN_EVAL_PACKED64 || USE_PATTERN_EVAL_AUTO
+    if constexpr (step > 1 && (step & (step - 1)) == 0) {
+        // With an arithmetic shift, decrease the positive bias by one for negative scores.
+        return (score + step / 2 + (score >> 31)) >> std::countr_zero(unsigned(step));
+    }
+#endif
+    return (score + (score >= 0 ? step / 2 : -(step / 2))) / step;
 }

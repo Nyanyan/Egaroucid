@@ -23,8 +23,8 @@
     -DEGAROUCID_SCORE_SCALE=1|2|4 : search units per disc (default 1)
     -DIS_GGS_TOURNAMENT -DIS_GGS_3MIN : 3-minute tournament defaults, including INCLUDE_GGS.
                          Each -D switch accepts 1 (on) or 0 (off).
-    -DEGAROUCID_LARGE_PAGES : transposition table and evaluation tables in 2 MiB large pages
-                              (Windows, needs "Lock pages in memory", see large_pages.hpp)
+    -DEGAROUCID_NNUE=0 : pattern-only comparison build
+    -DEGAROUCID_LARGE_PAGES=0 : disable the Windows GGS large pages requirement (see large_pages.hpp)
 */
 
 #pragma once
@@ -44,6 +44,32 @@
     #endif
 #endif
 
+// Native builds use the shipped residual network and its MPC head. Web has
+// its own engine. Keep the pattern-only and custom evaluation experiments.
+#if !defined(HAS_NO_AVX2) && (defined(HAS_ARM_PROCESSOR) || defined(HAS_32_BIT_OS) || defined(__aarch64__) || \
+    defined(_M_ARM64) || defined(__arm__) || defined(_M_ARM) || defined(__i386__) || defined(_M_IX86))
+    #define HAS_NO_AVX2 1
+#endif
+#ifdef HAS_NO_AVX2
+    #define EGAROUCID_SIMD_BUILD 0
+#else
+    #define EGAROUCID_SIMD_BUILD 1
+#endif
+#if defined(__EMSCRIPTEN__)
+    #undef EGAROUCID_NNUE
+#elif defined(EGAROUCID_NNUE)
+    #if !EGAROUCID_NNUE
+        #undef EGAROUCID_NNUE
+    #endif
+#elif !defined(USE_NNUE_EVALUATION) && !defined(EGAROUCID_EVAL_NNUE_PATTERNS)
+    #define EGAROUCID_NNUE 1
+    // The optional W512 network is distributed separately.
+    #if !defined(EGAROUCID_NNUE_MAX_WIDTH) && !defined(EGAROUCID_NNUE_LEAF_LARGE) && !defined(EGAROUCID_NNUE_LARGE_PV) && \
+        !defined(EGAROUCID_NNUE_LARGE_PV_NEAR) && !defined(EGAROUCID_NNUE_LARGE_NWS)
+        #define EGAROUCID_NNUE_MAX_WIDTH 256
+    #endif
+#endif
+
 #if EGAROUCID_GGS3_PROFILE
     // These switches are tested with #ifdef downstream. Translate explicit
     // -D...=0 overrides to absence before any dependent defaults are set.
@@ -51,38 +77,6 @@
         #define INCLUDE_GGS 1
     #elif !INCLUDE_GGS
         #undef INCLUDE_GGS
-    #endif
-    #ifndef EGAROUCID_NNUE
-        #define EGAROUCID_NNUE 1
-    #elif !EGAROUCID_NNUE
-        #undef EGAROUCID_NNUE
-    #endif
-    #ifndef EGAROUCID_LARGE_PAGES
-        #define EGAROUCID_LARGE_PAGES 1
-    #elif !EGAROUCID_LARGE_PAGES
-        #undef EGAROUCID_LARGE_PAGES
-    #endif
-
-    #ifdef EGAROUCID_NNUE
-        #ifndef EGAROUCID_NNUE_SCOPE
-            #define EGAROUCID_NNUE_SCOPE 1
-        #endif
-        #ifndef EGAROUCID_NNUE_LAZY
-            #define EGAROUCID_NNUE_LAZY 6
-        #endif
-        #ifndef EGAROUCID_NNUE_LAZY_MPC
-            #define EGAROUCID_NNUE_LAZY_MPC 6
-        #endif
-        #ifndef EGAROUCID_NNUE_PACKED_W128_SUM
-            #define EGAROUCID_NNUE_PACKED_W128_SUM 1
-        #endif
-        #ifndef EGAROUCID_NNUE_W128_VPDPBUSD
-            #define EGAROUCID_NNUE_W128_VPDPBUSD 1
-        #endif
-    #endif
-
-    #ifndef EGAROUCID_LOOKAHEAD_PASS_FIX
-        #define EGAROUCID_LOOKAHEAD_PASS_FIX 1
     #endif
     #ifndef EGAROUCID_GGS3_MID_EXTRA_MSEC
         #define EGAROUCID_GGS3_MID_EXTRA_MSEC 5000
@@ -95,19 +89,47 @@
     #endif
 #endif
 
+#ifdef _MSC_VER
+    #define EGAROUCID_NOINLINE __declspec(noinline)
+    #define EGAROUCID_FORCE_INLINE __forceinline
+#else
+    #define EGAROUCID_NOINLINE [[gnu::noinline]]
+    #define EGAROUCID_FORCE_INLINE [[gnu::always_inline]]
+#endif
+
+// Search and evaluation optimizations are independent of the game clock.
+#ifdef EGAROUCID_NNUE
+    #ifndef EGAROUCID_NNUE_LAZY
+        #define EGAROUCID_NNUE_LAZY 6
+    #endif
+    #ifndef HAS_NO_AVX2
+        #ifndef EGAROUCID_NNUE_PACKED_W128_SUM
+            #define EGAROUCID_NNUE_PACKED_W128_SUM 1
+        #endif
+        // The actual dot product is selected once at model load on portable AVX2 builds.
+        #if !defined(EGAROUCID_NNUE_W128_VPDPBUSD) && (defined(__AVXVNNI__) || (defined(__AVX512VNNI__) && defined(__AVX512VL__)) || \
+            (defined(_MSC_VER) && _MSC_VER >= 1930) || (defined(__clang__) && __clang_major__ >= 14) || (defined(__GNUC__) && __GNUC__ >= 12))
+            #define EGAROUCID_NNUE_W128_VPDPBUSD 1
+        #endif
+    #endif
+#endif
+#ifndef EGAROUCID_LOOKAHEAD_PASS_FIX
+#define EGAROUCID_LOOKAHEAD_PASS_FIX 1
+#endif
+
 #ifndef EGAROUCID_W7_END6_REUSE_NOINLINE
-#define EGAROUCID_W7_END6_REUSE_NOINLINE EGAROUCID_GGS3_PROFILE
+#define EGAROUCID_W7_END6_REUSE_NOINLINE 1
 #endif
 static_assert(EGAROUCID_W7_END6_REUSE_NOINLINE == 0 || EGAROUCID_W7_END6_REUSE_NOINLINE == 1);
 
 #ifndef EGAROUCID_W7_TT_GET_COMPACT4
-#define EGAROUCID_W7_TT_GET_COMPACT4 EGAROUCID_GGS3_PROFILE
+#define EGAROUCID_W7_TT_GET_COMPACT4 1
 #endif
 static_assert(EGAROUCID_W7_TT_GET_COMPACT4 == 0 || EGAROUCID_W7_TT_GET_COMPACT4 == 1);
 
 
 #ifndef EGAROUCID_SKIP_SINGLE_AND_PASS
-#define EGAROUCID_SKIP_SINGLE_AND_PASS EGAROUCID_GGS3_PROFILE
+#define EGAROUCID_SKIP_SINGLE_AND_PASS 1
 #endif
 // Half width in discs. Zero preserves the ordinary root aspiration window.
 #ifndef EGAROUCID_EXACT100_ASPIRATION
@@ -125,35 +147,35 @@ static_assert(EGAROUCID_EXACT100_STEP == 0 || EGAROUCID_EXACT100_STEP == 1);
 static_assert(EGAROUCID_NNUE_W128_VPDPBUSD == 0 || EGAROUCID_NNUE_W128_VPDPBUSD == 1);
 
 #ifndef EGAROUCID_MPC_ERR_LUT
-#define EGAROUCID_MPC_ERR_LUT EGAROUCID_GGS3_PROFILE
+#define EGAROUCID_MPC_ERR_LUT 1
 #endif
 static_assert(EGAROUCID_MPC_ERR_LUT == 0 || EGAROUCID_MPC_ERR_LUT == 1);
 
 #ifndef EGAROUCID_END_LAST4_ISOLATED_SKIP
-#define EGAROUCID_END_LAST4_ISOLATED_SKIP EGAROUCID_GGS3_PROFILE
+#define EGAROUCID_END_LAST4_ISOLATED_SKIP EGAROUCID_SIMD_BUILD
 #endif
 static_assert(EGAROUCID_END_LAST4_ISOLATED_SKIP == 0 || EGAROUCID_END_LAST4_ISOLATED_SKIP == 1);
 
 #ifndef EGAROUCID_NWS_CHILD_TT_PREFETCH
-#define EGAROUCID_NWS_CHILD_TT_PREFETCH EGAROUCID_GGS3_PROFILE
+#define EGAROUCID_NWS_CHILD_TT_PREFETCH EGAROUCID_SIMD_BUILD
 #endif
 static_assert(EGAROUCID_NWS_CHILD_TT_PREFETCH == 0 || EGAROUCID_NWS_CHILD_TT_PREFETCH == 1);
 
 #ifndef EGAROUCID_TT_SINGLE_SCAN
-#define EGAROUCID_TT_SINGLE_SCAN EGAROUCID_GGS3_PROFILE
+#define EGAROUCID_TT_SINGLE_SCAN 1
 #endif
 static_assert(EGAROUCID_TT_SINGLE_SCAN == 0 || EGAROUCID_TT_SINGLE_SCAN == 1);
 
 #ifndef EGAROUCID_ETC_CHILD_PREFETCH
-#define EGAROUCID_ETC_CHILD_PREFETCH EGAROUCID_GGS3_PROFILE
+#define EGAROUCID_ETC_CHILD_PREFETCH EGAROUCID_SIMD_BUILD
 #endif
 static_assert(EGAROUCID_ETC_CHILD_PREFETCH == 0 || EGAROUCID_ETC_CHILD_PREFETCH == 1);
 
 #ifndef EGAROUCID_END_ESC
-#define EGAROUCID_END_ESC EGAROUCID_GGS3_PROFILE
+#define EGAROUCID_END_ESC 1
 #endif
 #ifndef EGAROUCID_END_ESC_SKIP_CHILD_SC
-#define EGAROUCID_END_ESC_SKIP_CHILD_SC EGAROUCID_GGS3_PROFILE
+#define EGAROUCID_END_ESC_SKIP_CHILD_SC 1
 #endif
 static_assert(EGAROUCID_END_ESC == 0 || EGAROUCID_END_ESC == 1);
 static_assert(EGAROUCID_END_ESC_SKIP_CHILD_SC == 0 || EGAROUCID_END_ESC_SKIP_CHILD_SC == 1);
@@ -275,13 +297,21 @@ static_assert(EGAROUCID_MO_NNUE_CLOSE_DELTA >= 0);
 #define EGAROUCID_NNUE_LAZY_MPC EGAROUCID_NNUE_LAZY
 #endif
 
-// EGAROUCID_LARGE_PAGES = both parts; a build may define only EGAROUCID_LARGE_PAGES_TT or EGAROUCID_LARGE_PAGES_EVAL
+// Only Windows GGS builds may require locked memory. Allocation is strict:
+// the tournament engine must not silently switch to ordinary pages.
+#if !defined(_WIN32) || !(INCLUDE_GGS || IS_GGS_TOURNAMENT) || (defined(EGAROUCID_LARGE_PAGES) && !EGAROUCID_LARGE_PAGES)
+    #undef EGAROUCID_LARGE_PAGES
+    #undef EGAROUCID_LARGE_PAGES_TT
+    #undef EGAROUCID_LARGE_PAGES_EVAL
+#elif !defined(EGAROUCID_LARGE_PAGES_TT) && !defined(EGAROUCID_LARGE_PAGES_EVAL) && !defined(EGAROUCID_LARGE_PAGES)
+    #define EGAROUCID_LARGE_PAGES 1
+#endif
 #ifdef EGAROUCID_LARGE_PAGES
-    #ifndef EGAROUCID_LARGE_PAGES_TT
-        #define EGAROUCID_LARGE_PAGES_TT
+    #if !defined(EGAROUCID_LARGE_PAGES_TT) && (!defined(USE_CLUSTERED_TT) || USE_CLUSTERED_TT)
+        #define EGAROUCID_LARGE_PAGES_TT 1
     #endif
     #ifndef EGAROUCID_LARGE_PAGES_EVAL
-        #define EGAROUCID_LARGE_PAGES_EVAL
+        #define EGAROUCID_LARGE_PAGES_EVAL 1
     #endif
 #endif
 
@@ -300,26 +330,20 @@ static_assert(EGAROUCID_MO_NNUE_CLOSE_DELTA >= 0);
 // EGAROUCID_NNUE_PATTERNS12 restores the 12-pattern NNUE; its weights are in bin/resources/unused/nnue12_20261104/
 // (copy them to bin/resources/ to run that build).
 #if defined(EGAROUCID_NNUE) && !defined(EGAROUCID_NNUE_PATTERNS12)
-    #if EGAROUCID_GGS3_PROFILE
-        #ifndef EGAROUCID_NNUE_PATTERNS16
-            #define EGAROUCID_NNUE_PATTERNS16 1
-        #elif !EGAROUCID_NNUE_PATTERNS16
-            #undef EGAROUCID_NNUE_PATTERNS16
+    #ifndef EGAROUCID_NNUE_PATTERNS16
+        #define EGAROUCID_NNUE_PATTERNS16 1
+    #elif !EGAROUCID_NNUE_PATTERNS16
+        #undef EGAROUCID_NNUE_PATTERNS16
+    #endif
+    // Generic uses the network's file-order rows, indexed directly from the board.
+    #if defined(HAS_NO_AVX2)
+        #undef EGAROUCID_NNUE_REUSE16
+    #elif !defined(EGAROUCID_NNUE_REUSE16)
+        #ifdef EGAROUCID_NNUE_PATTERNS16
+            #define EGAROUCID_NNUE_REUSE16 1
         #endif
-        #ifndef EGAROUCID_NNUE_REUSE16
-            #ifdef EGAROUCID_NNUE_PATTERNS16
-                #define EGAROUCID_NNUE_REUSE16 1
-            #endif
-        #elif !EGAROUCID_NNUE_REUSE16
-            #undef EGAROUCID_NNUE_REUSE16
-        #endif
-    #else
-        #ifndef EGAROUCID_NNUE_PATTERNS16
-            #define EGAROUCID_NNUE_PATTERNS16
-        #endif
-        #ifndef EGAROUCID_NNUE_REUSE16
-            #define EGAROUCID_NNUE_REUSE16
-        #endif
+    #elif !EGAROUCID_NNUE_REUSE16
+        #undef EGAROUCID_NNUE_REUSE16
     #endif
 #endif
 #if defined(EGAROUCID_NNUE_PATTERNS12) && (defined(EGAROUCID_NNUE_PATTERNS16) || defined(EGAROUCID_NNUE_REUSE16))
@@ -333,7 +357,7 @@ static_assert(EGAROUCID_MO_NNUE_CLOSE_DELTA >= 0);
 // EGAROUCID_NNUE_MPC_SEPARATE (the separate uncertainty network) or one of the options without it is defined
 #if defined(EGAROUCID_NNUE) && !defined(EGAROUCID_NNUE_MPC_DUAL) && !defined(EGAROUCID_NNUE_MPC_SEPARATE) && \
     !defined(EGAROUCID_NNUE_MPC_UNCERTAINTY) && !defined(EGAROUCID_NNUE_NO_MPC_UNCERTAINTY) && !defined(EGAROUCID_NNUE_NO_MPC_NET)
-    #define EGAROUCID_NNUE_MPC_DUAL
+    #define EGAROUCID_NNUE_MPC_DUAL 1
 #endif
 #if defined(EGAROUCID_NNUE_MPC_DUAL) && defined(EGAROUCID_NNUE_MPC_SEPARATE)
     #error "EGAROUCID_NNUE_MPC_DUAL and EGAROUCID_NNUE_MPC_SEPARATE are both defined"
@@ -383,7 +407,7 @@ static_assert(EGAROUCID_MO_NNUE_CLOSE_DELTA >= 0);
 #if defined(EGAROUCID_NNUE_PATTERNS16) && defined(EGAROUCID_EVAL_NNUE_PATTERNS)
     #error "The 16-pattern NNUE uses the production pattern layout"
 #endif
-#if defined(EGAROUCID_NNUE) && !defined(EGAROUCID_NNUE_REUSE16) && (!defined(EGAROUCID_EVAL_NNUE_PATTERNS) || defined(EGAROUCID_NNUE_SEPARATE_LANES))
+#if defined(EGAROUCID_NNUE) && !defined(HAS_NO_AVX2) && !defined(EGAROUCID_NNUE_REUSE16) && (!defined(EGAROUCID_EVAL_NNUE_PATTERNS) || defined(EGAROUCID_NNUE_SEPARATE_LANES))
     #define EGAROUCID_NNUE_OWN_LANES
 #endif
 
@@ -394,7 +418,7 @@ static_assert(EGAROUCID_MO_NNUE_CLOSE_DELTA >= 0);
     @brief Option
 */
 // use SIMD
-#ifndef HAS_NO_AVX2 // SIMD build
+#if EGAROUCID_SIMD_BUILD
     #define USE_SIMD true
     // #define HAS_AVX512
     #ifdef HAS_AVX512 // AVX512 build
@@ -471,13 +495,8 @@ static_assert(EGAROUCID_MO_NNUE_CLOSE_DELTA >= 0);
         #endif
 
         // CRC32C Hash
-        #if IS_GGS_TOURNAMENT
-            #define USE_CRC32C_HASH true
-            #define USE_CRC32C_HASH_LTT true
-        #else
-            #define USE_CRC32C_HASH false
-            #define USE_CRC32C_HASH_LTT true
-        #endif
+        #define USE_CRC32C_HASH true
+        #define USE_CRC32C_HASH_LTT true
 
         // TT init with SIMD
         #define USE_SIMD_TT_INIT false
@@ -916,22 +935,17 @@ static_assert(EGAROUCID_YBWC_SPIN_US >= 0);
 // failed low use the whole pool well: with YBWC_RETRY_SHARED_SPLIT, the
 // midgame took about 0.93 times the time of the 14-task cap at both 20 and
 // 28 threads.
-#if IS_GGS_TOURNAMENT
-    #ifndef YBWC_MID_MAX_SPLIT_TASKS
-        #if USE_YBWC_IDLE_JOIN
-            #define YBWC_MID_MAX_SPLIT_TASKS THREAD_SIZE_INF
-        #elif USE_YBWC_HELPFUL_MASTER
-            #define YBWC_MID_MAX_SPLIT_TASKS 14
-        #else
-            #define YBWC_MID_MAX_SPLIT_TASKS 9
-        #endif
+#ifndef YBWC_MID_MAX_SPLIT_TASKS
+    #if USE_YBWC_IDLE_JOIN
+        #define YBWC_MID_MAX_SPLIT_TASKS THREAD_SIZE_INF
+    #elif USE_YBWC_HELPFUL_MASTER
+        #define YBWC_MID_MAX_SPLIT_TASKS 14
+    #else
+        #define YBWC_MID_MAX_SPLIT_TASKS 9
     #endif
-    #ifndef YBWC_END_PROBE_MAX_SPLIT_TASKS
-        #define YBWC_END_PROBE_MAX_SPLIT_TASKS 9
-    #endif
-#else
-    #define YBWC_MID_MAX_SPLIT_TASKS THREAD_SIZE_INF
-    #define YBWC_END_PROBE_MAX_SPLIT_TASKS THREAD_SIZE_INF
+#endif
+#ifndef YBWC_END_PROBE_MAX_SPLIT_TASKS
+    #define YBWC_END_PROBE_MAX_SPLIT_TASKS 9
 #endif
 
 /*

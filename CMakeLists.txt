@@ -6,9 +6,13 @@ option(BUILD_ENGINE_LIB "Build Egaroucid engine library" OFF)
 option(BUILD_CONSOLE "Build Egaroucid console executable" ON)
 option(BUILD_GUI "Build Egaroucid GUI executable (requires Siv3D)" OFF)
 option(BUILD_SHARED_LIBS "Build shared not static engine library" OFF)
+option(IS_GGS_1MIN "Build the 1-minute GGS tournament profile" OFF)
 option(IS_GGS_3MIN "Build the 3-minute GGS tournament profile" OFF)
-if(IS_GGS_3MIN AND (BUILD_GUI OR NOT BUILD_CONSOLE))
-    message(FATAL_ERROR "IS_GGS_3MIN requires the Console build and excludes the GUI")
+if(IS_GGS_1MIN AND IS_GGS_3MIN)
+    message(FATAL_ERROR "Choose a single GGS tournament profile")
+endif()
+if((IS_GGS_1MIN OR IS_GGS_3MIN) AND (BUILD_GUI OR NOT BUILD_CONSOLE))
+    message(FATAL_ERROR "GGS tournament profiles require the Console build and exclude the GUI")
 endif()
 option(CROSS_COMPILE "Do not use host compiler optimizations" OFF)
 option(INCLUDE_FLIPSIGHT "Enable the FlipSight bot API client in the console" OFF)
@@ -36,14 +40,22 @@ endif()
 
 # No AVX2 option
 option(HAS_NO_AVX2 "turn on Generic build" OFF)
-if(HAS_NO_AVX2)
-    add_compile_definitions(HAS_NO_AVX2)
-endif()
-
 # ARM processors option
 option(HAS_ARM_PROCESSOR "turn on build for ARM processors" OFF)
 if(HAS_ARM_PROCESSOR)
     add_compile_definitions(HAS_ARM_PROCESSOR)
+endif()
+
+# 32-bit builds and ARM use the scalar backend.
+option(HAS_32_BIT_OS "turn on build for 32bit OS" OFF)
+if(HAS_32_BIT_OS)
+    add_compile_definitions(HAS_32_BIT_OS)
+endif()
+if(HAS_ARM_PROCESSOR OR HAS_32_BIT_OS OR CMAKE_SIZEOF_VOID_P EQUAL 4 OR CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm|ARM|aarch64|AARCH64)")
+    set(HAS_NO_AVX2 ON)
+endif()
+if(HAS_NO_AVX2)
+    add_compile_definitions(HAS_NO_AVX2)
 endif()
 
 # AMD Optimization
@@ -57,12 +69,6 @@ if(HAS_AMD_PROCESSOR)
             add_compile_options(-mno-gather)
         endif()
     endif()
-endif()
-
-# 32bit option
-option(HAS_32_BIT_OS "turn on build for 32bit OS" OFF)
-if(HAS_32_BIT_OS)
-    add_compile_definitions(HAS_32_BIT_OS)
 endif()
 
 # AVX512 option
@@ -96,8 +102,8 @@ if(MSVC)
     if(CMAKE_CONFIGURATION_TYPES)
         message(STATUS "Multi-config generator detected. Use '--config Release' to avoid Debug builds.")
     endif()
-elseif(CROSS_COMPILE)
-    # When cross compiling, do not tune for the architecture being built on
+elseif(CROSS_COMPILE OR HAS_NO_AVX2)
+    # Avoid host-specific vector instructions in Generic builds.
     add_compile_options(-O2 -pthread)
 elseif(APPLE)
     # Keep the historical local optimization defaults for non-MSVC builds.
@@ -109,6 +115,15 @@ else()
         add_compile_options(-O2 -mtune=native -pthread)
     else()
         add_compile_options(-O2 -mtune=native -march=native -pthread)
+    endif()
+endif()
+
+# Library-only and cross builds do not use -march=native. Set the minimum
+# instruction set of the selected x86 backend explicitly, as MSVC does above.
+if(NOT MSVC AND NOT HAS_NO_AVX2)
+    add_compile_options(-mavx2 -mfma -mbmi -mbmi2 -mpopcnt)
+    if(HAS_AVX512)
+        add_compile_options(-mavx512f -mavx512vl -mavx512bw -mavx512dq -mavx512cd)
     endif()
 endif()
 
@@ -135,10 +150,18 @@ endif()
 
 if(BUILD_CONSOLE)
     add_executable(Egaroucid_for_Console.out ./src/Egaroucid_for_Console.cpp)
-    if(IS_GGS_3MIN)
-        target_compile_definitions(Egaroucid_for_Console.out PRIVATE INCLUDE_GGS IS_GGS_TOURNAMENT IS_GGS_3MIN)
+    if(IS_GGS_1MIN OR IS_GGS_3MIN)
+        target_compile_definitions(Egaroucid_for_Console.out PRIVATE INCLUDE_GGS IS_GGS_TOURNAMENT)
+        if(IS_GGS_3MIN)
+            target_compile_definitions(Egaroucid_for_Console.out PRIVATE IS_GGS_3MIN)
+        endif()
         if(WIN32)
             target_link_libraries(Egaroucid_for_Console.out PRIVATE ws2_32)
+            if(MSVC)
+                target_link_options(Egaroucid_for_Console.out PRIVATE /STACK:67108864)
+            elseif(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+                target_link_options(Egaroucid_for_Console.out PRIVATE -Wl,--stack,67108864)
+            endif()
         endif()
     endif()
     # Keep the executable beside resources/, including with multi-config generators.

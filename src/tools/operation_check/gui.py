@@ -220,7 +220,7 @@ def check_traditional_chinese_openings(directory):
 
 
 def resources(ctx):
-    for name in ("eval.egev2", "eval_move_ordering_end.egev", "empty_book.egbk3",
+    for name in ("eval.egev2", "nnue.egnn", "nnue_mpc.egnh", "eval_move_ordering_end.egev", "empty_book.egbk3",
                  "img/icon.png", "img/logo.png", "languages/languages.json",
                  "openings/japanese/openings.txt", "openings/english/openings.txt", "xot/openingslarge.txt"):
         path = ctx.args.resources / name

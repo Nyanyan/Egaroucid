@@ -41,6 +41,12 @@ int main(int argc, char **argv) {
 
         fs::copy_file(resources / "decay_half16.egev2", scratch / "decay_half16.egev2", fs::copy_options::overwrite_existing);
         fs::copy_file(resources / "eval.egev2", scratch / "eval.egev2");
+#ifdef EGAROUCID_NNUE
+        fs::copy_file(resources / "nnue.egnn", scratch / "nnue.egnn");
+#ifdef EGAROUCID_NNUE_MPC_DUAL
+        fs::copy_file(resources / "nnue_mpc.egnh", scratch / "nnue_mpc.egnh");
+#endif
+#endif
         fs::current_path(scratch);
         eval_move_ordering_auto_requested = true;
         require(evaluate_init("eval.egev2", end_model.c_str(), false), "bare relative main filename loads adjacent models");

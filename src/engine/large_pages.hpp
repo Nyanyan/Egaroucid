@@ -7,7 +7,7 @@
     @author Takuto Yamana
     @license GPL-3.0-or-later
 
-    -DEGAROUCID_LARGE_PAGES puts the transposition table (EGAROUCID_LARGE_PAGES_TT) and the evaluation
+    Windows GGS builds enable EGAROUCID_LARGE_PAGES by default. It puts the transposition table (EGAROUCID_LARGE_PAGES_TT) and the evaluation
     tables (EGAROUCID_LARGE_PAGES_EVAL: pattern tables, the unflipped-disc table of the feature update, move
     ordering models, NNUE weights) in large pages; either part can also be built alone. A 4 KiB page covers
     128 transposition table entries, so nearly every table lookup misses the TLB (the CPU's cache of address
@@ -58,7 +58,7 @@ inline size_t large_page_size() {
         CloseHandle(token);
         if (!enabled) {
             std::cerr << "[ERROR] [FATAL] large pages: this user does not hold \"Lock pages in memory\" (SeLockMemoryPrivilege). "
-                         "Grant it in secpol.msc (Local Policies > User Rights Assignment) and sign in again, or build without -DEGAROUCID_LARGE_PAGES" << std::endl;
+                         "Grant it in secpol.msc (Local Policies > User Rights Assignment) and sign in again, or build with -DEGAROUCID_LARGE_PAGES=0" << std::endl;
             std::exit(1);
         }
         const size_t page = GetLargePageMinimum();
@@ -85,7 +85,7 @@ inline void *large_page_alloc(size_t bytes, const char *what) {
     if (memory == nullptr) {
         std::cerr << "[ERROR] [FATAL] large pages: cannot get " << rounded / 1024 / 1024 << " MiB for the " << what
                   << " (Windows error " << GetLastError() << "). Free physical memory is too small or too fragmented: "
-                     "use a smaller -hash, close other programs or restart Windows, or build without -DEGAROUCID_LARGE_PAGES" << std::endl;
+                     "use a smaller -hash, close other programs or restart Windows, or build with -DEGAROUCID_LARGE_PAGES=0" << std::endl;
         std::exit(1);
     }
     return memory;

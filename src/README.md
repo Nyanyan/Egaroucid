@@ -73,9 +73,31 @@ cmakeコマンドで、```-DBUILD_GUI=ON```オプションをつけてビルド�
     * ```engine```
     * ```console```
 
-#### NNUE のビルド設定
+#### NNUE と探索の既定設定
 
-x86-64 の AVX2 または AVX-512 版で `-DEGAROUCID_NNUE` を指定すると、既定の16パターン構成では最大幅が512になります。
+`src/engine` を使うGUI、Console、エンジンライブラリでは、通常版もGGS版も16パターンのNNUEを使います。
+`eval.egev2` と同じディレクトリに、幅128の残差モデル `nnue.egnn` と枝刈り用の補助モデル `nnue_mpc.egnh` が必要です。
+配布スクリプトは `bin/resources` からこれらをまとめてコピーします。Web版とそのエンジンを使うLightは対象外です。
+
+中盤の探索末端ではパターン評価にNNUEの補正を加えます。ヌルウィンドウ探索やMPCでは、パターン評価が判定の境界から6石を超えて離れている場合に補正を省く処理があります。
+Consoleの `-v` では `EGAROUCID_NNUE=1`、`-noise` では読み込んだ重みと幅を確認できます。パターン評価だけで比較する場合はコンパイラに `-DEGAROUCID_NNUE=0` を渡します。
+
+| 構成 | 実行する処理 |
+| --- | --- |
+| 全ネイティブ版 | NNUEとMPCの補助モデル、MPC誤差の表引き、置換表の単一走査、PVの手順選択（P51）、終盤の探索結果の再利用 |
+| x86-64 SIMD版 | パターンのインデックスをNNUEと共有し、幅128の重みをまとめて加算。CPUが対応する場合にVPDPBUSDを使用 |
+| Generic・ARM・32ビットx86版 | 盤面からインデックスを求め、同じ重みでスカラー計算 |
+| WindowsのGGS版のみ | Large Pageで置換表と評価テーブルを確保。権限や空きメモリが不足すると起動を中止 |
+
+GGS大会用のConsoleはCMakeで `-DIS_GGS_1MIN=ON` または `-DIS_GGS_3MIN=ON` の一方を指定します。
+3分用の時間配分、先読みのスケジュール、終盤の読み切り制限は3分版だけに適用されます。
+Windowsでは `INCLUDE_GGS` または `IS_GGS_TOURNAMENT` が有効な版で「メモリ内のページのロック」権限が必要です。
+権限のない環境でGGS版を検証する場合は、コンパイル時に `-DEGAROUCID_LARGE_PAGES=0` を渡せます。通常版ではLarge Pageを使いません。
+
+#### 追加の大型モデルを使う場合
+
+x86-64 SIMD版で `-DEGAROUCID_NNUE_MAX_WIDTH=512` を指定すると、大型モデルも読み込みます。
+従来の実験用にコンパイラへ `-DEGAROUCID_NNUE` を明示した場合も、最大幅の既定値は512です。
 主変化探索（PV）の葉では、パターン評価値と探索窓の下限 `alpha` の差が1石以内のときに幅512・隠れ層の幅32の評価ファイル `nnue_large.egnn` を使います。
 差が1石より大きいPVの葉では共有のNNUEを使います。ヌルウィンドウ探索（NWS）では従来どおりの評価を使います。
 
@@ -95,8 +117,6 @@ x86-64 の AVX2 または AVX-512 版で `-DEGAROUCID_NNUE` を指定すると�
 `EGAROUCID_NNUE_LARGE_PV` と `EGAROUCID_NNUE_LARGE_PV_NEAR` の一方を選び、`EGAROUCID_NNUE_LARGE_NWS` と組み合わせられます。`EGAROUCID_NNUE_LEAF_LARGE` と `EGAROUCID_NNUE_NO_LARGE` は、いずれも他の大型評価フラグと併用できません。
 `EGAROUCID_NNUE_MAX_WIDTH` を指定した場合は、その幅が優先されます。最大幅を明示的に256にし、大型評価のフラグを省略すると、共有のNNUEを使います。
 12パターン構成の `EGAROUCID_NNUE_PATTERNS12` では、共有の評価行を使う16パターン構成向けの既定値は適用されません。
-`HAS_NO_AVX2`、ARM、32ビットx86の構成は、このNNUE評価に対応していません。
-MSVC の `cl.exe` では、このNNUE実装が使う `__builtin_bswap64` などの組み込み関数を解決できません。
 
 ### Egaroucid for Web
 

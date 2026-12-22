@@ -11,12 +11,12 @@
 #include <fstream>
 #include "engine/engine_all.hpp"
 
-#if EGAROUCID_GGS3_PROFILE && defined(__clang__) && defined(__MINGW32__) && !defined(EGAROUCID_MIN_STACK_RESERVE)
+#if defined(IS_GGS_TOURNAMENT) && IS_GGS_TOURNAMENT && defined(__clang__) && defined(__MINGW32__) && !defined(EGAROUCID_MIN_STACK_RESERVE)
 // LLVM-MinGW defaults to 1 MiB. Reserve the 64 MiB required by
 // check_thread_stack_reserve even when no --stack option is passed.
 // Define EGAROUCID_MIN_STACK_RESERVE to manage the reserve at link time.
 [[gnu::used, gnu::section(".drectve")]]
-static const char ggs3_stack_reserve[] = " /stack:67108864";
+static const char ggs_stack_reserve[] = " /stack:67108864";
 #endif
 
 #include "console/console_all.hpp"

@@ -5,7 +5,7 @@
 
     Example:
         clang++ -O2 -mtune=native -march=native -pthread -std=c++20 \
-            -DIS_GGS_TOURNAMENT test_ggs_time_management.cpp \
+            -DIS_GGS_TOURNAMENT -DEGAROUCID_LARGE_PAGES=0 test_ggs_time_management.cpp \
             -o test_ggs_time_management.exe
 
     To test the 3-minute selectivity limits with this suite's original clock
@@ -704,6 +704,27 @@ void test_ggs_plan_phases() {
     require(time_management_ggs_phase(28) == Time_management_ggs_phase::late, "28 empties is late");
 }
 
+#if EGAROUCID_GGS3_CLOCK10S_V3_ENABLED
+void test_ggs3_clock_plan() {
+    require_equal((uint64_t)time_management_ggs_plan_weight(32), 1100ULL, "3-minute weight at 32 empties");
+    for (int start : {49, 50}) {
+        uint64_t total = 0;
+        for (int e = start; e >= 29; e -= 2) {
+            total += (uint64_t)time_management_ggs_plan_weight(e);
+            for (uint64_t clock : {3000ULL, 10000ULL, 60000ULL, 180000ULL}) {
+                const auto plan = time_management_ggs_make_plan(e, clock);
+                require(plan.share_msec > 0 && plan.share_msec <= plan.clock10s_v3_cap, "3-minute move cap");
+                require_equal(time_management_ggs_apply_plan(plan, 1000ULL, false), plan.share_msec,
+                              "3-minute allocation uses the planned share");
+            }
+        }
+        require_equal(total, 167000ULL, "3-minute nominal budget");
+    }
+    require_equal(time_management_ggs_make_plan(35, 20000ULL).share_msec, 10350ULL,
+                  "3-minute first exact turn keeps its reserve");
+    require_equal(time_management_ggs_make_plan(28, 20000ULL).share_msec, 0ULL, "late moves are not planned");
+}
+#else
 void test_ggs_plan_shares() {
     require_equal((uint64_t)TIME_MANAGEMENT_GGS_PLAN_EARLY_ENDGAME_WEIGHT, 7000ULL, "early endgame weight");
     require_equal((uint64_t)time_management_ggs_plan_weight(32), 2500ULL, "32 empties weight");
@@ -779,6 +800,8 @@ void test_ggs_plan_application() {
     plan.share_msec = 5000ULL;
     require_equal(time_management_ggs_apply_plan(plan, 800ULL, false), 800ULL, "late moves keep the ordinary allocation");
 }
+
+#endif
 
 void test_ggs_plan_ambiguity_probe_skip() {
     Time_management_ggs_plan plan;
@@ -894,7 +917,7 @@ void test_ybwc_end_split_depth() {
 
 } // namespace
 
-int main() {
+int main(int argc, char **argv) {
     try {
         bit_init();
         mobility_init();
@@ -909,6 +932,13 @@ int main() {
         global_hash_bit_mask = (1U << global_hash_level) - 1;
 #endif
         stability_init();
+#ifdef EGAROUCID_NNUE
+        // The pair-outcome probes also evaluate positions. Run from the checkout
+        // root or supply the resource directory as the first argument.
+        const std::string resources = argc > 1 ? argv[1] : "bin/resources";
+        require(evaluate_init(resources + "/eval.egev2", resources + "/eval_move_ordering_end.egev", false),
+                "initialize the search evaluation");
+#endif
         test_cap_is_continuous_at_reserve();
         test_extra_time_is_not_budgeted_for_normal_search();
         test_pair_outcome_exact_nws_policy();
@@ -929,9 +959,13 @@ int main() {
         test_ybwc_end_split_depth();
         test_3min_endgame_start_limits();
         test_ggs_plan_phases();
+#if EGAROUCID_GGS3_CLOCK10S_V3_ENABLED
+        test_ggs3_clock_plan();
+#else
         test_ggs_plan_shares();
         test_ggs_plan_keeps_late_reserve();
         test_ggs_plan_application();
+#endif
         test_ggs_plan_ambiguity_probe_skip();
         test_ggs_plan_time_limits();
         test_time_limit_grows_with_remaining_time();

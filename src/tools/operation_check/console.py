@@ -68,6 +68,27 @@ def illegal_moves(ctx):
     require(result.stderr.count("[ERROR]") == 4, "Invalid input error count differs")
 
 
+def nnue(ctx):
+    problem = ctx.directory / "midgame.txt"
+    problem.write_text("-------------------XOO----XXXO----XOO-----OXOO------------------ X\n", encoding="ascii")
+    result = ctx.run([ctx.application(), "-noise", "-nobook", "-hash", "18", "-thread", "1",
+                      "-seed", "1", "-dpr", "1", "60", "10", "74", "-solve", problem], cwd=ctx.directory)
+    log = result.stderr
+    require(result.returncode == 0, "NNUE search failed")
+    for flag in ("EGAROUCID_NNUE=1", "EGAROUCID_NNUE_MPC_DUAL=1", "EGAROUCID_MPC_ERR_LUT=1",
+                 "EGAROUCID_TT_SINGLE_SCAN=1", "EGAROUCID_PV_MO_P51=1", "IS_GGS_3MIN=0",
+                 "EGAROUCID_LARGE_PAGES=undef", "EGAROUCID_LARGE_PAGES_TT=undef", "EGAROUCID_LARGE_PAGES_EVAL=undef"):
+        require(flag in log.split(), f"Unexpected default in release build, expected {flag}")
+    require("NNUE loaded " in log and "width 128 int8 scope 1" in log and "NNUE uncertainty head loaded " in log,
+            "Missing W128 residual network or MPC head")
+    if "HAS_NO_AVX2=1" in log.split():
+        require("EGAROUCID_NNUE_PACKED_W128_SUM=1" not in log and "EGAROUCID_NNUE_W128_VPDPBUSD=0" in log,
+                "Generic must not use SIMD NNUE kernels")
+    else:
+        require("EGAROUCID_NNUE_PACKED_W128_SUM=1" in log, "Missing packed W128 sums")
+    require(re.search(r"\|\s*10@74%\s*\|\s*f5\s*\|\s*\+5\s*\|", result.stdout), "NNUE midgame result differs")
+
+
 def search(ctx):
     result = engine(ctx, "go\ninit\nplay f5\ngo\nexit\n")
     moves = result.stdout.splitlines()
@@ -290,6 +311,7 @@ CASES = [
     Case("perft", "Depth-5 move count in both pass modes", perft),
     Case("history", "Play, undo, redo, branch, reset, transcript", history),
     Case("illegal-moves", "Invalid moves roll back without changing history", illegal_moves),
+    Case("nnue", "Native release defaults, NNUE weights and midgame search", nnue),
     Case("search", "Legal quiet search results and all initial hints", search),
     Case("endgame", "Exact score, setboard/new, explicit pass", endgame),
     Case("endgame-selectivity", "Fixed 100% and explicit 99.99% searches and analysis", endgame_selectivity),

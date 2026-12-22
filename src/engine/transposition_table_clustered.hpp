@@ -57,11 +57,11 @@ class Transposition_table {
             && node.opponent.load(std::memory_order_relaxed) == board.opponent;
     }
 #if EGAROUCID_W7_TT_GET_COMPACT4
-    [[gnu::noinline]] bool w7_small_probe(Clustered_hash_bucket &b, const Board &board) {
+    EGAROUCID_NOINLINE bool w7_small_probe(Clustered_hash_bucket &b, const Board &board) {
         for (int i = 0; i < lane_count; ++i) if (same_board(b.lanes[i], board)) return true;
         return false;
     }
-    [[gnu::always_inline]] bool possible_hit(Clustered_hash_bucket &b, const Board &board) {
+    EGAROUCID_FORCE_INLINE bool possible_hit(Clustered_hash_bucket &b, const Board &board) {
         // Keep both relaxed atomic loads and the exact pre-lock predicate.
         // Never touch an opponent word on a player mismatch.
         if (lane_count != 4) [[unlikely]] return w7_small_probe(b, board);
@@ -237,7 +237,7 @@ public:
     void reg(const Search *s, uint32_t h, int d, int a, int b, int v, int p, uint64_t nodes) { store(s, h, d, a, b, v, p, false, nodes); }
     void reg_overwrite(const Search *s, uint32_t h, int d, int a, int b, int v, int p, uint64_t nodes) { store(s, h, d, a, b, v, p, true, nodes); }
 #if EGAROUCID_W7_TT_GET_COMPACT4
-    [[gnu::always_inline]]
+    EGAROUCID_FORCE_INLINE
 #endif
     void get(const Search *s, uint32_t h, int d, int *l, int *u, uint_fast8_t moves[]) {
         auto &b = bucket(h);
@@ -246,7 +246,7 @@ public:
         w7_get_hit(b, s, d, l, u, moves);
     }
 private:
-    [[gnu::noinline]] void w7_get_hit(Clustered_hash_bucket &b, const Search *s, int d,
+    EGAROUCID_NOINLINE void w7_get_hit(Clustered_hash_bucket &b, const Search *s, int d,
             int *l, int *u, uint_fast8_t moves[]) {
 #endif
         std::lock_guard lock(b.lanes[0].lock);

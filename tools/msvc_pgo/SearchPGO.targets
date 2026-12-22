@@ -44,6 +44,7 @@
   <!-- Use the same /GL objects for both links. The trainer needs bin/resources beside it. -->
   <ItemGroup>
     <_PgoModel Include="$(OutDir)resources\eval.egev2;$(OutDir)resources\eval_move_ordering_end.egev" />
+    <_PgoModel Include="$(OutDir)resources\nnue.egnn;$(OutDir)resources\nnue_mpc.egnh" />
     <_PgoModel Include="$(OutDir)resources\offset0_16.egev2;$(OutDir)resources\decay_half16.egev2" />
   </ItemGroup>
   <Target Name="TrainSearchPGO" BeforeTargets="Link" Condition="'$(DesignTimeBuild)'!='true'"

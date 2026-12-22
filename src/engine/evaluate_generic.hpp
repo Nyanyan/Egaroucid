@@ -18,6 +18,9 @@
 #include "search.hpp"
 #include "util.hpp"
 #include "evaluate_common.hpp"
+#ifdef EGAROUCID_NNUE
+inline bool initialize_nnue_models(const char *file, bool show_log);
+#endif
 
 constexpr int EVAL_IDX_START_MOVE_ORDERING_END = 32;
 constexpr int EVAL_IDX_END_MOVE_ORDERING_END = 48;
@@ -532,6 +535,9 @@ inline bool evaluate_init(const char* file, const char* mo_end_nws_file, bool sh
         std::cerr << "[ERROR] [FATAL] evaluation file for move ordering end not loaded" << std::endl;
         return false;
     }
+#ifdef EGAROUCID_NNUE
+    if (!initialize_nnue_models(file, show_log)) return false;
+#endif
     if (!initialize_auto_move_ordering_models(file, show_log)) return false;
     if (show_log) {
         std::cerr << "evaluation function initialized" << std::endl;
@@ -620,9 +626,10 @@ inline int mid_evaluate(Board *board) {
 #if !USE_DIM0_ONLY_EVALUATION
     res += eval_fm_calc(phase_idx, &search.eval);
 #endif
-    res += res >= 0 ? STEP_2 : -STEP_2;
-    res /= STEP;
-    res = std::clamp(res, -SCORE_MAX, SCORE_MAX);
+#if defined(EGAROUCID_NNUE) && EGAROUCID_NNUE_SCOPE >= 2
+    return nnue::evaluate(board->player, board->opponent, HW2 - board->n_discs(), res);
+#endif
+    res = std::clamp(round_pattern_score(res), -SCORE_MAX, SCORE_MAX);
     return res;
 }
 
@@ -641,11 +648,20 @@ inline int mid_evaluate_diff(Search *search) {
 #if !USE_DIM0_ONLY_EVALUATION
     res += eval_fm_calc(phase_idx, &search->eval);
 #endif
-    res += res >= 0 ? (STEP / Scale / 2) : -(STEP / Scale / 2);
-    res /= (STEP / Scale);
-    res = std::clamp(res, -SCORE_MAX * Scale, SCORE_MAX * Scale);
-    return res;
+#if defined(EGAROUCID_NNUE) && EGAROUCID_NNUE_SCOPE >= 2
+    return nnue::evaluate<Scale>(search->board.player, search->board.opponent, HW2 - search->n_discs, res);
+#endif
+    return std::clamp(round_pattern_score<Scale>(res), -SCORE_MAX * Scale, SCORE_MAX * Scale);
 }
+
+#ifdef EGAROUCID_NNUE
+inline int mid_evaluate_raw(Search *search) {
+    const int phase_idx = search->phase();
+    return calc_pattern(phase_idx, &search->eval) + eval_num_arr[phase_idx][pop_count_ull(search->board.player)];
+}
+
+#include "evaluate_nnue.hpp"
+#endif
 
 #if !USE_DIM0_ONLY_EVALUATION
 template<int Scale = 1>

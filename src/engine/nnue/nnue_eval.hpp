@@ -25,6 +25,8 @@
 
 #pragma once
 #include <algorithm>
+#include <bit>
+#include <new>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -36,6 +38,13 @@
 #include <vector>
 #if USE_SIMD
 #include <immintrin.h>
+#if EGAROUCID_NNUE_W128_VPDPBUSD
+#ifdef _MSC_VER
+#include <intrin.h>
+#else
+#include <cpuid.h>
+#endif
+#endif
 #endif
 #ifdef EGAROUCID_NNUE_PATTERNS16
 #include "nnue_patterns16.hpp"
@@ -43,10 +52,6 @@
 #include "nnue_patterns.hpp"
 #endif
 #include "../large_pages.hpp"
-
-#if !USE_SIMD
-#error "EGAROUCID_NNUE needs the AVX2 (SIMD) build"
-#endif
 
 #ifndef EGAROUCID_NNUE_SCOPE
 // 1: midgame search leaves only (move ordering keeps the pattern evaluation), 2: every midgame evaluation
@@ -127,10 +132,10 @@ inline void aligned_free64(void *memory) {
 }
 #else
 inline void *aligned_alloc64(size_t bytes) {
-    return _mm_malloc((bytes + 63) / 64 * 64, 64);
+    return ::operator new(bytes, std::align_val_t{64}, std::nothrow);
 }
 inline void aligned_free64(void *memory) {
-    _mm_free(memory);
+    ::operator delete(memory, std::align_val_t{64});
 }
 #endif
 
@@ -162,6 +167,23 @@ inline bool read_array(std::ifstream &ifs, T *dst, size_t n) {
 }
 
 #if EGAROUCID_NNUE_W128_VPDPBUSD
+// A portable AVX2 binary must never execute VPDPBUSD on an older CPU.
+// Select the matching weights layout once, before packing the model.
+inline bool supports_w128_vnni() {
+#if defined(__AVXVNNI__) || (defined(__AVX512VNNI__) && defined(__AVX512VL__))
+    return true;
+#else
+#ifdef _MSC_VER
+    int r[4];
+    __cpuidex(r, 7, 1);
+#else
+    unsigned int r[4];
+    __cpuid_count(7, 1, r[0], r[1], r[2], r[3]);
+#endif
+    return (r[0] & (1U << 4)) != 0; // AVX-VNNI (VEX encoding)
+#endif
+}
+
 inline size_t l1_w128_index(int bucket, int h, int k) {
     return ((size_t(bucket) * 16 + k / 4) * H_FIXED + h) * 4 + k % 4;
 }
@@ -214,6 +236,12 @@ inline bool init_weights(Weights &w, const std::string &file, bool show_log) {
         : ((w.mode == MODE_DIRECT || w.mode == MODE_RESIDUAL) && w.W > 0 && w.W % 32 == 0 && w.W <= MAX_W && w.H == H_FIXED &&
            (!int8_ft || (w.mode == MODE_RESIDUAL && w.ft_shift >= 0 && w.ft_shift <= 3)));
     const bool squares = head[2] == SQUARE_ROWS && w.mode == MODE_RESIDUAL;
+#if !USE_SIMD
+    if (squares) {
+        std::cerr << "[ERROR] [FATAL] Square-input experiments require SIMD" << std::endl;
+        return false;
+    }
+#endif
 #ifdef EGAROUCID_NNUE_PATTERNS16
     if (head[2] != NNUE_N_ROWS) {
         std::cerr << "[ERROR] [FATAL] 16-pattern NNUE requires " << NNUE_N_ROWS << " rows: " << file << std::endl;
@@ -237,7 +265,7 @@ inline bool init_weights(Weights &w, const std::string &file, bool show_log) {
         w.ft = (int16_t*)aligned_alloc64(rows * W * sizeof(int16_t) + 64);
     }
 #if EGAROUCID_NNUE_W128_VPDPBUSD
-    if (W == 128) {
+    if (W == 128 && supports_w128_vnni()) {
         w.l1_w128 = static_cast<int8_t*>(aligned_alloc64(size_t(N_BUCKETS) * H_FIXED * 64));
         if (!w.l1_w128) {
             std::cerr << "[ERROR] [FATAL] NNUE failed to allocate l1_w128 for " << file << std::endl;
@@ -264,7 +292,7 @@ inline bool init_weights(Weights &w, const std::string &file, bool show_log) {
     for (int b = 0; b < N_BUCKETS; ++b) {
         for (int h = 0; h < H; ++h) {
 #if EGAROUCID_NNUE_W128_VPDPBUSD
-            if (W == 128) {
+            if (w.l1_w128) {
                 for (int k = 0; k < 64; ++k)
                     w.l1_w128[l1_w128_index(b, h, k)] = l1[((size_t)b * H + h) * 64 + k];
             } else
@@ -303,6 +331,9 @@ inline bool init_weights(Weights &w, const std::string &file, bool show_log) {
 #endif
     w.loaded = true;
     if (show_log) {
+#if EGAROUCID_NNUE_W128_VPDPBUSD
+        std::cerr << "NNUE W128 VPDPBUSD " << (w.l1_w128 ? "active" : "inactive") << std::endl;
+#endif
         std::cerr << "NNUE loaded " << file << " mode " << w.mode << " width " << W << (int8_ft ? " int8" : "") << (squares ? " square input" : "") << " scope " << EGAROUCID_NNUE_SCOPE << std::endl;
     }
     return true;
@@ -329,9 +360,18 @@ inline bool init(const std::string &file, bool show_log) {
 
 // path: $EGAROUCID_NNUE_FILE if set, otherwise EGAROUCID_NNUE_FILENAME next to the pattern evaluation file
 inline std::string default_path(const std::string &eval_file, const char *filename = EGAROUCID_NNUE_FILENAME, const char *env_name = "EGAROUCID_NNUE_FILE") {
+#ifdef _MSC_VER
+    char *env = nullptr;
+    if (_dupenv_s(&env, nullptr, env_name) == 0 && env) {
+        std::string path(env);
+        std::free(env);
+        if (!path.empty()) return path;
+    }
+#else
     if (const char *env = std::getenv(env_name)) {
         if (env[0]) return env;
     }
+#endif
     const size_t sep = eval_file.find_last_of("/\\");
     return (sep == std::string::npos ? std::string() : eval_file.substr(0, sep + 1)) + filename;
 }
@@ -363,25 +403,33 @@ inline uint64_t antitranspose_bits(uint64_t x) {  // bit (8r + c) -> (8 (7 - c) 
 }
 
 // t[s] = board mapped by symmetry s of src/tools/nnue/nnue_patterns.py
+inline uint64_t swap_bytes(uint64_t b) {
+#ifdef _MSC_VER
+    return _byteswap_uint64(b);
+#else
+    return __builtin_bswap64(b);
+#endif
+}
+
 inline void symmetries(uint64_t b, uint64_t t[8]) {
     const uint64_t m = mirror_cols(b), tr = transpose_bits(b);
     t[0] = b;
     t[1] = m;
-    t[2] = __builtin_bswap64(b);
-    t[3] = __builtin_bswap64(m);
+    t[2] = swap_bytes(b);
+    t[3] = swap_bytes(m);
     t[4] = tr;
     t[5] = antitranspose_bits(b);
     t[6] = mirror_cols(tr);
-    t[7] = __builtin_bswap64(tr);
+    t[7] = swap_bytes(tr);
 }
 
 inline uint64_t pext64(uint64_t x, uint64_t mask) {
-#if defined(__BMI2__)
+#if USE_SIMD && defined(__BMI2__)
     return _pext_u64(x, mask);
 #else
     uint64_t res = 0;
     for (uint64_t bb = 1; mask; bb += bb) {
-        if (x & mask & -mask) res |= bb;
+        if (x & mask & (0ULL - mask)) res |= bb;
         mask &= mask - 1;
     }
     return res;
@@ -407,7 +455,15 @@ inline int bucket_of(int empties) {
     return b < 0 ? 0 : (b >= N_BUCKETS ? N_BUCKETS - 1 : b);
 }
 
-inline int64_t forward_scalar(const int idx[NNUE_N_INSTANCES], int bucket, const Weights &w = weights) {
+// first-layer features kept for the uncertainty head (dual network): clamped accumulator a (1.0 = 512),
+// pairwise products x (1.0 = 128) and the bucket's clamped hidden layer z (1.0 = 128)
+struct Trunk {
+    alignas(32) int16_t a[MAX_W];
+    alignas(32) int16_t x[MAX_W / 2];
+    alignas(32) int32_t z[H_FIXED];
+};
+
+inline int64_t forward_scalar(const int idx[NNUE_N_INSTANCES], int bucket, const Weights &w = weights, Trunk *t = nullptr) {
     const int W = w.W, half = W / 2;
     int32_t acc[MAX_W];
     if (w.ft8) {
@@ -431,12 +487,17 @@ inline int64_t forward_scalar(const int idx[NNUE_N_INSTANCES], int bucket, const
         const int32_t b = acc[k + half] < 0 ? 0 : (acc[k + half] > 512 ? 512 : acc[k + half]);
         const int32_t v = (a * b) >> 11;
         x[k] = v > 127 ? 127 : v;
+        if (t) {
+            t->a[k] = (int16_t)a;
+            t->a[k + half] = (int16_t)b;
+            t->x[k] = (int16_t)x[k];
+        }
     }
     int64_t oacc = w.out_b[bucket];
     for (int h = 0; h < H_FIXED; ++h) {
         int32_t s = w.l1_b[bucket][h];
 #if EGAROUCID_NNUE_W128_VPDPBUSD
-        if (W == 128) {
+        if (w.l1_w128) {
             for (int k = 0; k < 64; ++k) s += x[k] * w.l1_w128[l1_w128_index(bucket, h, k)];
         } else
 #endif
@@ -446,6 +507,7 @@ inline int64_t forward_scalar(const int idx[NNUE_N_INSTANCES], int bucket, const
         }
         int32_t z = s >> 6;
         z = z < 0 ? 0 : (z > 127 ? 127 : z);
+        if (t) t->z[h] = z;
         oacc += (int64_t)z * w.out_w[bucket][h];
     }
     return oacc;
@@ -480,18 +542,17 @@ inline void accumulate_packed(const int idx[NNUE_N_INSTANCES], __m256i *acc, __m
     *lin_hi = lhi;
 }
 
-// first-layer features kept for the uncertainty head (dual network): clamped accumulator a (1.0 = 512),
-// pairwise products x (1.0 = 128) and the bucket's clamped hidden layer z (1.0 = 128)
-struct Trunk {
-    alignas(32) int16_t a[MAX_W];
-    alignas(32) int16_t x[MAX_W / 2];
-    alignas(32) int32_t z[H_FIXED];
-};
-
 #if EGAROUCID_NNUE_W128_VPDPBUSD
 // Each dword broadcasts four adjacent x values. Each YMM weight tile supplies
 // the same quartet for eight outputs. Split even/odd quartets for two independent
 // chains per tile. All partial sums are bounded by 64 * 127 * 128 = 1040384.
+#if !defined(__AVXVNNI__) && !(defined(__AVX512VNNI__) && defined(__AVX512VL__))
+#ifdef _MSC_VER
+__declspec(noinline)
+#else
+__attribute__((target("avxvnni")))
+#endif
+#endif
 inline void dot_w128(const __m256i *x, const int8_t *weights8, __m256i *dots) {
     constexpr int G = H_FIXED / 8;
     alignas(32) int32_t words[16];
@@ -509,8 +570,13 @@ inline void dot_w128(const __m256i *x, const int8_t *weights8, __m256i *dots) {
         const __m256i a = _mm256_set1_epi32(words[q]);
         const __m256i b = _mm256_set1_epi32(words[q + 1]);
         for (int g = 0; g < G; ++g) {
+#if defined(__AVX512VNNI__) && defined(__AVX512VL__)
             even[g] = _mm256_dpbusd_epi32(even[g], a, _mm256_load_si256(tiles + q * G + g));
             odd[g] = _mm256_dpbusd_epi32(odd[g], b, _mm256_load_si256(tiles + (q + 1) * G + g));
+#else
+            even[g] = _mm256_dpbusd_avx_epi32(even[g], a, _mm256_load_si256(tiles + q * G + g));
+            odd[g] = _mm256_dpbusd_avx_epi32(odd[g], b, _mm256_load_si256(tiles + (q + 1) * G + g));
+#endif
         }
     }
     for (int g = 0; g < G; ++g) dots[g] = _mm256_add_epi32(even[g], odd[g]);
@@ -536,13 +602,13 @@ inline int64_t head_packed(const __m256i *acc, int bucket, const Weights &w = we
     }
 #if EGAROUCID_NNUE_W128_VPDPBUSD
     __m256i dots[H_FIXED / 8];
-    if constexpr (W == 128) dot_w128(x, w.l1_w128 + size_t(bucket) * H_FIXED * 64, dots);
+    if (W == 128 && w.l1_w128) dot_w128(x, w.l1_w128 + size_t(bucket) * H_FIXED * 64, dots);
 #endif
     __m256i o = _mm256_setzero_si256();
     for (int g = 0; g < H_FIXED / 8; ++g) {  // 8 outputs at a time keeps the partial sums in registers
         __m256i zs;
 #if EGAROUCID_NNUE_W128_VPDPBUSD
-        if constexpr (W == 128) {
+        if (W == 128 && w.l1_w128) {
             zs = dots[g];
         } else
 #endif
@@ -648,14 +714,14 @@ inline int64_t forward_packed8(const int idx[NNUE_N_INSTANCES], int bucket, cons
 template <int W>
 inline void accumulate_squares(uint64_t player, uint64_t opponent, __m256i *acc, const Weights &w = weights) {
     constexpr int NV = W / 16;
-    const int16_t *empty_row = w.sq_empty.data() + (size_t)(64 - __builtin_popcountll(player | opponent)) * W;
+    const int16_t *empty_row = w.sq_empty.data() + (size_t)(64 - std::popcount(player | opponent)) * W;
     if (w.ft8) {
         __m256i a8[NV];
         for (int v = 0; v < NV; ++v) a8[v] = _mm256_loadu_si256((const __m256i*)(empty_row + v * 16));
         for (int side = 0; side < 2; ++side) {
             const int8_t *base = w.ft8 + (side ? (size_t)64 * W : 0);
             for (uint64_t b = side ? opponent : player; b; b &= b - 1) {
-                const __m128i *row = (const __m128i*)(base + (size_t)(63 - __builtin_ctzll(b)) * W);
+                const __m128i *row = (const __m128i*)(base + (size_t)(63 - std::countr_zero(b)) * W);
                 for (int v = 0; v < NV; ++v) a8[v] = _mm256_add_epi16(a8[v], _mm256_cvtepi8_epi16(_mm_load_si128(row + v)));
             }
         }
@@ -671,7 +737,7 @@ inline void accumulate_squares(uint64_t player, uint64_t opponent, __m256i *acc,
     for (int side = 0; side < 2; ++side) {
         const int16_t *base = w.packed + (side ? (size_t)64 * w.stride : 0);
         for (uint64_t b = side ? opponent : player; b; b &= b - 1) {
-            const __m256i *row = (const __m256i*)(base + (size_t)(63 - __builtin_ctzll(b)) * w.stride);
+            const __m256i *row = (const __m256i*)(base + (size_t)(63 - std::countr_zero(b)) * w.stride);
             for (int v = 0; v < NV; ++v) acc[v] = _mm256_adds_epi16(acc[v], _mm256_load_si256(row + v));  // saturating
         }
     }
@@ -705,7 +771,7 @@ inline int64_t forward_packed(const int idx[NNUE_N_INSTANCES], int bucket, uint6
         alignas(32) int32_t lanes[16];
         _mm256_store_si256((__m256i*)&lanes[0], lin_lo);
         _mm256_store_si256((__m256i*)&lanes[8], lin_hi);
-        total += (int64_t)(lanes[bucket] + w.num[bucket][__builtin_popcountll(player)]) * 32;
+        total += (int64_t)(lanes[bucket] + w.num[bucket][std::popcount(player)]) * 32;
     }
     return total;
 }
@@ -739,9 +805,9 @@ inline void init_incremental() {
         for (int b = 0; b < 64; ++b) {
             uint64_t t[8];
             symmetries(1ULL << b, t);
-            const int bb = __builtin_ctzll(t[in.inv_sym]);
+            const int bb = std::countr_zero(t[in.inv_sym]);
             if ((mask >> bb) & 1) {
-                const int k = __builtin_popcountll(mask & ((1ULL << bb) - 1));
+                const int k = std::popcount(mask & ((1ULL << bb) - 1));
                 int p3 = 1;
                 for (int j = 0; j < k; ++j) p3 *= 3;
                 square_table[b].u[i] = (uint16_t)p3;
@@ -777,7 +843,7 @@ inline void lanes_move(const Lanes *src, const Lanes *src_occ, Lanes *dst, Lanes
         f = _blsr_u64(f);
     }
     for (; f; f &= f - 1) {
-        const Lanes &w = square_table[__builtin_ctzll(f)];
+        const Lanes &w = square_table[std::countr_zero(f)];
         fl0 = _mm256_add_epi16(fl0, w.v[0]);
         fl1 = _mm256_add_epi16(fl1, w.v[1]);
         fl2 = _mm256_add_epi16(fl2, w.v[2]);
@@ -827,7 +893,7 @@ inline int64_t evaluate_total_scalar(const int idx[NNUE_N_INSTANCES], uint64_t p
         total += (int64_t)pattern_raw * 256;
     } else {
         const int16_t *lin = w.lin + (size_t)bucket * NNUE_N_ROWS;
-        int32_t l = w.num[bucket][__builtin_popcountll(player)];
+        int32_t l = w.num[bucket][std::popcount(player)];
         for (int i = 0; i < NNUE_N_INSTANCES; ++i) l += lin[idx[i]];
         total += (int64_t)l * 32;
     }
@@ -910,7 +976,6 @@ inline int64_t evaluate_total_lanes(const Lanes *l, uint64_t player, int empties
 }
 #endif
 
-#if USE_SIMD
 /*
     Uncertainty head on the main network's first layer (dual network, src/tools/nnue/train_uncertainty_head.py):
     inputs f = x / 128 (inputs 0), (x / 128, z / 128) (1), (a / 512, x / 128, z / 128) (2) or z / 128 (3);
@@ -1098,6 +1163,8 @@ inline double uhead_u(const Trunk &t, const int idx[NNUE_N_INSTANCES], int bucke
     }
     if (const int P = uhead.n_private) {
         // private lanes: int8 rows summed in int16 (64 * 127 fits), then bias and clamp to [0, 64]
+        alignas(32) int16_t ps[32] = {};
+#if USE_SIMD
         __m256i p0 = _mm256_setzero_si256(), p1 = _mm256_setzero_si256();
         for (int i = 0; i < NNUE_N_INSTANCES; ++i) {
             const int8_t *row = uhead.private_rows + (size_t)idx[i] * P;
@@ -1108,9 +1175,14 @@ inline double uhead_u(const Trunk &t, const int idx[NNUE_N_INSTANCES], int bucke
                 if (P == 32) p1 = _mm256_add_epi16(p1, _mm256_cvtepi8_epi16(_mm_loadu_si128((const __m128i*)(row + 16))));
             }
         }
-        alignas(32) int16_t ps[32];
         _mm256_store_si256((__m256i*)ps, p0);
         _mm256_store_si256((__m256i*)(ps + 16), p1);
+#else
+        for (int i = 0; i < NNUE_N_INSTANCES; ++i) {
+            const int8_t *row = uhead.private_rows + (size_t)idx[i] * P;
+            for (int j = 0; j < P; ++j) ps[j] += row[j];
+        }
+#endif
         for (int j = 0; j < P; ++j) f[k + j] = (int16_t)std::clamp(ps[j] + uhead.private_bias[j], 0, 64);
         k += P;
     }
@@ -1119,6 +1191,7 @@ inline double uhead_u(const Trunk &t, const int idx[NNUE_N_INSTANCES], int bucke
     const int16_t *w1 = uhead.l1_q + (size_t)bucket * hidden * n_in;
     const float *b1 = uhead.l1_b.data() + (size_t)bucket * hidden;
     const float *w2 = uhead.out_w.data() + (size_t)bucket * hidden;
+#if USE_SIMD
     const __m256 q_inv = _mm256_set1_ps(uhead.q_inv), zero = _mm256_setzero_ps(), one = _mm256_set1_ps(1.0f);
     __m256 o = _mm256_setzero_ps();
     for (int g = 0; g < hidden; g += 8) {  // 8 hidden units at a time keep the partial sums in registers
@@ -1136,6 +1209,19 @@ inline double uhead_u(const Trunk &t, const int idx[NNUE_N_INSTANCES], int bucke
     r = _mm_add_ps(r, _mm_movehl_ps(r, r));
     r = _mm_add_ss(r, _mm_shuffle_ps(r, r, 1));
     return 16.0 * (_mm_cvtss_f32(r) + uhead.out_b[bucket]);
+#else
+    // Use the same quantized weights and reduction order as the AVX2 head.
+    float o[8] = {};
+    for (int h = 0; h < hidden; ++h) {
+        const int16_t *row = w1 + (size_t)h * n_in;
+        int32_t dot = 0;
+        for (int j = 0; j < n_in; ++j) dot += row[j] * f[j];
+        const float z = std::clamp(std::fma(float(dot), uhead.q_inv, b1[h]), 0.0f, 1.0f);
+        o[h % 8] = std::fma(z, w2[h], o[h % 8]);
+    }
+    for (int i = 0; i < 4; ++i) o[i] += o[i + 4];
+    return 16.0 * (((o[0] + o[2]) + (o[1] + o[3])) + uhead.out_b[bucket]);
+#endif
 }
 
 // total (as evaluate_total_idx, residual model) and the uncertainty head's u from one first-layer pass;
@@ -1143,6 +1229,7 @@ inline double uhead_u(const Trunk &t, const int idx[NNUE_N_INSTANCES], int bucke
 inline bool evaluate_total_and_u_idx(const int idx[NNUE_N_INSTANCES], uint64_t player, int empties, int pattern_raw, int64_t *total_out, double *u, const Weights &w = weights) {
     const int bucket = bucket_of(empties);
     Trunk t;
+#if USE_SIMD
     int64_t total;
     switch (w.W * 2 + (w.ft8 ? 1 : 0)) {
         case 65: total = forward_packed8<32>(idx, bucket, w, &t); break;
@@ -1163,11 +1250,15 @@ inline bool evaluate_total_and_u_idx(const int idx[NNUE_N_INSTANCES], uint64_t p
             *total_out = evaluate_total_idx(idx, player, empties, pattern_raw, w);
             return false;
     }
+#else
+    const int64_t total = forward_scalar(idx, bucket, w, &t);
+#endif
     *u = uhead_u(t, idx, bucket, w.W);
     *total_out = total + (int64_t)pattern_raw * 256;
     return true;
 }
 
+#if USE_SIMD
 inline bool evaluate_total_and_u_lanes(const Lanes *l, uint64_t player, int empties, int pattern_raw, int64_t *total_out, double *u, const Weights &w = weights) {
     alignas(32) int idx[NNUE_N_INSTANCES];
     for (int v = 0; v < 8; ++v) {

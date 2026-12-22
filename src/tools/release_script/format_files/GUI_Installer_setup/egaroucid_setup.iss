@@ -164,6 +164,8 @@ begin
 
   CheckInstalledFile(ExpandConstant('{app}\LICENSE'), MissingPaths);
   CheckInstalledFile(ExpandConstant('{app}\resources\eval.egev2'), MissingPaths);
+  CheckInstalledFile(ExpandConstant('{app}\resources\nnue.egnn'), MissingPaths);
+  CheckInstalledFile(ExpandConstant('{app}\resources\nnue_mpc.egnh'), MissingPaths);
   CheckInstalledFile(ExpandConstant('{app}\resources\eval_move_ordering_end.egev'), MissingPaths);
   CheckInstalledFile(ExpandConstant('{app}\resources\hash\hash25.eghs'), MissingPaths);
   CheckInstalledFile(ExpandConstant('{app}\resources\hash\hash26.eghs'), MissingPaths);
