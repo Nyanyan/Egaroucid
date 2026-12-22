@@ -24,5 +24,5 @@ copyright 1998 - 2025 Richard Delorme, Toshihiko Okuhara
  19|   30   +04        0:03.625    1994288523  550148558 g1 F2 h3 D8 c8 D7 e8
  20|   34   +64        0:00.015        948608   63240533 g8 E8 h4 B7 h2 B8 a8
 ---+------+-----+--------------+-------------+----------+---------------------
-D:\github\othello\Egaroucid\bi: 26196463684 nodes in  0:43.545 (601595216 nodes/s).
+path/ffo40-59.txt: 26196463684 nodes in  0:43.545 (601595216 nodes/s).
 20 positions; 0 erroneous move; 0 erroneous score; mean absolute score error = 0.000; mean absolute move error = 0.000

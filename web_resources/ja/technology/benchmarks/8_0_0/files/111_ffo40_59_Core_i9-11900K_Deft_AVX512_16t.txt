@@ -1,6 +1,6 @@
 Versions: CLI 1.0.0-beta.1 | Engine 2.0.0-beta.1 | Book library 1.0.0-beta.1 | search revision 2 | git unknown
 Search: exact; time unlimited
-Engine: threads 16; main TT 512 MiB (requested 512); model D:\github\othello\Egaroucid\bin\versions\FFO_20261222_extra\deft-eval-v6.dpr2
+Engine: threads 16; main TT 512 MiB (requested 512); model path/deft-eval-v6.dpr2
 position	score	action	mode	depth	nodes	leaves	splits	jobs	handoffs	join_seconds	seconds	stop
 1	38	A2	Exact	20	5584547	92	469	1454	0	0.041270600	0.025026000	Completed
 2	0	H4	Exact	22	15587581	111	1533	4769	0	0.111184900	0.053407500	Completed

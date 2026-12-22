@@ -3,7 +3,7 @@ Version Melody dev-2026-12-21 12h30 eval_cache
 Version Evaluation FM_R16i16 2026-05-28
 Number of threads: 32
 Size hashTable: 2^25
-D:\github\othello\Egaroucid\bin\problem\ffo40-59.txt
+path/ffo40-59.txt
  20@100  A2 == +38  Pv : A2 b1 C1 pa B6 c7 
 Ts : 00:00:00.04   Tm : 00:00:00.04
 nodes :     11 914 477

@@ -26,4 +26,4 @@ copyright 1998 - 2018 Richard Delorme, 2014 - 25 Toshihiko Okuhara
  19|   30   +04        0:03.734    1677063428  449133216 g1 F2 h3 D8 c8 D7 e8
  20|   34   +64        0:00.047       2548978   54233574 g8 E8 h4 B7 h2 B8 a8
 ---+------+-----+--------------+-------------+----------+---------------------
-D:\github\othello\Egaroucid\bin\problem\ffo40-59.txt: 23750117345 nodes in  0:46.813 (507340212 nodes/s).
+path/ffo40-59.txt: 23750117345 nodes in  0:46.813 (507340212 nodes/s).
