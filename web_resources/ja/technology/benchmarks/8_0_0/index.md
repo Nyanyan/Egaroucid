@@ -53,6 +53,8 @@ Core i9-13900KではAVX512版が動かないため、AVX2対応版およびGener
 
 Core i9-11900KではAVX512版が動きます。16スレッドで実行した結果を掲載します。
 
+なお、Egaroucid 7.8.0の測定時からこのCPUを搭載したPCのマザーボードを変更し、CPU自体のスピードが落ちたため、7.8.0の結果とは比較不可能です。
+
 <div class="table_wrapper">
 <table>
 <tr>
