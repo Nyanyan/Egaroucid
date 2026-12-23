@@ -124,6 +124,7 @@ Egaroucid 8.0.0は各AIと、1手1秒で250局、1手5秒で100局対戦しま�
 <tr><td>Neural Reversi 6.4.0</td><td>250</td><td>80</td><td>83</td><td>87</td><td>0.4860</td><td>-9.7</td><td>-0.06</td></tr>
 <tr><td>Deft Reversi model-v6</td><td>250</td><td>95</td><td>80</td><td>75</td><td>0.5400</td><td>+27.9</td><td>+0.25</td></tr>
 <tr><td>Edax FM v4.6</td><td>250</td><td>121</td><td>64</td><td>65</td><td>0.6120</td><td>+79.2</td><td>+0.74</td></tr>
+<tr><td>Kuroobi 0.1.0</td><td>250</td><td>120</td><td>72</td><td>58</td><td>0.6240</td><td>+88.0</td><td>+0.78</td></tr>
 <tr><td>Edax 4.7</td><td>250</td><td>129</td><td>71</td><td>50</td><td>0.6580</td><td>+113.7</td><td>+1.38</td></tr>
 <tr><td>Edax AVX 4.5.6.1</td><td>250</td><td>144</td><td>62</td><td>44</td><td>0.7000</td><td>+147.2</td><td>+1.62</td></tr>
 </tbody>
@@ -142,6 +143,7 @@ Egaroucid 8.0.0は各AIと、1手1秒で250局、1手5秒で100局対戦しま�
 <tr><td>Neural Reversi 6.4.0</td><td>100</td><td>34</td><td>31</td><td>35</td><td>0.4950</td><td>-3.5</td><td>-0.04</td></tr>
 <tr><td>Deft Reversi model-v6</td><td>100</td><td>42</td><td>25</td><td>33</td><td>0.5450</td><td>+31.4</td><td>+0.34</td></tr>
 <tr><td>Edax FM v4.6</td><td>100</td><td>40</td><td>27</td><td>33</td><td>0.5350</td><td>+24.4</td><td>+0.44</td></tr>
+<tr><td>Kuroobi 0.1.0</td><td>100</td><td>40</td><td>31</td><td>29</td><td>0.5550</td><td>+38.4</td><td>+0.44</td></tr>
 <tr><td>Edax 4.7</td><td>100</td><td>44</td><td>29</td><td>27</td><td>0.5850</td><td>+59.6</td><td>+0.76</td></tr>
 <tr><td>Edax AVX 4.5.6.1</td><td>100</td><td>44</td><td>33</td><td>23</td><td>0.6050</td><td>+74.1</td><td>+0.88</td></tr>
 </tbody>
