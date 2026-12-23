@@ -45,6 +45,10 @@ table.benchmark {
     text-align: right;
 }
 
+.fixed-time-results tr > :nth-child(n+2) {
+    text-align: right;
+}
+
 .pic{
     display: block;
     margin: auto;
