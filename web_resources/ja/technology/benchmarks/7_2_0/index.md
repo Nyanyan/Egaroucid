@@ -5,7 +5,7 @@
 <a href="http://radagast.se/othello/ffotest.html" target="_blank" el=”noopener noreferrer”>The FFO endgame test suite</a>はオセロAIの終盤探索力の指標として広く使われるベンチマークです。各テストケースを完全読みし、最善手を計算します。探索時間と訪問ノード数を指標に性能を評価します。NPSはNodes Per Secondの略で、1秒あたりの訪問ノード数を表します。
 
 <div class="table_wrapper">
-<table>
+<table class="benchmark ffo-summary">
 <tr>
 <th>CPU</th><th>版</th><th>時間(秒)</th><th>ノード数</th><th>NPS</th><th>ファイル</th>
 </tr>
@@ -47,7 +47,7 @@ Egaroucid勝率が0.5を上回っていればEgaroucidがEdaxに勝ち越して�
 
 バージョン6.3.0までは引き分けを省いて(勝ち)/(勝ち+負け)で勝率を計算していましたが、一般的ではなかったので、バージョン6.4.0からは引き分けを0.5勝として(勝ち+0.5*引き分け)/(勝ち+引き分け+負け)で計算しました。
 
-<div class="table_wrapper"><table>
+<div class="table_wrapper"><table class="benchmark match-results-legacy">
 <tr><th>レベル</th><th>Egaroucid勝ち</th><th>引分</th><th>Edax勝ち</th><th>Egaroucid勝率</th></tr>
 <tr><td>1</td><td>1236(黒: 586 白: 650)</td><td>51(黒: 33 白: 18)</td><td>713(黒: 381 白: 332)</td><td>0.631</td></tr>
 <tr><td>5</td><td>1348(黒: 679 白: 669)</td><td>88(黒: 49 白: 39)</td><td>564(黒: 272 白: 292)</td><td>0.696</td></tr>

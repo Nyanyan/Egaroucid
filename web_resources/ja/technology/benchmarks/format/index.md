@@ -11,7 +11,7 @@ Core i9-13900KではAVX512版が動かないため、SIMD版、Generic版、x86�
 Egaroucidの結果は以下の通りです。また、比較としてオープンソースで最速クラスのオセロAI [Edax 4.5.5](https://github.com/okuhara/edax-reversi-AVX/releases/tag/v4.5.5)の結果も掲載します (Edaxはバージョン4.6が最新ですが、手元で実行したところ4.6よりも4.5.5の方が速かったため、4.5.5を採用しました)。
 
 <div class="table_wrapper">
-<table>
+<table class="benchmark ffo-summary">
 <tr><td>TABLE</td></tr>
 </table>
 </div>
@@ -23,7 +23,7 @@ Core i9-11900KではAVX512版が動きます。
 Egaroucidおよび[Edax 4.5.5](https://github.com/okuhara/edax-reversi-AVX/releases/tag/v4.5.5)の結果は以下の通りです。
 
 <div class="table_wrapper">
-<table>
+<table class="benchmark ffo-summary">
 <tr><td>TABLE</td></tr>
 </table>
 </div>
@@ -42,7 +42,7 @@ Egaroucidおよび[Edax 4.5.5](https://github.com/okuhara/edax-reversi-AVX/relea
 テストには[XOT](https://berg.earthlingz.de/xot/index.php)に収録されている局面を使用しました。bookは双方未使用です。
 
 <div class="table_wrapper">
-<table>
+<table class="benchmark match-results">
 <tr><td>TABLE</td></tr>
 </table>
 </div>

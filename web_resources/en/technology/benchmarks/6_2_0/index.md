@@ -8,7 +8,7 @@ I used Core i9-11900K for testing.
 
 ### Egaroucid for Console 6.2.0 Windows x64 SIMD
 
-<div class="table_wrapper"><table>
+<div class="table_wrapper"><table class="benchmark ffo-positions">
 <tr>
 <th>No.</th>
 <th>Depth</th>
@@ -229,7 +229,7 @@ No opening books used.
 
 If Egaroucid Win Ratio is over 0.5, then Egaroucid wins more than Edax do. "Black" and "White" means Egaroucid played black/white. In all conditions, Egaroucid is stronger than Edax.
 
-<div class="table_wrapper"><table>
+<div class="table_wrapper"><table class="benchmark match-results-legacy">
 <tr>
 <th>Level</th>
 <th>Egaroucid win</th>

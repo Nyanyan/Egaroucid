@@ -6,7 +6,7 @@
 
 I used Core i9-11900K for testing.
 
-<table>
+<table class="benchmark ffo-positions">
 <tr>
 <th>No.</th>
 <th>Depth</th>
@@ -224,7 +224,7 @@ If Egaroucid Win Ratio is over 0.5, then Egaroucid wins more than Edax do.
 
 ### Egaroucid played Black
 
-<table>
+<table class="benchmark match-results-legacy">
 <tr>
 <th>Level</th>
 <th>Egaroucid win</th>
@@ -259,7 +259,7 @@ If Egaroucid Win Ratio is over 0.5, then Egaroucid wins more than Edax do.
 
 ### Egaroucid played White
 
-<table>
+<table class="benchmark match-results-legacy">
 <tr>
 <th>Level</th>
 <th>Egaroucid win</th>

@@ -5,14 +5,14 @@ import glob
 
 if sys.argv[1] == 'ja':
     head = '''<div class="table_wrapper">
-<table>
+<table class="benchmark ffo-summary">
 <tr>
 <th>AI</th><th>版</th><th>時間(秒)</th><th>ノード数</th><th>NPS</th><th>ファイル</th>
 </tr>
 '''
 else:
     head = '''<div class="table_wrapper">
-<table>
+<table class="benchmark ffo-summary">
 <tr>
 <th>AI</th><th>Edition</th><th>Time (sec)</th><th>Nodes</th><th>NPS</th><th>File</th>
 </tr>

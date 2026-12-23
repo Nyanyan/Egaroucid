@@ -11,7 +11,7 @@ Core i9-13900KではAVX512版が動かないため、SIMD版、Generic版、x86�
 Egaroucidの結果は以下の通りです。
 
 <div class="table_wrapper">
-<table>
+<table class="benchmark ffo-summary">
 <tr>
 <th>CPU</th><th>版</th><th>時間(秒)</th><th>ノード数</th><th>NPS</th><th>ファイル</th>
 </tr>
@@ -31,7 +31,7 @@ Egaroucidの結果は以下の通りです。
 比較として、オープンソースで最速クラスのオセロAI [Edax 4.5.2](https://github.com/okuhara/edax-reversi-AVX/releases/tag/v4.5.2)の結果も掲載します。
 
 <div class="table_wrapper">
-<table>
+<table class="benchmark ffo-summary">
 <tr>
 <th>CPU</th><th>版</th><th>時間(秒)</th><th>ノード数</th><th>NPS</th><th>ファイル</th>
 </tr>
@@ -55,7 +55,7 @@ Core i9-11900KではAVX512版が動きます。
 Egaroucidの結果は以下の通りです。
 
 <div class="table_wrapper">
-<table>
+<table class="benchmark ffo-summary">
 <tr>
 <th>CPU</th><th>版</th><th>時間(秒)</th><th>ノード数</th><th>NPS</th><th>ファイル</th>
 </tr>
@@ -78,7 +78,7 @@ Egaroucidの結果は以下の通りです。
 [Edax 4.5.2](https://github.com/okuhara/edax-reversi-AVX/releases/tag/v4.5.2)の結果は以下の通りです。
 
 <div class="table_wrapper">
-<table>
+<table class="benchmark ffo-summary">
 <tr>
 <th>CPU</th><th>版</th><th>時間(秒)</th><th>ノード数</th><th>NPS</th><th>ファイル</th>
 </tr>
@@ -115,7 +115,7 @@ Egaroucid勝率が0.5を上回っていればEgaroucidがEdaxに勝ち越して�
 
 バージョン6.3.0までは引き分けを省いて(勝ち)/(勝ち+負け)で勝率を計算していましたが、一般的ではなかったので、バージョン6.4.0からは引き分けを0.5勝として(勝ち+0.5*引き分け)/(勝ち+引き分け+負け)で計算しました。
 
-<div class="table_wrapper"><table>
+<div class="table_wrapper"><table class="benchmark match-results-legacy">
 <tr><th>レベル</th><th>Egaroucid勝ち</th><th>引分</th><th>Edax勝ち</th><th>Egaroucid勝率</th></tr>
 <tr><td>1</td><td>1232(黒: 597 白: 635)</td><td>58(黒: 33 白: 25)</td><td>710(黒: 370 白: 340)</td><td>0.63</td></tr>
 <tr><td>5</td><td>1313(黒: 673 白: 640)</td><td>109(黒: 52 白: 57)</td><td>578(黒: 275 白: 303)</td><td>0.684</td></tr>

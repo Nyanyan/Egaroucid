@@ -5,7 +5,7 @@
 <a href="http://radagast.se/othello/ffotest.html" target="_blank" el=”noopener noreferrer”>The FFO endgame test suite</a> is a common benchmark for endgame searching. Computer completely solves each testcase, and find the best move. This benchmark evaluates the exact time for searching and the speed (NPS: Nodes Per Second).
 
 <div class="table_wrapper">
-<table>
+<table class="benchmark ffo-summary">
 <tr>
 <th>CPU</th><th>Edition</th><th>Time (sec)</th><th>Nodes</th><th>NPS</th><th>File</th>
 </tr>
@@ -44,7 +44,7 @@ No opening books used.
 
 If Egaroucid Win Ratio is over 0.5, then Egaroucid wins more than Edax do. "Black" and "White" means Egaroucid played black/white. In all conditions, Egaroucid is stronger than Edax.
 
-<div class="table_wrapper"><table>
+<div class="table_wrapper"><table class="benchmark match-results-legacy">
 <tr><th>Level</th><th>Egaroucid win</th><th>Draw</th><th>Edax Win</th><th>Egaroucid Win Ratio</th></tr>
 <tr><td>1</td><td>1232(Black: 594 White: 638)</td><td>53(Black: 30 White: 23)</td><td>715(Black: 376 White: 339)</td><td>0.629</td></tr>
 <tr><td>5</td><td>1255(Black: 642 White: 613)</td><td>102(Black: 53 White: 49)</td><td>643(Black: 305 White: 338)</td><td>0.653</td></tr>

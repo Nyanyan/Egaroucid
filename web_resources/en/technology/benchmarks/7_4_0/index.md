@@ -11,7 +11,7 @@ AVX512 edition do not works with Core i9-13900K, so there are only SIMD, Generic
 Egaroucid's result are:
 
 <div class="table_wrapper">
-<table>
+<table class="benchmark ffo-summary">
 <tr>
 <th>CPU</th><th>Edition</th><th>Time (sec)</th><th>Nodes</th><th>NPS</th><th>File</th>
 </tr>
@@ -32,7 +32,7 @@ Egaroucid's result are:
 As a comparison, I also show [Edax 4.5.2](https://github.com/okuhara/edax-reversi-AVX/releases/tag/v4.5.2)'s result:
 
 <div class="table_wrapper">
-<table>
+<table class="benchmark ffo-summary">
 <tr>
 <th>CPU</th><th>Edition</th><th>Time (sec)</th><th>Nodes</th><th>NPS</th><th>File</th>
 </tr>
@@ -55,7 +55,7 @@ With Core i9-11900K, you can run AVX512 edition.
 Egaroucid's result are:
 
 <div class="table_wrapper">
-<table>
+<table class="benchmark ffo-summary">
 <tr>
 <th>CPU</th><th>Edition</th><th>Time (sec)</th><th>Nodes</th><th>NPS</th><th>File</th>
 </tr>
@@ -79,7 +79,7 @@ Egaroucid's result are:
 [Edax 4.5.2](https://github.com/okuhara/edax-reversi-AVX/releases/tag/v4.5.2)'s result are:
 
 <div class="table_wrapper">
-<table>
+<table class="benchmark ffo-summary">
 <tr>
 <th>CPU</th><th>Edition</th><th>Time (sec)</th><th>Nodes</th><th>NPS</th><th>File</th>
 </tr>
@@ -117,7 +117,7 @@ No opening books used.
 
 If Egaroucid Win Ratio is over 0.5, then Egaroucid wins more than Edax do. "Black" and "White" means Egaroucid played black/white. In all conditions, Egaroucid is stronger than Edax.
 
-<div class="table_wrapper"><table>
+<div class="table_wrapper"><table class="benchmark match-results-legacy">
 <tr><th>Level</th><th>Egaroucid win</th><th>Draw</th><th>Edax Win</th><th>Egaroucid Win Ratio</th></tr>
 <tr><td>1</td><td>1273(Black: 629 White: 644)</td><td>47(Black: 29 White: 18)</td><td>680(Black: 342 White: 338)</td><td>0.648</td></tr>
 <tr><td>5</td><td>1335(Black: 672 White: 663)</td><td>100(Black: 55 White: 45)</td><td>565(Black: 273 White: 292)</td><td>0.693</td></tr>

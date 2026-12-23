@@ -8,7 +8,7 @@
 
 ### Egaroucid for Console 6.2.0 Windows x64 SIMD
 
-<div class="table_wrapper"><table>
+<div class="table_wrapper"><table class="benchmark ffo-positions">
 <tr>
 <th>番号</th>
 <th>深さ</th>
@@ -228,7 +228,7 @@ bookは双方未使用です。
 
 Egaroucid勝率が0.5を上回っていればEgaroucidがEdaxに勝ち越しています。また、カッコ内の数字はEgaroucidが黒番/白番のときのそれぞれの値です。全ての条件でEgaroucidが勝ち越しています。
 
-<div class="table_wrapper"><table>
+<div class="table_wrapper"><table class="benchmark match-results-legacy">
 <tr>
 <th>レベル</th>
 <th>Egaroucid勝ち</th>

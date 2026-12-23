@@ -11,7 +11,7 @@ AVX512 edition do not works with Core i9-13900K, so there are only SIMD, Generic
 Egaroucid's result are here. As a comparison, I also show [Edax 4.5.3](https://github.com/okuhara/edax-reversi-AVX/releases/tag/v4.5.3)'s result. Although Edax 4.6 is the latest, but on my environment, I found that 4.5.3 is faster than 4.6.
 
 <div class="table_wrapper">
-<table>
+<table class="benchmark ffo-summary">
 <tr>
 <th>AI</th><th>Edition</th><th>Time (sec)</th><th>Nodes</th><th>NPS</th><th>File</th>
 </tr>
@@ -40,7 +40,7 @@ With Core i9-11900K, you can run AVX512 edition.
 Egaroucid's result and [Edax 4.5.3](https://github.com/okuhara/edax-reversi-AVX/releases/tag/v4.5.3)'s result are:
 
 <div class="table_wrapper">
-<table>
+<table class="benchmark ffo-summary">
 <tr>
 <th>AI</th><th>Edition</th><th>Time (sec)</th><th>Nodes</th><th>NPS</th><th>File</th>
 </tr>
@@ -86,7 +86,7 @@ The average number of discs earned indicates how many more discs Egaroucid was a
 
 I used [XOT](https://berg.earthlingz.de/xot/index.php) for its testcases. No opening books used.
 
-<div class="table_wrapper"><table>
+<div class="table_wrapper"><table class="benchmark match-results">
 <tr><th>Level</th><th>Avg. Discs Earned</th><th>Winning Rate</th><th>Egaroucid Win</th><th>Draw</th><th>Edax Win</th></tr>
 <tr><td>1</td><td>+11.27</td><td>0.742</td><td>734</td><td>15</td><td>251</td></tr>
 <tr><td>5</td><td>+8.37</td><td>0.793</td><td>781</td><td>25</td><td>194</td></tr>

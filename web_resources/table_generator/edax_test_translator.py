@@ -2,11 +2,11 @@ import pyperclip
 import sys
 
 if sys.argv[1] == 'ja':
-    head = '''<div class="table_wrapper"><table>
+    head = '''<div class="table_wrapper"><table class="benchmark match-results">
 <tr><th>レベル</th><th>平均獲得石数</th><th>勝率</th><th>Egaroucid勝ち</th><th>引分</th><th>Edax勝ち</th></tr>
 '''
 else:
-    head = '''<div class="table_wrapper"><table>
+    head = '''<div class="table_wrapper"><table class="benchmark match-results">
 <tr><th>Level</th><th>Avg. Discs Earned</th><th>Winning Rate</th><th>Egaroucid Win</th><th>Draw</th><th>Edax Win</th></tr>
 '''
 

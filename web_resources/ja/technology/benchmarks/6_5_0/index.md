@@ -9,7 +9,7 @@
 
 #### Core i9 13900K @ 32並列
 
-<div class="table_wrapper"><table>
+<div class="table_wrapper"><table class="benchmark ffo-positions">
 <tr>
 <th>番号</th>
 <th>深さ</th>
@@ -221,7 +221,7 @@ SIMDによる高速化をしていないバージョンです。
 
 #### Core i9 13900K @ 32並列
 
-<div class="table_wrapper"><table>
+<div class="table_wrapper"><table class="benchmark ffo-positions">
 <tr>
 <th>番号</th>
 <th>深さ</th>
@@ -441,7 +441,7 @@ Egaroucid勝率が0.5を上回っていればEgaroucidがEdaxに勝ち越して�
 
 バージョン6.3.0までは引き分けを省いて(勝ち)/(勝ち+負け)で勝率を計算していましたが、一般的ではなかったので、バージョン6.4.0からは引き分けを0.5勝として(勝ち+0.5*引き分け)/(勝ち+引き分け+負け)で計算しました。
 
-<div class="table_wrapper"><table>
+<div class="table_wrapper"><table class="benchmark match-results-legacy">
 <tr>
 <th>レベル</th>
 <th>Egaroucid勝ち</th>

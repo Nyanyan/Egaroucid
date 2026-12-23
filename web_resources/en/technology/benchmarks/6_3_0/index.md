@@ -13,7 +13,7 @@ In this testcase, Egaroucid is faster than Edax 4.4
 
 #### Core i9 13900K @ 32 threads
 
-<div class="table_wrapper"><table>
+<div class="table_wrapper"><table class="benchmark ffo-positions">
 <tr>
 <th>No.</th>
 <th>Depth</th>
@@ -217,7 +217,7 @@ In this testcase, Egaroucid is faster than Edax 4.4
 
 #### Core i9 11900K @ 19 threads
 
-<div class="table_wrapper"><table>
+<div class="table_wrapper"><table class="benchmark ffo-positions">
 <tr>
 <th>No.</th>
 <th>Depth</th>
@@ -425,7 +425,7 @@ Without speedup by SIMD
 
 #### Core i9 13900K @ 32 threads
 
-<div class="table_wrapper"><table>
+<div class="table_wrapper"><table class="benchmark ffo-positions">
 <tr>
 <th>No.</th>
 <th>Depth</th>
@@ -642,7 +642,7 @@ No opening books used.
 
 If Egaroucid Win Ratio is over 0.5, then Egaroucid wins more than Edax do. "Black" and "White" means Egaroucid played black/white. In all conditions, Egaroucid is stronger than Edax.
 
-<div class="table_wrapper"><table>
+<div class="table_wrapper"><table class="benchmark match-results-legacy">
 <tr>
 <th>Level</th>
 <th>Egaroucid win</th>

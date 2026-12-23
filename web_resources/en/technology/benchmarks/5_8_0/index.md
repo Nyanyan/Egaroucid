@@ -6,7 +6,7 @@
 
 I used Core i9-11900K for testing.
 
-<table>
+<table class="benchmark ffo-positions">
 <tr>
 <th>No.</th>
 <th>Depth</th>
@@ -228,7 +228,7 @@ I used <a href="https://berg.earthlingz.de/xot/index.php" target="_blank" el=”
 
 ### Egaroucid played Black
 
-<table>
+<table class="benchmark match-results-legacy">
 <tr>
 <th>Level</th>
 <th>Egaroucid win</th>
@@ -271,7 +271,7 @@ I used <a href="https://berg.earthlingz.de/xot/index.php" target="_blank" el=”
 
 ### Egaroucid played White
 
-<table>
+<table class="benchmark match-results-legacy">
 <tr>
 <th>Level</th>
 <th>Egaroucid win</th>
