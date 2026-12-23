@@ -331,6 +331,21 @@ def judge_raw_html(html_elem):
     return count
 
 
+def format_ffo_numbers(html):
+    # telephone=no を無視するブラウザでもノード数とNPSが電話番号にならないようにする。
+    def format_table(table):
+        return re.sub(
+            r'<td>([0-9]{4,})</td>',
+            lambda cell: f'<td>{int(cell[1]):,}</td>',
+            table[0],
+        )
+
+    return re.sub(
+        r'<table class="benchmark ffo-(?:positions|summary)">.*?</table>',
+        format_table, html, flags=re.DOTALL,
+    )
+
+
 def convert_markdown_links(elem):
     result = []
     last_end = 0
@@ -636,6 +651,7 @@ def create_html(dr):
             last_empty = False
     html += '<p></p>\n'
     html += '</div>\n'
+    html = format_ffo_numbers(html)
     for placeholder, fragment in protected_fragments.items():
         html = html.replace(placeholder, fragment)
     out_dr = 'generated/' + dr
