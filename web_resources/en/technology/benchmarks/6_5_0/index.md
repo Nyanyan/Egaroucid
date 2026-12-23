@@ -465,7 +465,7 @@ If Egaroucid Win Ratio is over 0.5, then Egaroucid wins more than Edax do. "Blac
 <td>1041(Black: 571 White: 470)</td>
 <td>237(Black: 117 White: 120)</td>
 <td>722(Black: 312 White: 410)</td>
-<td>0.58</td>
+<td>0.580</td>
 </tr>
 <tr>
 <td>15</td>

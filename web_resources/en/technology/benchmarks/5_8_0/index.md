@@ -241,7 +241,7 @@ I used <a href="https://berg.earthlingz.de/xot/index.php" target="_blank" el=”
 <td>489</td>
 <td>24</td>
 <td>487</td>
-<td>0.5</td>
+<td>0.50</td>
 </tr>
 <tr>
 <td>5</td>

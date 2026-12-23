@@ -237,7 +237,7 @@ I used <a href="https://berg.earthlingz.de/xot/index.php" target="_blank" el=”
 <td>493</td>
 <td>18</td>
 <td>489</td>
-<td>0.5</td>
+<td>0.50</td>
 </tr>
 <tr>
 <td>5</td>
@@ -301,7 +301,7 @@ I used <a href="https://berg.earthlingz.de/xot/index.php" target="_blank" el=”
 <td>49</td>
 <td>18</td>
 <td>33</td>
-<td>0.6</td>
+<td>0.60</td>
 </tr>
 </table>
 

@@ -79,11 +79,11 @@ Egaroucidおよび[Edax 4.5.2](https://github.com/okuhara/edax-reversi-AVX/relea
 
 <div class="table_wrapper"><table class="benchmark match-results">
 <tr><th>レベル</th><th>平均獲得石数</th><th>勝率</th><th>Egaroucid勝ち</th><th>引分</th><th>Edax勝ち</th></tr>
-<tr><td>1</td><td>10.5</td><td>0.674</td><td>1330(黒: 644 白: 686)</td><td>35(黒: 18 白: 17)</td><td>635(黒: 338 白: 297)</td></tr>
+<tr><td>1</td><td>10.500</td><td>0.674</td><td>1330(黒: 644 白: 686)</td><td>35(黒: 18 白: 17)</td><td>635(黒: 338 白: 297)</td></tr>
 <tr><td>5</td><td>9.042</td><td>0.727</td><td>1399(黒: 719 白: 680)</td><td>108(黒: 52 白: 56)</td><td>493(黒: 229 白: 264)</td></tr>
 <tr><td>10</td><td>1.773</td><td>0.605</td><td>1109(黒: 616 白: 493)</td><td>203(黒: 88 白: 115)</td><td>688(黒: 296 白: 392)</td></tr>
 <tr><td>15</td><td>1.072</td><td>0.575</td><td>249(黒: 129 白: 120)</td><td>77(黒: 34 白: 43)</td><td>174(黒: 87 白: 87)</td></tr>
-<tr><td>21</td><td>0.43</td><td>0.55</td><td>82(黒: 48 白: 34)</td><td>56(黒: 26 白: 30)</td><td>62(黒: 26 白: 36)</td></tr>
+<tr><td>21</td><td>0.430</td><td>0.550</td><td>82(黒: 48 白: 34)</td><td>56(黒: 26 白: 30)</td><td>62(黒: 26 白: 36)</td></tr>
 </table></div>
 
 

@@ -278,7 +278,7 @@ I used <a href="https://berg.earthlingz.de/xot/index.php" target="_blank" el=”
 <td>76</td>
 <td>3</td>
 <td>51</td>
-<td>0.6</td>
+<td>0.60</td>
 </tr>
 <tr>
 <td>5</td>

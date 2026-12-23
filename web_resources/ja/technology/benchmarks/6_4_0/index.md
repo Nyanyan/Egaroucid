@@ -483,7 +483,7 @@ Egaroucid勝率が0.5を上回っていればEgaroucidがEdaxに勝ち越して�
 <td>86(黒: 56 白: 30)</td>
 <td>52(黒: 25 白: 27)</td>
 <td>62(黒: 19 白: 43)</td>
-<td>0.56</td>
+<td>0.560</td>
 </tr>
     </table></div>
 

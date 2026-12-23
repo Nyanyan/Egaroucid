@@ -47,12 +47,11 @@ while True:
             use_data.append(data[idx])
         res += '<tr>'
         res += '<td>' + use_data[0] + '</td>' # level
-        discs = str(round(float(use_data[2]), 2))
-        sgn = '+' if float(discs) >= 0 else ''
-        res += '<td>' + sgn + discs + '</td>' # discs
+        discs = float(use_data[2])
+        res += f'<td>{discs:+.2f}</td>'
         wdl = [int(elem) for elem in use_data[1].split('-')] # Egaroucid result
         win_rate = (wdl[0] + wdl[1] * 0.5) / sum(wdl)
-        res += '<td>' + str(round(win_rate, 3)) + '</td>' # win rate
+        res += f'<td>{win_rate:.3f}</td>'
         for i in range(3):
             res += '<td>' + str(wdl[i]) + '</td>' # wdl
         res += '</tr>\n'

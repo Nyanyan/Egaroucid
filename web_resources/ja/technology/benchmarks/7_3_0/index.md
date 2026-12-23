@@ -117,7 +117,7 @@ Egaroucid勝率が0.5を上回っていればEgaroucidがEdaxに勝ち越して�
 
 <div class="table_wrapper"><table class="benchmark match-results-legacy">
 <tr><th>レベル</th><th>Egaroucid勝ち</th><th>引分</th><th>Edax勝ち</th><th>Egaroucid勝率</th></tr>
-<tr><td>1</td><td>1232(黒: 597 白: 635)</td><td>58(黒: 33 白: 25)</td><td>710(黒: 370 白: 340)</td><td>0.63</td></tr>
+<tr><td>1</td><td>1232(黒: 597 白: 635)</td><td>58(黒: 33 白: 25)</td><td>710(黒: 370 白: 340)</td><td>0.630</td></tr>
 <tr><td>5</td><td>1313(黒: 673 白: 640)</td><td>109(黒: 52 白: 57)</td><td>578(黒: 275 白: 303)</td><td>0.684</td></tr>
 <tr><td>10</td><td>1013(黒: 568 白: 445)</td><td>222(黒: 113 白: 109)</td><td>765(黒: 319 白: 446)</td><td>0.562</td></tr>
 <tr><td>15</td><td>228(黒: 125 白: 103)</td><td>103(黒: 52 白: 51)</td><td>169(黒: 73 白: 96)</td><td>0.559</td></tr>
