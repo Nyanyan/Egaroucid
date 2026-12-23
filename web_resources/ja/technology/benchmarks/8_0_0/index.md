@@ -4,7 +4,9 @@
 
 [The FFO endgame test suite](http://radagast.se/othello/ffotest.html)はオセロAIの終盤探索力の指標として広く使われるベンチマークです。各テストケースを完全読みし、最善手を計算します。探索時間と訪問ノード数を指標に性能を評価します。NPSはNodes Per Secondの略で、1秒あたりの訪問ノード数を表します。ここでは、The FFO endgame test suiteのうち40番から59番を実行した結果を掲載します。
 
-比較対象として、[Edax 4.7](https://github.com/abulmo/edax-reversi/releases/tag/v4.7)、[Edax AVX 4.5.6.1](https://github.com/okuhara/edax-reversi-AVX/releases/tag/v4.5.6.1)、[Heath 4.5.5-heath.25](https://github.com/Nikque/Heath/releases/tag/v4.5.5-heath.25)、[Neural Reversi 6.4.0](https://github.com/natsutteatsuiyone/neural-reversi/releases/tag/v6.4.0)、[Deft Reversi model-v6](https://github.com/ikepggthb/deft-reversi/releases/tag/model-v6)、[Edax FM v4.6](https://github.com/Yoka0014/edax-fm-reversi/releases/tag/v4.6)、[Melody Dev-2026-12-21](https://github.com/HCyrano/Melody/releases/tag/Dev-2026-12-21)の結果も掲載します。各条件で3回測定し、探索時間の中央値となった回の結果を掲載しています。
+比較対象として、[Edax 4.7](https://github.com/abulmo/edax-reversi/releases/tag/v4.7)、[Edax AVX 4.5.6.1](https://github.com/okuhara/edax-reversi-AVX/releases/tag/v4.5.6.1)、[Heath 4.5.5-heath.25](https://github.com/Nikque/Heath/releases/tag/v4.5.5-heath.25)、[Neural Reversi 6.4.0](https://github.com/natsutteatsuiyone/neural-reversi/releases/tag/v6.4.0)、[Deft Reversi model-v6](https://github.com/ikepggthb/deft-reversi/releases/tag/model-v6)、[Edax FM v4.6](https://github.com/Yoka0014/edax-fm-reversi/releases/tag/v4.6)、[Melody Dev-2026-12-21](https://github.com/HCyrano/Melody/releases/tag/Dev-2026-12-21)、[Kuroobi 0.1.0](https://github.com/htz/kuroobi/releases/tag/v0.1.0)の結果も掲載します。各条件で3回測定し、探索時間の中央値となった回の結果を掲載しています。
+
+Kuroobiは公式ソースから計測用のコンソール版をビルドし、[評価データ v1.1](https://github.com/htz/kuroobi-weights/releases/tag/v1.1)を使用しました。
 
 ### Core i9-13900K (32スレッド)
 
@@ -26,6 +28,9 @@ Core i9-13900KではAVX512版が動かないため、AVX2対応版およびGener
 </tr>
 <tr>
 <td>Neural Reversi 6.4.0</td><td>v3 (AVX2)</td><td>8.422</td><td>12145670032</td><td>1442091214</td><td><a href="./files/010_ffo40_59_Core_i9-13900K_Neural-Reversi-6.4.0_v3_32t.txt">ログ</a></td>
+</tr>
+<tr>
+<td>Kuroobi 0.1.0</td><td>v3 (AVX2)</td><td>10.624</td><td>11332733061</td><td>1066711932</td><td><a href="./files/017_ffo40_59_Core_i9-13900K_Kuroobi-0.1.0_v3_32t.txt">ログ</a></td>
 </tr>
 <tr>
 <td>Deft Reversi model-v6</td><td>Raptor Lake (AVX2)</td><td>11.669</td><td>10304810448</td><td>883098872</td><td><a href="./files/011_ffo40_59_Core_i9-13900K_Deft_AVX2_32t.txt">ログ</a></td>
@@ -74,6 +79,9 @@ Core i9-11900KではAVX512版が動きます。16スレッドで実行した結�
 </tr>
 <tr>
 <td>Neural Reversi 6.4.0</td><td>v4 (AVX512)</td><td>19.011</td><td>11631397408</td><td>611800396</td><td><a href="./files/110_ffo40_59_Core_i9-11900K_Neural-Reversi-6.4.0_v4_16t.txt">ログ</a></td>
+</tr>
+<tr>
+<td>Kuroobi 0.1.0</td><td>v4 (AVX512)</td><td>23.906</td><td>10715978423</td><td>448259106</td><td><a href="./files/117_ffo40_59_Core_i9-11900K_Kuroobi-0.1.0_v4_16t.txt">ログ</a></td>
 </tr>
 <tr>
 <td>Deft Reversi model-v6</td><td>Rocket Lake (AVX512)</td><td>30.578</td><td>9630661796</td><td>314950975</td><td><a href="./files/111_ffo40_59_Core_i9-11900K_Deft_AVX512_16t.txt">ログ</a></td>
