@@ -106,27 +106,23 @@ Core i9-11900KではAVX512版が動きます。16スレッドで実行した結�
 
 ## 1手の制限時間を固定した対戦
 
-Egaroucid 8.0.0は各AIと、1手1秒で250局、1手5秒で100局対戦しました。双方とも4スレッドを使用し、相手の手番中の先読みは無効にしました。
-
-同じ開始局面から先手と後手を入れ替えて2局ずつ対戦し、勝敗は1局ごとに集計しました。勝率は引き分けを0.5勝として計算しています。
-
-表はEgaroucidから見た成績です。レート差は勝率から推定したEloレーティングの差で、プラスならEgaroucidの勝ち越しです。平均石差は、各局の石差（Egaroucidの石数－相手の石数）を平均した値です。
+Egaroucid 8.0.0と各AIで、1手あたりの思考時間を統一して対戦を行いました。開始局面を[XOT](https://berg.earthlingz.de/xot/index.php)から選び、先手・後手を入れ替えた2対局を同時に行い、合計の石差で勝敗を判定しました。1手1秒で125ペア、1手5秒で50ペア対局しました。相手の手番中の先読み(ponder)は無効です。表の勝・分・敗はEgaroucidから見たペア数です。ペア勝率は引き分けを0.5勝として計算しました。
 
 ### 1手1秒
 
 <div class="table_wrapper">
 <table class="benchmark fixed-time-results">
 <thead>
-<tr><th>対戦相手</th><th>局数</th><th>勝</th><th>分</th><th>敗</th><th>勝率</th><th>レート差</th><th>平均石差</th></tr>
+<tr><th>対戦相手</th><th>ペア数</th><th>勝</th><th>分</th><th>敗</th><th>ペア勝率</th><th>レート差</th><th>平均石差（石/ペア）</th></tr>
 </thead>
 <tbody>
-<tr><td>Heath 4.5.5-heath.25</td><td>250</td><td>77</td><td>77</td><td>96</td><td>0.4620</td><td>-26.5</td><td>-0.25</td></tr>
-<tr><td>Neural Reversi 6.4.0</td><td>250</td><td>80</td><td>83</td><td>87</td><td>0.4860</td><td>-9.7</td><td>-0.06</td></tr>
-<tr><td>Deft Reversi model-v6</td><td>250</td><td>95</td><td>80</td><td>75</td><td>0.5400</td><td>+27.9</td><td>+0.25</td></tr>
-<tr><td>Edax FM v4.6</td><td>250</td><td>121</td><td>64</td><td>65</td><td>0.6120</td><td>+79.2</td><td>+0.74</td></tr>
-<tr><td>Kuroobi 0.1.0</td><td>250</td><td>120</td><td>72</td><td>58</td><td>0.6240</td><td>+88.0</td><td>+0.78</td></tr>
-<tr><td>Edax 4.7</td><td>250</td><td>129</td><td>71</td><td>50</td><td>0.6580</td><td>+113.7</td><td>+1.38</td></tr>
-<tr><td>Edax AVX 4.5.6.1</td><td>250</td><td>144</td><td>62</td><td>44</td><td>0.7000</td><td>+147.2</td><td>+1.62</td></tr>
+<tr><td>Heath 4.5.5-heath.25</td><td>125</td><td>23</td><td>58</td><td>44</td><td>41.6%</td><td>-58.9</td><td>-0.50</td></tr>
+<tr><td>Neural Reversi 6.4.0</td><td>125</td><td>38</td><td>55</td><td>32</td><td>52.4%</td><td>+16.7</td><td>-0.13</td></tr>
+<tr><td>Deft Reversi model-v6</td><td>125</td><td>48</td><td>52</td><td>25</td><td>59.2%</td><td>+64.7</td><td>+0.50</td></tr>
+<tr><td>Edax FM v4.6</td><td>125</td><td>67</td><td>36</td><td>22</td><td>68.0%</td><td>+130.9</td><td>+1.47</td></tr>
+<tr><td>Kuroobi 0.1.0</td><td>125</td><td>73</td><td>31</td><td>21</td><td>70.8%</td><td>+153.9</td><td>+1.57</td></tr>
+<tr><td>Edax 4.7</td><td>125</td><td>87</td><td>26</td><td>12</td><td>80.0%</td><td>+240.8</td><td>+2.77</td></tr>
+<tr><td>Edax AVX 4.5.6.1</td><td>125</td><td>87</td><td>29</td><td>9</td><td>81.2%</td><td>+254.2</td><td>+3.23</td></tr>
 </tbody>
 </table>
 </div>
@@ -136,16 +132,16 @@ Egaroucid 8.0.0は各AIと、1手1秒で250局、1手5秒で100局対戦しま�
 <div class="table_wrapper">
 <table class="benchmark fixed-time-results">
 <thead>
-<tr><th>対戦相手</th><th>局数</th><th>勝</th><th>分</th><th>敗</th><th>勝率</th><th>レート差</th><th>平均石差</th></tr>
+<tr><th>対戦相手</th><th>ペア数</th><th>勝</th><th>分</th><th>敗</th><th>ペア勝率</th><th>レート差</th><th>平均石差（石/ペア）</th></tr>
 </thead>
 <tbody>
-<tr><td>Heath 4.5.5-heath.25</td><td>100</td><td>33</td><td>32</td><td>35</td><td>0.4900</td><td>-6.9</td><td>-0.04</td></tr>
-<tr><td>Neural Reversi 6.4.0</td><td>100</td><td>34</td><td>31</td><td>35</td><td>0.4950</td><td>-3.5</td><td>-0.04</td></tr>
-<tr><td>Deft Reversi model-v6</td><td>100</td><td>42</td><td>25</td><td>33</td><td>0.5450</td><td>+31.4</td><td>+0.34</td></tr>
-<tr><td>Edax FM v4.6</td><td>100</td><td>40</td><td>27</td><td>33</td><td>0.5350</td><td>+24.4</td><td>+0.44</td></tr>
-<tr><td>Kuroobi 0.1.0</td><td>100</td><td>40</td><td>31</td><td>29</td><td>0.5550</td><td>+38.4</td><td>+0.44</td></tr>
-<tr><td>Edax 4.7</td><td>100</td><td>44</td><td>29</td><td>27</td><td>0.5850</td><td>+59.6</td><td>+0.76</td></tr>
-<tr><td>Edax AVX 4.5.6.1</td><td>100</td><td>44</td><td>33</td><td>23</td><td>0.6050</td><td>+74.1</td><td>+0.88</td></tr>
+<tr><td>Heath 4.5.5-heath.25</td><td>50</td><td>11</td><td>27</td><td>12</td><td>49.0%</td><td>-6.9</td><td>-0.08</td></tr>
+<tr><td>Neural Reversi 6.4.0</td><td>50</td><td>11</td><td>28</td><td>11</td><td>50.0%</td><td>0.0</td><td>-0.08</td></tr>
+<tr><td>Deft Reversi model-v6</td><td>50</td><td>17</td><td>28</td><td>5</td><td>62.0%</td><td>+85.0</td><td>+0.68</td></tr>
+<tr><td>Edax FM v4.6</td><td>50</td><td>18</td><td>27</td><td>5</td><td>63.0%</td><td>+92.5</td><td>+0.88</td></tr>
+<tr><td>Kuroobi 0.1.0</td><td>50</td><td>22</td><td>22</td><td>6</td><td>66.0%</td><td>+115.2</td><td>+0.88</td></tr>
+<tr><td>Edax 4.7</td><td>50</td><td>27</td><td>21</td><td>2</td><td>75.0%</td><td>+190.8</td><td>+1.52</td></tr>
+<tr><td>Edax AVX 4.5.6.1</td><td>50</td><td>26</td><td>21</td><td>3</td><td>73.0%</td><td>+172.8</td><td>+1.76</td></tr>
 </tbody>
 </table>
 </div>
