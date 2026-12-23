@@ -28,6 +28,27 @@ td{
     overflow-x: scroll;
 }
 
+table.benchmark {
+    font-family: Consolas, Menlo, "メイリオ", monospace;
+}
+
+/* Time, nodes and NPS */
+.ffo-positions tr > :nth-child(n+5),
+.ffo-summary tr > :nth-child(n+3):nth-child(-n+5) {
+    text-align: right;
+}
+
+/* Average discs and win rate. Before 7.5, only win rate was shown. */
+.match-results tr > :nth-child(2),
+.match-results tr > :nth-child(3),
+.match-results-legacy tr > :last-child {
+    text-align: right;
+}
+
+.fixed-time-results tr > :nth-child(n+2) {
+    text-align: right;
+}
+
 .pic{
     display: block;
     margin: auto;
