@@ -30,8 +30,8 @@ Egaroucidの性能の確認として2種類のベンチマークを使用して�
 
 以下はThe FFO endgame test suiteの40から59番をCore i9 13900Kで実行した結果を、バージョンを横軸に取ってグラフにしたものです。SIMD版を使用しました。
 
-<div class="centering_box">
-	<img class="pic2" src="img/ffo_time.png">
+<div class="centering_box ffo-graphs">
+	<img class="pic" src="img/ffo_time.png">
     <img class="pic2" src="img/ffo_node.png">
     <img class="pic2" src="img/ffo_nps.png">
 </div>

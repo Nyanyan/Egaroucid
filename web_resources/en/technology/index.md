@@ -28,8 +28,8 @@ To shorten the search time, we can do two things: decrease the number of nodes a
 
 There are some graphs of results of The FFO endgame test suite on Core i9 13900K, SIMD version.
 
-<div class="centering_box">
-	<img class="pic2" src="img/ffo_time.png">
+<div class="centering_box ffo-graphs">
+	<img class="pic" src="img/ffo_time.png">
     <img class="pic2" src="img/ffo_node.png">
     <img class="pic2" src="img/ffo_nps.png">
 </div>
