@@ -10,7 +10,7 @@
 <th>CPU</th><th>Edition</th><th>Time (sec)</th><th>Nodes</th><th>NPS</th><th>File</th>
 </tr>
 <tr>
-<td>Core i9-13900K</td><td>SIMD</td><td>27.75</td><td>25746866156</td><td>927814996</td><td><a href="./files/0_Core_i9-13900K_SIMD.txt">0_Core_i9-13900K_SIMD.txt</a></td>
+<td>Core i9-13900K</td><td>SIMD</td><td>27.750</td><td>25746866156</td><td>927814996</td><td><a href="./files/0_Core_i9-13900K_SIMD.txt">0_Core_i9-13900K_SIMD.txt</a></td>
 </tr>
 <tr>
 <td>Core i9-13900K</td><td>Generic</td><td>48.578</td><td>27178268841</td><td>559476899</td><td><a href="./files/1_Core_i9-13900K_Generic.txt">1_Core_i9-13900K_Generic.txt</a></td>
@@ -22,7 +22,7 @@
 <td>Core i9-11900K</td><td>SIMD</td><td>55.464</td><td>23143759716</td><td>417275344</td><td><a href="./files/3_Core_i9-11900K_SIMD.txt">3_Core_i9-11900K_SIMD.txt</a></td>
 </tr>
 <tr>
-<td>Core i9-11900K</td><td>Generic</td><td>112.36</td><td>23298639098</td><td>207357058</td><td><a href="./files/4_Core_i9-11900K_Generic.txt">4_Core_i9-11900K_Generic.txt</a></td>
+<td>Core i9-11900K</td><td>Generic</td><td>112.360</td><td>23298639098</td><td>207357058</td><td><a href="./files/4_Core_i9-11900K_Generic.txt">4_Core_i9-11900K_Generic.txt</a></td>
 </tr>
 </table>
 </div>

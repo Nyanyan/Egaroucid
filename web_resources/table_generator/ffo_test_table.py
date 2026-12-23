@@ -31,11 +31,14 @@ for line in summary:
     engine = line_elem[0]
     #cpu = line_elem[1].replace('_', ' ')
     edition = line_elem[2]
-    time = line_elem[3]
+    time = line_elem[3].strip()
     nodes = line_elem[4]
     nps = line_elem[5]
     file = line_elem[6]
     print(engine, edition, time, nodes, nps, file)
+    # Reserve four characters for the decimal point and milliseconds.
+    _, point, fraction = time.partition('.')
+    time += '&nbsp;' * (4 - len(point + fraction))
     results.append([engine, edition, time, nodes, nps, file])
 
 res = head

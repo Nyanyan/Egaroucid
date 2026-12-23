@@ -43,7 +43,7 @@ Core i9-13900KではAVX512版が動かないため、AVX2対応版およびGener
 <td>Edax FM v4.6</td><td>v3 (AVX2)</td><td>44.703</td><td>38353637719</td><td>857965634</td><td><a href="./files/015_ffo40_59_Core_i9-13900K_Edax-FM_v3_32t.txt">ログ</a></td>
 </tr>
 <tr>
-<td>Melody Dev-2026-12-21</td><td>AVX2</td><td>49.080</td><td>32126510839</td><td>654494373</td><td><a href="./files/016_ffo40_59_Core_i9-13900K_Melody_AVX2_32t.txt">ログ</a></td>
+<td>Melody Dev-2026-12-21</td><td>AVX2</td><td>49.08&nbsp;</td><td>32126510839</td><td>654494373</td><td><a href="./files/016_ffo40_59_Core_i9-13900K_Melody_AVX2_32t.txt">ログ</a></td>
 </tr>
 </table>
 </div>
@@ -91,7 +91,7 @@ Core i9-11900KではAVX512版が動きます。16スレッドで実行した結�
 <td>Edax FM v4.6</td><td>v4 (AVX512)</td><td>67.392</td><td>26927738407</td><td>399568768</td><td><a href="./files/115_ffo40_59_Core_i9-11900K_Edax-FM_v4_16t.txt">ログ</a></td>
 </tr>
 <tr>
-<td>Melody Dev-2026-12-21</td><td>AVX2</td><td>101.48</td><td>30620444284</td><td>301711951</td><td><a href="./files/116_ffo40_59_Core_i9-11900K_Melody_AVX2_16t.txt">ログ</a></td>
+<td>Melody Dev-2026-12-21</td><td>AVX2</td><td>101.48&nbsp;</td><td>30620444284</td><td>301711951</td><td><a href="./files/116_ffo40_59_Core_i9-11900K_Melody_AVX2_16t.txt">ログ</a></td>
 </tr>
 </table>
 </div>

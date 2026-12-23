@@ -90,7 +90,7 @@ Egaroucidの結果は以下の通りです。
 <td>Core i9-11900K</td><td>x64_modern</td><td>46.561</td><td>27575952822</td><td>592254308</td><td><a href="./files/111_ffo40_59_Core_i9-11900K_edax_x64_modern.txt">111_ffo40_59_Core_i9-11900K_edax_x64_modern.txt</a></td>
 </tr>
 <tr>
-<td>Core i9-11900K</td><td>x64</td><td>56.86</td><td>26635810350</td><td>468445486</td><td><a href="./files/112_ffo40_59_Core_i9-11900K_edax_x64.txt">112_ffo40_59_Core_i9-11900K_edax_x64.txt</a></td>
+<td>Core i9-11900K</td><td>x64</td><td>56.860</td><td>26635810350</td><td>468445486</td><td><a href="./files/112_ffo40_59_Core_i9-11900K_edax_x64.txt">112_ffo40_59_Core_i9-11900K_edax_x64.txt</a></td>
 </tr>
 <tr>
 <td>Core i9-11900K</td><td>x86</td><td>91.764</td><td>26989485812</td><td>294118454</td><td><a href="./files/113_ffo40_59_Core_i9-11900K_edax_x86.txt">113_ffo40_59_Core_i9-11900K_edax_x86.txt</a></td>

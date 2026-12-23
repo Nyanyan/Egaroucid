@@ -62,7 +62,7 @@ Egaroucid's result are:
 <td>Core i9-11900K</td><td>x64_AVX512</td><td>47.282</td><td>17422173608</td><td>368473702</td><td><a href="./files/100_ffo40_59_Core_i9-11900K_x64_AVX512.txt">100_ffo40_59_Core_i9-11900K_x64_AVX512.txt</a></td>
 </tr>
 <tr>
-<td>Core i9-11900K</td><td>x64_SIMD</td><td>48.25</td><td>17524528057</td><td>363202654</td><td><a href="./files/101_ffo40_59_Core_i9-11900K_x64_SIMD.txt">101_ffo40_59_Core_i9-11900K_x64_SIMD.txt</a></td>
+<td>Core i9-11900K</td><td>x64_SIMD</td><td>48.250</td><td>17524528057</td><td>363202654</td><td><a href="./files/101_ffo40_59_Core_i9-11900K_x64_SIMD.txt">101_ffo40_59_Core_i9-11900K_x64_SIMD.txt</a></td>
 </tr>
 <tr>
 <td>Core i9-11900K</td><td>x64_Generic</td><td>92.032</td><td>18384451854</td><td>199761516</td><td><a href="./files/102_ffo40_59_Core_i9-11900K_x64_Generic.txt">102_ffo40_59_Core_i9-11900K_x64_Generic.txt</a></td>
@@ -82,10 +82,10 @@ Egaroucid's result are:
 <th>CPU</th><th>Edition</th><th>Time (sec)</th><th>Nodes</th><th>NPS</th><th>File</th>
 </tr>
 <tr>
-<td>Core i9-11900K</td><td>x64_avx512</td><td>43.19</td><td>26820387942</td><td>620986060</td><td><a href="./files/110_ffo40_59_Core_i9-11900K_edax_x64_avx512.txt">110_ffo40_59_Core_i9-11900K_edax_x64_avx512.txt</a></td>
+<td>Core i9-11900K</td><td>x64_avx512</td><td>43.190</td><td>26820387942</td><td>620986060</td><td><a href="./files/110_ffo40_59_Core_i9-11900K_edax_x64_avx512.txt">110_ffo40_59_Core_i9-11900K_edax_x64_avx512.txt</a></td>
 </tr>
 <tr>
-<td>Core i9-11900K</td><td>x64_modern</td><td>44.11</td><td>26929672444</td><td>610511731</td><td><a href="./files/111_ffo40_59_Core_i9-11900K_edax_x64_modern.txt">111_ffo40_59_Core_i9-11900K_edax_x64_modern.txt</a></td>
+<td>Core i9-11900K</td><td>x64_modern</td><td>44.110</td><td>26929672444</td><td>610511731</td><td><a href="./files/111_ffo40_59_Core_i9-11900K_edax_x64_modern.txt">111_ffo40_59_Core_i9-11900K_edax_x64_modern.txt</a></td>
 </tr>
 <tr>
 <td>Core i9-11900K</td><td>x64</td><td>56.327</td><td>26971739786</td><td>478842115</td><td><a href="./files/112_ffo40_59_Core_i9-11900K_edax_x64.txt">112_ffo40_59_Core_i9-11900K_edax_x64.txt</a></td>

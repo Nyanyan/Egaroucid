@@ -55,7 +55,7 @@ In this testcase, Egaroucid is faster than Edax 4.4
 <td>23</td>
 <td>g3</td>
 <td>-12</td>
-<td>0.2</td>
+<td>0.200</td>
 <td>89692254</td>
 <td>448461270</td>
 </tr>
@@ -136,7 +136,7 @@ In this testcase, Egaroucid is faster than Edax 4.4
 <td>27</td>
 <td>a3</td>
 <td>+0</td>
-<td>1.07</td>
+<td>1.070</td>
 <td>487586489</td>
 <td>455688307</td>
 </tr>
@@ -458,7 +458,7 @@ Without speedup by SIMD
 <td>22</td>
 <td>g2</td>
 <td>+6</td>
-<td>0.15</td>
+<td>0.150</td>
 <td>50172927</td>
 <td>334486180</td>
 </tr>
@@ -557,7 +557,7 @@ Without speedup by SIMD
 <td>28</td>
 <td>d8</td>
 <td>-2</td>
-<td>7.14</td>
+<td>7.140</td>
 <td>3299644180</td>
 <td>462135039</td>
 </tr>
@@ -611,7 +611,7 @@ Without speedup by SIMD
 <td>34</td>
 <td>e8</td>
 <td>+64</td>
-<td>0.5</td>
+<td>0.500</td>
 <td>8602311</td>
 <td>17204622</td>
 </tr>

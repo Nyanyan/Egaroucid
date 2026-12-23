@@ -57,7 +57,7 @@ I used Core i9-11900K for testing.
 <td>23</td>
 <td>d2</td>
 <td>-14</td>
-<td>0.4</td>
+<td>0.400</td>
 <td>24596008</td>
 <td>61490020</td>
 </tr>
@@ -111,7 +111,7 @@ I used Core i9-11900K for testing.
 <td>26</td>
 <td>d8</td>
 <td>10</td>
-<td>13.33</td>
+<td>13.330</td>
 <td>2343428530</td>
 <td>175801090</td>
 </tr>
@@ -183,7 +183,7 @@ I used Core i9-11900K for testing.
 <td>30</td>
 <td>g1</td>
 <td>4</td>
-<td>20.25</td>
+<td>20.250</td>
 <td>2560167511</td>
 <td>126428025</td>
 </tr>

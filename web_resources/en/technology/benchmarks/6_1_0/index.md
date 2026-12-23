@@ -23,7 +23,7 @@ I used Core i9-11900K for testing.
 <td>20@100%</td>
 <td>a2</td>
 <td>+38</td>
-<td>0.13</td>
+<td>0.130</td>
 <td>34046159</td>
 <td>261893530</td>
 </tr>

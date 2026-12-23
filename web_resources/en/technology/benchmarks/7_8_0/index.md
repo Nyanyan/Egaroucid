@@ -22,10 +22,10 @@ Egaroucid's result are here. As a comparison, I also show [Edax 4.5.5](https://g
 <td>Egaroucid</td><td>Generic</td><td>31.088</td><td>15058413062</td><td>484380245</td><td><a href="./files/001_ffo40_59_Core_i9-13900K_Generic.txt">001_ffo40_59_Core_i9-13900K_Generic.txt</a></td>
 </tr>
 <tr>
-<td>Edax</td><td>v3</td><td>23.11</td><td>27528192590</td><td>1191180986</td><td><a href="./files/010_ffo40_59_Core_i9-13900K_edax_x64_v3.txt">010_ffo40_59_Core_i9-13900K_edax_x64_v3.txt</a></td>
+<td>Edax</td><td>v3</td><td>23.110</td><td>27528192590</td><td>1191180986</td><td><a href="./files/010_ffo40_59_Core_i9-13900K_edax_x64_v3.txt">010_ffo40_59_Core_i9-13900K_edax_x64_v3.txt</a></td>
 </tr>
 <tr>
-<td>Edax</td><td>-</td><td>28.42</td><td>27530414953</td><td>968698626</td><td><a href="./files/011_ffo40_59_Core_i9-13900K_edax_x64.txt">011_ffo40_59_Core_i9-13900K_edax_x64.txt</a></td>
+<td>Edax</td><td>-</td><td>28.420</td><td>27530414953</td><td>968698626</td><td><a href="./files/011_ffo40_59_Core_i9-13900K_edax_x64.txt">011_ffo40_59_Core_i9-13900K_edax_x64.txt</a></td>
 </tr>
 </table>
 </div>
@@ -59,7 +59,7 @@ Egaroucid's result and [Edax 4.5.5](https://github.com/okuhara/edax-reversi-AVX/
 <td>Edax</td><td>v3</td><td>36.061</td><td>25817656645</td><td>715944002</td><td><a href="./files/111_ffo40_59_Core_i9-11900K_edax_x64_v3.txt">111_ffo40_59_Core_i9-11900K_edax_x64_v3.txt</a></td>
 </tr>
 <tr>
-<td>Edax</td><td>-</td><td>47.94</td><td>26193986607</td><td>546391043</td><td><a href="./files/112_ffo40_59_Core_i9-11900K_edax_x64.txt">112_ffo40_59_Core_i9-11900K_edax_x64.txt</a></td>
+<td>Edax</td><td>-</td><td>47.940</td><td>26193986607</td><td>546391043</td><td><a href="./files/112_ffo40_59_Core_i9-11900K_edax_x64.txt">112_ffo40_59_Core_i9-11900K_edax_x64.txt</a></td>
 </tr>
 </table>
 </div>

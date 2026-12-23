@@ -105,7 +105,7 @@
 <td>26</td>
 <td>e1</td>
 <td>+16</td>
-<td>0.46</td>
+<td>0.460</td>
 <td>319391867</td>
 <td>694330145</td>
 </tr>
@@ -159,7 +159,7 @@
 <td>29</td>
 <td>g6</td>
 <td>+0</td>
-<td>14.02</td>
+<td>14.020</td>
 <td>10545655917</td>
 <td>752186584</td>
 </tr>
@@ -177,7 +177,7 @@
 <td>30</td>
 <td>a6</td>
 <td>-10</td>
-<td>2.95</td>
+<td>2.950</td>
 <td>1918737622</td>
 <td>650419532</td>
 </tr>
@@ -233,7 +233,7 @@ Without speedup by SIMD
 <td>20</td>
 <td>a2</td>
 <td>+38</td>
-<td>0.04</td>
+<td>0.040</td>
 <td>15910301</td>
 <td>397757525</td>
 </tr>
@@ -278,7 +278,7 @@ Without speedup by SIMD
 <td>24</td>
 <td>b2</td>
 <td>+6</td>
-<td>0.73</td>
+<td>0.730</td>
 <td>404624370</td>
 <td>554279958</td>
 </tr>
@@ -377,7 +377,7 @@ Without speedup by SIMD
 <td>29</td>
 <td>h5</td>
 <td>+2</td>
-<td>2.81</td>
+<td>2.810</td>
 <td>1037039643</td>
 <td>369053253</td>
 </tr>
@@ -386,7 +386,7 @@ Without speedup by SIMD
 <td>30</td>
 <td>a6</td>
 <td>-10</td>
-<td>5.86</td>
+<td>5.860</td>
 <td>2882233211</td>
 <td>491848670</td>
 </tr>

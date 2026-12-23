@@ -39,7 +39,7 @@ I used Core i9-11900K for testing.
 <td>22</td>
 <td>g2</td>
 <td>6</td>
-<td>0.35</td>
+<td>0.350</td>
 <td>40548462</td>
 <td>115852748</td>
 </tr>
@@ -156,7 +156,7 @@ I used Core i9-11900K for testing.
 <td>29</td>
 <td>g6</td>
 <td>0</td>
-<td>138.86</td>
+<td>138.860</td>
 <td>23384774474</td>
 <td>168405404</td>
 </tr>
